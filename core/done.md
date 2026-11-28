@@ -3,6 +3,21 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-28: .NET: middlewares' `after` on failed routes
+
+A declared route that fails (an activity throws, or a middleware exception
+ends the run) now runs the middlewares' `after` too, as Python does. Before,
+only a successful answer did, so the response audit never recorded a failure.
+The hooks get the failure's status and an empty body: the audit records the
+status, and the cache (the core's and the .NET engine's) keeps only 200s.
+Both engines go through the same route code, so the change applies to both.
+A refusal by a middleware's `before` still ends the request without `after`,
+as in Python.
+
+`TheAuditRecordsAFailedRouteToo` covers it, on whichever engine the CI
+matrix picks; without the fix the audit list is empty. The SDK's tests pass
+48/48 on both engines.
+
 ## 2026-11-28: The .NET SDK's NuGet package
 
 `OctopusLiveWire`, with the core's library for linux-x64, linux-arm64,

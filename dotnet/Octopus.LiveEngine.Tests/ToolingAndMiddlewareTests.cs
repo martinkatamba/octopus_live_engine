@@ -91,6 +91,7 @@ steps:
         octopus.RegisterActivity("Order", input =>
         {
             lock (server.Orders) server.Orders.Add(input);
+            if (Equals(input.GetValueOrDefault("sku"), "boom")) throw new InvalidOperationException("out of stock");
             return new Dictionary<string, object> { ["ok"] = true };
         });
         octopus.RegisterActivity("Audit", input =>
@@ -196,11 +197,11 @@ steps:
         return $"{head}.{body}.{B64(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{head}.{body}")))}";
     }
 
-    private static async Task<HttpResponseMessage> Order(HttpClient client, string? token)
+    private static async Task<HttpResponseMessage> Order(HttpClient client, string? token, string sku = "A1")
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1.0.0/shop/orders")
         {
-            Content = new StringContent("{\"sku\": \"A1\"}", Encoding.UTF8, "application/json"),
+            Content = new StringContent($"{{\"sku\": \"{sku}\"}}", Encoding.UTF8, "application/json"),
         };
         if (token != null) req.Headers.Add("Authorization", "Bearer " + token);
         return await client.SendAsync(req);
@@ -236,6 +237,22 @@ steps:
         Assert.Equal("u-1", audit["user_id"]);
         Assert.Equal(200L, audit["status_code"]);
         Assert.Equal(ok.Headers.GetValues("X-Job-ID").First(), audit["job_id"]);
+    }
+
+    [Fact]
+    public async Task TheAuditRecordsAFailedRouteToo()
+    {
+        // On either engine, as in Python: `after` runs on the failure's answer.
+        await using var server = await Serve();
+        var token = Jwt(new() { ["sub"] = "ada", ["user_id"] = "u-1" }, "test-secret");
+        using var failed = await Order(server.Client, token, sku: "boom");
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Single(server.Orders);
+
+        var audit = Assert.Single(server.Audits);
+        Assert.Equal(500L, Convert.ToInt64(audit["status_code"]));
+        Assert.Equal("/api/v1.0.0/shop/orders", audit["route"]);
+        Assert.Equal(failed.Headers.GetValues("X-Job-ID").First(), audit["job_id"]);
     }
 
     [Fact]
