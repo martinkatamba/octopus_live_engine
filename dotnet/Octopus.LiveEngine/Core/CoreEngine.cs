@@ -36,6 +36,9 @@ internal sealed class EngineHandle : SafeHandle
 {
     public GCHandle Bridge;
 
+    /// <summary>The host's state store, while the core uses one.</summary>
+    public GCHandle Store;
+
     public EngineHandle() : base(IntPtr.Zero, ownsHandle: true) { }
 
     public override bool IsInvalid => handle == IntPtr.Zero;
@@ -46,6 +49,7 @@ internal sealed class EngineHandle : SafeHandle
     {
         NativeMethods.octopus_engine_free(handle);
         if (Bridge.IsAllocated) Bridge.Free();
+        if (Store.IsAllocated) Store.Free();
         return true;
     }
 }
@@ -186,6 +190,51 @@ internal sealed unsafe class CoreEngine : IDisposable
     {
         Check(NativeMethods.octopus_save_state(Ptr, CoreJson.WriteState(state)));
         GC.KeepAlive(this);
+    }
+
+    /// <summary>
+    /// Keeps the core's jobs in <paramref name="store"/>, called back from the core's
+    /// threads; a blueprint's <c>persistence:</c> store then doesn't replace it. Null
+    /// goes back to the core's own in-memory store.
+    /// </summary>
+    public void SetHostStateStore(IStateStore? store)
+    {
+        GCHandle handle = default;
+        int status;
+        try
+        {
+            if (store == null)
+            {
+                status = NativeMethods.octopus_set_host_state_store(Ptr, null, IntPtr.Zero);
+            }
+            else
+            {
+                handle = GCHandle.Alloc(new StoreBridge(store));
+                var callbacks = new OctopusStateStore
+                {
+                    Save = (delegate* unmanaged<IntPtr, byte*, nuint, void*, int>)&StoreBridge.Save,
+                    Get = (delegate* unmanaged<IntPtr, byte*, nuint, void*, int>)&StoreBridge.Get,
+                    List = (delegate* unmanaged<IntPtr, byte*, nuint, nuint, void*, int>)&StoreBridge.List,
+                    Publish = (delegate* unmanaged<IntPtr, byte*, nuint, byte*, nuint, void*, int>)&StoreBridge.Publish,
+                };
+                status = NativeMethods.octopus_set_host_state_store(Ptr, &callbacks, GCHandle.ToIntPtr(handle));
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            if (handle.IsAllocated) handle.Free();
+            throw new NotSupportedException(
+                "This octopus_ffi library is older than the SDK and can't use a custom state store; update it, or use engine: \"dotnet\"");
+        }
+        GC.KeepAlive(this);
+        if (status != NativeMethods.OK)
+        {
+            if (handle.IsAllocated) handle.Free();
+            throw LastError(status);
+        }
+        // The core has stopped calling the previous store: setting one waits for running calls.
+        if (_handle.Store.IsAllocated) _handle.Store.Free();
+        _handle.Store = handle;
     }
 
     public void StartWorker()
@@ -330,6 +379,99 @@ internal sealed unsafe class CoreEngine : IDisposable
                 NativeMethods.octopus_unsubscribe(_engine._handle.DangerousGetHandle(), Id);
             }
             if (Handle.IsAllocated) Handle.Free();
+        }
+    }
+
+    // --- The host's state store ---
+
+    /// <summary>Runs the core's state store calls on the SDK's <see cref="IStateStore"/>.</summary>
+    private sealed class StoreBridge
+    {
+        private readonly IStateStore _store;
+
+        public StoreBridge(IStateStore store) => _store = store;
+
+        private static int Answer(void* output, Func<StoreBridge, string> call, IntPtr userData)
+        {
+            int status;
+            string text;
+            try
+            {
+                if (GCHandle.FromIntPtr(userData).Target is not StoreBridge bridge)
+                {
+                    (status, text) = (1, "the engine was disposed");
+                }
+                else
+                {
+                    // The core's threads have no synchronization context, so blocking is safe here.
+                    (status, text) = (NativeMethods.OK, call(bridge));
+                }
+            }
+            catch (Exception ex)
+            {
+                var inner = ex is AggregateException { InnerException: { } i } ? i : ex;
+                (status, text) = (1, $"{inner.GetType().Name}: {inner.Message}");
+            }
+            var bytes = Encoding.UTF8.GetBytes(text);
+            fixed (byte* p = bytes)
+            {
+                NativeMethods.octopus_out_write(output, p, (nuint)bytes.Length);
+            }
+            return status;
+        }
+
+        private static string Text(byte* bytes, nuint len) => Encoding.UTF8.GetString(bytes, checked((int)len));
+
+        [UnmanagedCallersOnly]
+        public static int Save(IntPtr userData, byte* state, nuint len, void* output)
+        {
+            var json = Text(state, len);
+            return Answer(output, b =>
+            {
+                var parsed = CoreJson.ParseState(json) ?? throw new InvalidOperationException("the core sent no state");
+                b._store.SaveStateAsync(parsed).GetAwaiter().GetResult();
+                return "";
+            }, userData);
+        }
+
+        [UnmanagedCallersOnly]
+        public static int Get(IntPtr userData, byte* jobId, nuint len, void* output)
+        {
+            var id = Text(jobId, len);
+            return Answer(output, b =>
+            {
+                var state = b._store.GetStateAsync(id).GetAwaiter().GetResult();
+                return state == null ? "null" : CoreJson.WriteState(state);
+            }, userData);
+        }
+
+        [UnmanagedCallersOnly]
+        public static int List(IntPtr userData, byte* workflow, nuint len, nuint limit, void* output)
+        {
+            var name = Text(workflow, len);
+            return Answer(output, b =>
+            {
+                var states = b._store
+                    .ListStatesAsync(name.Length == 0 ? null : name, (int)Math.Min(limit, (nuint)int.MaxValue))
+                    .GetAwaiter().GetResult();
+                return "[" + string.Join(",", states.Select(CoreJson.WriteState)) + "]";
+            }, userData);
+        }
+
+        [UnmanagedCallersOnly]
+        public static int Publish(IntPtr userData, byte* jobId, nuint jobIdLen, byte* ev, nuint evLen, void* output)
+        {
+            var id = Text(jobId, jobIdLen);
+            var json = Text(ev, evLen);
+            return Answer(output, b =>
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                var name = root.TryGetProperty("event", out var e) ? e.GetString() ?? "" : "";
+                object data = root.TryGetProperty("data", out var d) ? CoreJson.ToPlain(d) ?? new Dictionary<string, object>() : new Dictionary<string, object>();
+                b._store.PublishEventAsync(id, new LiveEvent(name, data)).GetAwaiter().GetResult();
+                return "";
+            }, userData);
         }
     }
 

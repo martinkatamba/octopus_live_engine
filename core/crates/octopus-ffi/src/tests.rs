@@ -826,3 +826,202 @@ fn a_run_returns_its_unmasked_output_and_stores_it_masked() {
         octopus_engine_free(engine);
     }
 }
+
+/// A host's state store: states by job ID, as JSON text, and the events it got.
+#[derive(Default)]
+struct HostStore {
+    states: std::sync::Mutex<Vec<(String, String)>>,
+    events: AtomicUsize,
+}
+
+unsafe fn host_store<'a>(user_data: *mut c_void) -> &'a HostStore {
+    &*(user_data as *const HostStore)
+}
+
+unsafe fn utf8<'a>(p: *const u8, len: usize) -> &'a str {
+    std::str::from_utf8(std::slice::from_raw_parts(p, len)).unwrap()
+}
+
+unsafe extern "C" fn store_save(
+    ud: *mut c_void,
+    state: *const u8,
+    len: usize,
+    out: *mut OctopusOut,
+) -> i32 {
+    let text = utf8(state, len).to_string();
+    let job = field(&parse(&text).unwrap(), "job_id")
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if job == "refused" {
+        let msg = "the store is read-only for this job";
+        octopus_out_write(out, msg.as_ptr(), msg.len());
+        return 1;
+    }
+    let mut states = host_store(ud).states.lock().unwrap();
+    states.retain(|(id, _)| *id != job);
+    states.push((job, text));
+    OCTOPUS_OK
+}
+
+unsafe extern "C" fn store_get(
+    ud: *mut c_void,
+    job: *const u8,
+    len: usize,
+    out: *mut OctopusOut,
+) -> i32 {
+    let job = utf8(job, len);
+    let states = host_store(ud).states.lock().unwrap();
+    let text = states
+        .iter()
+        .find(|(id, _)| id == job)
+        .map(|(_, s)| s.as_str())
+        .unwrap_or("null");
+    octopus_out_write(out, text.as_ptr(), text.len());
+    OCTOPUS_OK
+}
+
+unsafe extern "C" fn store_list(
+    ud: *mut c_void,
+    wf: *const u8,
+    len: usize,
+    limit: usize,
+    out: *mut OctopusOut,
+) -> i32 {
+    let wf = utf8(wf, len);
+    let states = host_store(ud).states.lock().unwrap();
+    let items: Vec<&str> = states
+        .iter()
+        .map(|(_, s)| s.as_str())
+        .filter(|s| {
+            wf.is_empty() || field(&parse(s).unwrap(), "workflow_name").as_str() == Some(wf)
+        })
+        .take(limit)
+        .collect();
+    let text = format!("[{}]", items.join(","));
+    octopus_out_write(out, text.as_ptr(), text.len());
+    OCTOPUS_OK
+}
+
+unsafe extern "C" fn store_publish(
+    ud: *mut c_void,
+    _job: *const u8,
+    _job_len: usize,
+    event: *const u8,
+    len: usize,
+    _out: *mut OctopusOut,
+) -> i32 {
+    assert!(field(&parse(utf8(event, len)).unwrap(), "event")
+        .as_str()
+        .is_some());
+    host_store(ud).events.fetch_add(1, Ordering::SeqCst);
+    OCTOPUS_OK
+}
+
+unsafe fn run_greet(engine: *mut OctopusEngine, input: &str) -> (i32, Value) {
+    let mut out = OctopusBuf::from_vec(Vec::new());
+    let status = octopus_execute(engine, c("greet").as_ptr(), c(input).as_ptr(), 0, &mut out);
+    let text = take(out);
+    (
+        status,
+        if text.is_empty() {
+            Value::Null
+        } else {
+            parse(&text).unwrap()
+        },
+    )
+}
+
+#[test]
+fn the_hosts_state_store_keeps_the_jobs() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    let store = HostStore::default();
+    let callbacks = OctopusStateStore {
+        save: Some(store_save),
+        get: Some(store_get),
+        list: Some(store_list),
+        publish: Some(store_publish),
+    };
+    unsafe {
+        let ud = &store as *const HostStore as *mut c_void;
+        assert_eq!(
+            octopus_set_host_state_store(engine, &callbacks, ud),
+            OCTOPUS_OK
+        );
+
+        let (status, state) = run_greet(engine, r#"{"name": "ada", "job_id": "j1"}"#);
+        assert_eq!(status, OCTOPUS_OK, "{:?}", last_error());
+        assert_eq!(field(&state, "status").as_str(), Some("COMPLETED"));
+        {
+            let states = store.states.lock().unwrap();
+            assert_eq!(states.len(), 1);
+            assert_eq!(states[0].0, "j1");
+            assert!(states[0].1.contains("COMPLETED"));
+        }
+        assert!(store.events.load(Ordering::SeqCst) > 0);
+
+        // The core reads its jobs back from the host.
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_get_state(engine, c("j1").as_ptr(), 0, &mut out),
+            OCTOPUS_OK
+        );
+        assert_eq!(field(&take_json(out), "job_id").as_str(), Some("j1"));
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_list_states(engine, c("greet").as_ptr(), 10, 0, &mut out),
+            OCTOPUS_OK
+        );
+        assert_eq!(take_json(out).as_array().map(|a| a.len()), Some(1));
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_ne!(
+            octopus_get_state(engine, c("nope").as_ptr(), 0, &mut out),
+            OCTOPUS_OK
+        );
+
+        // A blueprint's persistence: store doesn't replace the host's.
+        let kept = "workflow_name: greet\nversion: \"1.0.0\"\npersistence:\n  store: inmemory_but_not\nsteps:\n  - id: hello\n    activity: Hello\n    is_output: true\n";
+        assert_eq!(
+            octopus_register_blueprint(engine, c(kept).as_ptr()),
+            OCTOPUS_OK
+        );
+        let (status, _) = run_greet(engine, r#"{"name": "bo", "job_id": "j2"}"#);
+        assert_eq!(status, OCTOPUS_OK, "{:?}", last_error());
+        assert_eq!(store.states.lock().unwrap().len(), 2);
+
+        // As with every store, a run doesn't fail when saving does; the job
+        // just isn't stored.
+        let (status, _) = run_greet(engine, r#"{"name": "cy", "job_id": "refused"}"#);
+        assert_eq!(status, OCTOPUS_OK, "{:?}", last_error());
+        assert_eq!(store.states.lock().unwrap().len(), 2);
+
+        // Without save, get and list, the store is refused.
+        let partial = OctopusStateStore {
+            save: Some(store_save),
+            get: None,
+            list: None,
+            publish: None,
+        };
+        assert_ne!(
+            octopus_set_host_state_store(engine, &partial, ud),
+            OCTOPUS_OK
+        );
+
+        // A null store goes back to memory: the host's store no longer grows.
+        assert_eq!(
+            octopus_set_host_state_store(engine, std::ptr::null(), std::ptr::null_mut()),
+            OCTOPUS_OK
+        );
+        let (status, _) = run_greet(engine, r#"{"name": "di", "job_id": "j3"}"#);
+        assert_eq!(status, OCTOPUS_OK, "{:?}", last_error());
+        assert_eq!(store.states.lock().unwrap().len(), 2);
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_get_state(engine, c("j3").as_ptr(), 0, &mut out),
+            OCTOPUS_OK
+        );
+        take(out);
+        octopus_engine_free(engine);
+    }
+}

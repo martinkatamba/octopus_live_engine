@@ -13,6 +13,24 @@ internal unsafe struct OctopusBuf
 }
 
 /// <summary>
+/// The C <c>OctopusStateStore</c>: a host's state store, for
+/// <see cref="NativeMethods.octopus_set_host_state_store"/>. Each field is an
+/// unmanaged function pointer; see the comments for their signatures.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct OctopusStateStore
+{
+    /// <summary><c>int (void*, byte* state, nuint, void* out)</c>.</summary>
+    public void* Save;
+    /// <summary><c>int (void*, byte* jobId, nuint, void* out)</c>.</summary>
+    public void* Get;
+    /// <summary><c>int (void*, byte* workflow, nuint, nuint limit, void* out)</c>.</summary>
+    public void* List;
+    /// <summary><c>int (void*, byte* jobId, nuint, byte* eventJson, nuint, void* out)</c>; may be null.</summary>
+    public void* Publish;
+}
+
+/// <summary>
 /// The core's C ABI (core/crates/octopus-ffi/include/octopus.h). Callbacks are
 /// passed as unmanaged function pointers to <c>[UnmanagedCallersOnly]</c>
 /// methods, so there are no delegates to keep alive.
@@ -107,6 +125,10 @@ internal static unsafe partial class NativeMethods
     /// <summary><paramref name="call"/>: <c>int (void*, byte*, nuint, byte*, nuint, void*)</c>; <paramref name="has"/>: <c>bool (void*, byte*, nuint)</c>.</summary>
     [LibraryImport(Library)]
     internal static partial int octopus_set_activity_resolver(IntPtr engine, void* call, void* has, IntPtr userData);
+
+    /// <summary>Keeps the engine's jobs in the host's store; a null <paramref name="store"/> goes back to memory.</summary>
+    [LibraryImport(Library)]
+    internal static partial int octopus_set_host_state_store(IntPtr engine, OctopusStateStore* store, IntPtr userData);
 
     [LibraryImport(Library)]
     internal static partial void octopus_out_write(void* outBuf, byte* bytes, nuint len);

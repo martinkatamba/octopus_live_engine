@@ -261,9 +261,11 @@ when its library loads. Done so far is in done.md.
         `build_middleware_with_hooks`.
   - [x] Built-in middlewares' `after` (audit, cache) runs after a failed
         declared route too, as in Python (2026-11-28, see done.md).
-  - [ ] A host `IStateStore` (`SetStateStore`) or async dispatcher: refused
-        on the core, with a message that says so; on "auto" they move the
-        engine to .NET before it starts. Temporal itself runs in the core.
+  - [x] A host `IStateStore` (`SetStateStore`) runs on the core
+        (2026-11-28, see done.md), as a Python one does.
+  - [ ] A host async dispatcher (`SetAsyncDispatcher`): refused on the
+        core; on "auto" it moves the engine to .NET before it starts.
+        Python has none on the core either: Temporal runs in the core (D13).
 - [ ] On the .NET engine, a `mode: hybrid` blueprint whose Temporal is not
       running stops the server from starting (the auth portal example hangs
       before `/health` answers; the same on main). The core falls back to
@@ -272,8 +274,8 @@ when its library loads. Done so far is in done.md.
       Rust and .NET do (2026-11-27, see done.md). Release: SDK 1.2.0,
       prepared; publish it from the release PR's merge commit.
 - [x] Make the core the default ("auto") and flip the CI matrix
-      (2026-11-27, see done.md). On "auto", a custom state store or async
-      dispatcher moves the engine to .NET until it starts.
+      (2026-11-27, see done.md). On "auto", a custom async dispatcher
+      moves the engine to .NET until it starts.
   - [x] Check a `mode: hybrid` async step end to end on Temporal from .NET
         (2026-11-27): with #21's release library and `temporal server
         start-dev`, the worker started by `StartWorkerAsync` or by

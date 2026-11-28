@@ -59,11 +59,17 @@ win-x64. On any other platform the SDK runs them on its own .NET engine.
 
 `OCTOPUS_LIVE_ENGINE` sets the default; `engine.EngineName` says which one runs.
 
-On `"auto"`, a custom state store (`SetStateStore`) or async dispatcher
-(`SetAsyncDispatcher`) moves the instance to the .NET engine, as long as it
-hasn't run a workflow or mounted its routes yet. On the core, configure the
-store with a blueprint's `persistence:` block instead: in memory, SQLite,
-PostgreSQL, MySQL, SQL Server or Redis.
+## Stores
+
+A blueprint's `persistence:` block picks where jobs are kept: in memory,
+SQLite, PostgreSQL, MySQL, SQL Server or Redis. Or keep them in your own
+`IStateStore` with `engine.SetStateStore(store)`, on either engine; a
+blueprint's `persistence:` store then doesn't replace it. On the core, the
+core calls your store from its own threads.
+
+A custom async dispatcher (`SetAsyncDispatcher`) runs on the .NET engine
+only: on `"auto"` it moves the instance there, as long as it hasn't run a
+workflow or mounted its routes yet.
 
 `mode: hybrid` blueprints send their async steps to Temporal
 (`persistence.temporal`). The core runs the worker when the routes are mounted,

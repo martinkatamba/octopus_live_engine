@@ -52,6 +52,9 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     private bool _embeddedWorkerEnabled = true;
     private CorePipelineManager? _core;
 
+    // The store given to SetStateStore, on either engine; blueprints' persistence: stores don't replace it.
+    private IStateStore? _hostStore;
+
     // "auto", "core" or "dotnet", as resolved by the constructor.
     private readonly string _choice;
 
@@ -64,8 +67,8 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     /// the shared Rust core, octopus-ffi, when its library loads, else this SDK's own
     /// engine), "core" (the core, or an error) or "dotnet" (this SDK's own engine).
     /// Without it, the <c>OCTOPUS_LIVE_ENGINE</c> environment variable decides.
-    /// On "auto", what only the .NET engine can do (a custom state store or async
-    /// dispatcher) moves this instance to the .NET engine, if it hasn't started yet.
+    /// On "auto", what only the .NET engine can do (a custom async dispatcher) moves
+    /// this instance to the .NET engine, if it hasn't started yet.
     /// <paramref name="options"/> sets how the routes are served; by default the
     /// tooling routes are for this machine only.
     /// </summary>
@@ -102,6 +105,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     private void StartCore(string? apiKey)
     {
         _core = new CorePipelineManager(BlueprintRepo, ActivityExecutor, apiKey, Options);
+        if (_hostStore != null) _core.Core.SetHostStateStore(_hostStore);
         StateStore = new CoreStateStore(_core);
     }
 
@@ -134,7 +138,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         if (_choice != "auto")
         {
             throw new NotSupportedException(
-                $"{what} is not supported on the core yet; create the engine with engine: \"dotnet\", or configure the store with a blueprint's persistence: block");
+                $"{what} is not supported on the core; create the engine with engine: \"dotnet\"");
         }
         if (_started)
         {
@@ -145,7 +149,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         Console.Error.WriteLine($"octopus: {what} runs on the .NET engine only; this engine (\"auto\") now uses the .NET engine instead of the core");
         _core.Dispose();
         _core = null;
-        StateStore = new InMemoryStateStore();
+        StateStore = _hostStore ?? new InMemoryStateStore();
         Rewire();
         // On the core the blueprints' persistence: blocks went to the core; give them to .NET.
         foreach (var bp in BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult())
@@ -154,10 +158,26 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
-    public void SetStateStore(IStateStore store)
+    /// <summary>
+    /// Keeps the jobs in <paramref name="store"/>, on either engine; null goes back to
+    /// memory. A blueprint's <c>persistence:</c> store then doesn't replace it (its
+    /// Temporal settings still apply). On the core, the core calls the store from its
+    /// own threads, and <see cref="StateStore"/> stays the core's view of the jobs.
+    /// </summary>
+    public void SetStateStore(IStateStore? store)
     {
-        LeaveCore("A custom state store");
-        StateStore = store ?? new InMemoryStateStore();
+        _hostStore = store;
+        if (_core != null)
+        {
+            _core.Core.SetHostStateStore(store);
+            return;
+        }
+        UseStore(store ?? new InMemoryStateStore());
+    }
+
+    private void UseStore(IStateStore store)
+    {
+        StateStore = store;
         PipelineManager = new PipelineManager(BlueprintRepo, ActivityExecutor, StateStore, AsyncDispatcher);
         VisualizerService = new VisualizerService(BlueprintRepo, StateStore);
     }
@@ -268,12 +288,12 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
             storeType = s.ToString();
         }
 
-        if (!string.IsNullOrWhiteSpace(storeType) && !string.Equals(storeType, "inmemory", StringComparison.OrdinalIgnoreCase))
+        if (_hostStore == null && !string.IsNullOrWhiteSpace(storeType) && !string.Equals(storeType, "inmemory", StringComparison.OrdinalIgnoreCase))
         {
             var store = StoreFactory.Create(storeType, persDict);
             if (store != null)
             {
-                SetStateStore(store);
+                UseStore(store);
             }
         }
 
