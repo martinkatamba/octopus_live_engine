@@ -78,6 +78,35 @@ typedef int32_t (*OctopusResolveFn)(void *user_data,
 // Whether the host knows the named activity (UTF-8).
 typedef bool (*OctopusHasFn)(void *user_data, const uint8_t *name, size_t name_len);
 
+// A state store the host implements, such as an SDK's own; see
+// [`octopus_set_host_state_store`]. States travel as JSON, in the shape
+// [`octopus_get_state`] writes. Each callback returns `OCTOPUS_OK`, or
+// writes an error message to `out` with [`octopus_out_write`] and returns
+// anything else. They may run on any thread the core owns, concurrently.
+typedef struct OctopusStateStore {
+  // Stores a job's state, replacing the one stored before.
+  int32_t (*save)(void *user_data, const uint8_t *state, size_t state_len, struct OctopusOut *out);
+  // Writes the job's state to `out`, or `null` (or nothing) when the store
+  // has no such job.
+  int32_t (*get)(void *user_data, const uint8_t *job_id, size_t job_id_len, struct OctopusOut *out);
+  // Writes a JSON array of up to `limit` states of the workflow (UTF-8;
+  // empty for every workflow).
+  int32_t (*list)(void *user_data,
+                  const uint8_t *workflow,
+                  size_t workflow_len,
+                  size_t limit,
+                  struct OctopusOut *out);
+  // Receives one of the job's live events as JSON `{event, data}`, for a
+  // store that relays them to other instances. May be null. This process's
+  // subscribers ([`octopus_subscribe`]) get the events either way.
+  int32_t (*publish)(void *user_data,
+                     const uint8_t *job_id,
+                     size_t job_id_len,
+                     const uint8_t *event,
+                     size_t event_len,
+                     struct OctopusOut *out);
+} OctopusStateStore;
+
 // Receives one live event as JSON `{event, data}`, on a thread the core owns.
 typedef void (*OctopusEventFn)(void *user_data, const uint8_t *event, size_t event_len);
 
@@ -146,6 +175,20 @@ int32_t octopus_set_activity_resolver(const struct OctopusEngine *engine,
                                       OctopusResolveFn call,
                                       OctopusHasFn has,
                                       void *user_data);
+
+// Keeps the engine's jobs in a store the host implements, such as an SDK's
+// own, instead of the core's. A blueprint's `persistence:` store then doesn't
+// replace it (its Temporal settings still apply). `save`, `get` and `list`
+// are required; a null `store` goes back to an in-memory store. The
+// callbacks and `user_data` are copied; the host keeps `user_data` valid
+// until the engine is freed or its store set again.
+//
+// # Safety
+// `engine` is a live engine and `store` null or readable. The callbacks and
+// `user_data` are safe to use from any thread.
+int32_t octopus_set_host_state_store(const struct OctopusEngine *engine,
+                                     const struct OctopusStateStore *store,
+                                     void *user_data);
 
 // Sets an activity's result, replacing anything written before.
 //

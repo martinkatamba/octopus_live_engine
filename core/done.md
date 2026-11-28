@@ -3,6 +3,45 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-28: .NET: a custom state store on the core
+
+`SetStateStore` now works on the core, as a Python `IStateStore` does.
+Before, the core refused it, and on "auto" it moved the engine to .NET.
+The core keeps its jobs in the host's store and reads them back from it.
+
+- **C ABI:** `octopus_set_host_state_store` takes an `OctopusStateStore`,
+  a struct of `save`, `get`, `list` and an optional `publish` callback.
+  States travel as JSON in `octopus_get_state`'s shape; a null store goes
+  back to memory. Live events also go to this process's subscribers, as in
+  Python's bridge. Adding a function doesn't break the contract, so
+  `CONTRACT_VERSION` stays 1. An older library makes `SetStateStore` throw
+  `NotSupportedException`.
+- **Core:** `Engine::set_host_state_store` keeps a host's store when a
+  blueprint's `persistence:` names one; its Temporal settings still apply.
+  Python does the same by dropping the store from `persistence:` itself.
+  `use_in_memory_state_store` goes back.
+- **.NET:** the engine remembers the store, so it survives a new core (the
+  API key changing before start) and a move to .NET (a custom dispatcher
+  on "auto"). On both engines a blueprint's `persistence:` store no longer
+  replaces it. `StateStore` stays the core's view of the jobs. The custom
+  async dispatcher is still .NET-only.
+- **`ExecutionStatus.AWAITING_SIGNAL`:** new in .NET. The core's status
+  for a job waiting on a signal used to read as `IDLE`; through a host
+  store it would have been saved back that way.
+
+As with the core's own stores, a run doesn't fail when saving does.
+
+Tests:
+- core: `a_host_store_stays_when_a_blueprint_names_one`;
+- ffi: `the_hosts_state_store_keeps_the_jobs`;
+- .NET: `ACustomStoreKeepsTheCoresJobs`,
+  `AJobWaitingForASignalKeepsItsStatusInACustomStore`,
+  `ACustomStoreOutlivesANewApiKey`, and the dispatcher's two "auto"
+  tests, which replace the store's.
+
+The SDK passes 50/50 on both engines, and the .NET runner's conformance on
+the core is 38/38.
+
 ## 2026-11-28: .NET: middlewares' `after` on failed routes
 
 A declared route that fails (an activity throws, or a middleware exception

@@ -7,7 +7,9 @@ public enum ExecutionStatus
     COMPLETED,
     FAILED,
     ROLLED_BACK,
-    CANCELLED
+    CANCELLED,
+    /// <summary>Waiting for a signal (an <c>await_signal</c> or human step); set by the core.</summary>
+    AWAITING_SIGNAL
 }
 
 public class SingleCondition

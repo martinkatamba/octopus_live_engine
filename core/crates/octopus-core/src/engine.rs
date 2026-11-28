@@ -41,6 +41,9 @@ pub struct Engine {
     pub activity_executor: Arc<CallableActivityExecutor>,
     pub state_store: Arc<dyn IStateStore>,
     in_memory_store: Option<Arc<InMemoryStateStore>>,
+    /// The host set the store ([`Engine::set_host_state_store`]): blueprints'
+    /// `persistence:` stores don't replace it.
+    host_store: bool,
     pub pipeline_manager: Arc<PipelineManager>,
     pub visualizer_service: Arc<VisualizerService>,
     pub api_key: String,
@@ -76,6 +79,7 @@ impl Engine {
             activity_executor: executor,
             state_store: store,
             in_memory_store: Some(in_mem_store),
+            host_store: false,
             pipeline_manager: pipeline,
             visualizer_service: visualizer,
             api_key: api_key.to_string(),
@@ -106,6 +110,25 @@ impl Engine {
         self.state_store = store.clone();
         self.pipeline_manager.set_state_store(store.clone());
         self.visualizer_service.set_state_store(store);
+    }
+
+    /// Keeps the jobs in a store the host provides, such as an SDK's own. A
+    /// blueprint's `persistence:` store then doesn't replace it; its Temporal
+    /// settings still apply.
+    pub fn set_host_state_store(&mut self, store: Arc<dyn IStateStore>) {
+        self.set_state_store(store);
+        self.host_store = true;
+    }
+
+    /// Back to an in-memory store, after [`Engine::set_host_state_store`]:
+    /// blueprints' `persistence:` stores apply again to those registered from
+    /// now on.
+    pub fn use_in_memory_state_store(&mut self) {
+        let mem = InMemoryStateStore::new();
+        mem.set_limit(self.options.max_stored_executions);
+        self.set_state_store(mem.clone());
+        self.in_memory_store = Some(mem);
+        self.host_store = false;
     }
 
     pub fn set_async_dispatcher(&mut self, dispatcher: Arc<dyn IAsyncActivityDispatcher>) {
@@ -210,7 +233,7 @@ impl Engine {
             .get("store")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if !store_type.is_empty() && store_type != "inmemory" {
+        if !self.host_store && !store_type.is_empty() && store_type != "inmemory" {
             let factory = StoreFactory::new();
             let st = factory.create(store_type, Some(persistence));
             self.set_state_store(st);
@@ -606,6 +629,43 @@ steps:
             ..Default::default()
         });
         assert_eq!(open.tooling_decision(true, true), ToolingDecision::NotFound);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_host_store_stays_when_a_blueprint_names_one() {
+        fn same(a: &Arc<dyn IStateStore>, b: &Arc<dyn IStateStore>) -> bool {
+            std::ptr::eq(Arc::as_ptr(a) as *const (), Arc::as_ptr(b) as *const ())
+        }
+        let path = std::env::temp_dir().join(format!(
+            "octopus-host-store-{}.sqlite",
+            unix_nanos_for_test()
+        ));
+        let blueprint = format!(
+            "workflow_name: kept\nversion: \"1.0.0\"\npersistence:\n  store: sqlite\n  sqlite_path: \"{}\"\nsteps:\n  - id: a\n    activity: A\n",
+            path.display()
+        );
+
+        let mut engine = Engine::new("");
+        let host: Arc<dyn IStateStore> = InMemoryStateStore::new();
+        engine.set_host_state_store(host.clone());
+        engine.register_blueprint_yaml(&blueprint).unwrap();
+        assert!(same(&engine.state_store, &host));
+
+        // Back on the core's own store, a blueprint's persistence: applies again.
+        engine.use_in_memory_state_store();
+        engine.register_blueprint_yaml(&blueprint).unwrap();
+        assert!(!same(&engine.state_store, &host));
+        assert!(engine.in_memory_store.is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(feature = "sqlite")]
+    fn unix_nanos_for_test() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     }
 
     #[test]

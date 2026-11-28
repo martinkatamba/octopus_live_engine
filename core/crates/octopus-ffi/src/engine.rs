@@ -7,10 +7,12 @@ use std::ffi::{c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use octopus_core::adapters::outbound::ActivityResolver;
-use octopus_core::domain::models::{EngineOptions, ExecutionState, MiddlewareConfig};
+use std::sync::mpsc::Receiver;
+
+use octopus_core::adapters::outbound::{ActivityResolver, InMemoryStateStore};
+use octopus_core::domain::models::{EngineOptions, ExecutionState, LiveEvent, MiddlewareConfig};
 use octopus_core::domain::ports::IActivityExecutor;
-use octopus_core::domain::ports::IBlueprintRepository;
+use octopus_core::domain::ports::{IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
     build_middleware, Middleware, RequestMeta, ResponseMeta, RouteRequest, ToolingDecision,
 };
@@ -300,6 +302,231 @@ pub unsafe extern "C" fn octopus_set_activity_resolver(
             .read()
             .unwrap()
             .set_activity_resolver(Some(resolver));
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// A state store the host implements, such as an SDK's own; see
+/// [`octopus_set_host_state_store`]. States travel as JSON, in the shape
+/// [`octopus_get_state`] writes. Each callback returns `OCTOPUS_OK`, or
+/// writes an error message to `out` with [`octopus_out_write`] and returns
+/// anything else. They may run on any thread the core owns, concurrently.
+#[repr(C)]
+pub struct OctopusStateStore {
+    /// Stores a job's state, replacing the one stored before.
+    pub save: Option<
+        unsafe extern "C" fn(
+            user_data: *mut c_void,
+            state: *const u8,
+            state_len: usize,
+            out: *mut OctopusOut,
+        ) -> i32,
+    >,
+    /// Writes the job's state to `out`, or `null` (or nothing) when the store
+    /// has no such job.
+    pub get: Option<
+        unsafe extern "C" fn(
+            user_data: *mut c_void,
+            job_id: *const u8,
+            job_id_len: usize,
+            out: *mut OctopusOut,
+        ) -> i32,
+    >,
+    /// Writes a JSON array of up to `limit` states of the workflow (UTF-8;
+    /// empty for every workflow).
+    pub list: Option<
+        unsafe extern "C" fn(
+            user_data: *mut c_void,
+            workflow: *const u8,
+            workflow_len: usize,
+            limit: usize,
+            out: *mut OctopusOut,
+        ) -> i32,
+    >,
+    /// Receives one of the job's live events as JSON `{event, data}`, for a
+    /// store that relays them to other instances. May be null. This process's
+    /// subscribers ([`octopus_subscribe`]) get the events either way.
+    pub publish: Option<
+        unsafe extern "C" fn(
+            user_data: *mut c_void,
+            job_id: *const u8,
+            job_id_len: usize,
+            event: *const u8,
+            event_len: usize,
+            out: *mut OctopusOut,
+        ) -> i32,
+    >,
+}
+
+/// The host's store as the core's.
+struct HostStateStore {
+    save: unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut OctopusOut) -> i32,
+    get: unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut OctopusOut) -> i32,
+    list: unsafe extern "C" fn(*mut c_void, *const u8, usize, usize, *mut OctopusOut) -> i32,
+    publish: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *const u8,
+            usize,
+            *const u8,
+            usize,
+            *mut OctopusOut,
+        ) -> i32,
+    >,
+    user_data: UserData,
+    /// Live events for this process's subscribers.
+    events: Arc<InMemoryStateStore>,
+}
+
+impl HostStateStore {
+    /// What a callback wrote, or its error.
+    fn answer(what: &str, status: i32, out: OctopusOut) -> Result<String, String> {
+        let text = String::from_utf8_lossy(&out.bytes).into_owned();
+        if status == OCTOPUS_OK {
+            Ok(text)
+        } else if text.is_empty() {
+            Err(format!(
+                "the host's state store failed to {} (status {})",
+                what, status
+            ))
+        } else {
+            Err(text)
+        }
+    }
+
+    fn parse_state(text: &str) -> Result<Option<ExecutionState>, String> {
+        if text.trim().is_empty() {
+            return Ok(None);
+        }
+        match json::parse(text)
+            .map_err(|e| format!("the host's store answered invalid JSON: {}", e))?
+        {
+            Value::Null => Ok(None),
+            v => ExecutionState::from_value(&v).map(Some).ok_or_else(|| {
+                "the host's store answered something that is not a state".to_string()
+            }),
+        }
+    }
+}
+
+impl IStateStore for HostStateStore {
+    fn save_state(&self, state: ExecutionState) -> Result<(), String> {
+        let json = state.to_value().to_json_string();
+        let mut out = OctopusOut { bytes: Vec::new() };
+        let status = unsafe { (self.save)(self.user_data.0, json.as_ptr(), json.len(), &mut out) };
+        Self::answer("save", status, out).map(|_| ())
+    }
+
+    fn get_state(&self, job_id: &str) -> Result<ExecutionState, String> {
+        let mut out = OctopusOut { bytes: Vec::new() };
+        let status =
+            unsafe { (self.get)(self.user_data.0, job_id.as_ptr(), job_id.len(), &mut out) };
+        let text = Self::answer("get", status, out)?;
+        Self::parse_state(&text)?.ok_or_else(|| format!("state for job '{}' not found", job_id))
+    }
+
+    fn list_states(
+        &self,
+        workflow_name: &str,
+        limit: usize,
+    ) -> Result<Vec<ExecutionState>, String> {
+        let mut out = OctopusOut { bytes: Vec::new() };
+        let status = unsafe {
+            (self.list)(
+                self.user_data.0,
+                workflow_name.as_ptr(),
+                workflow_name.len(),
+                limit,
+                &mut out,
+            )
+        };
+        let text = Self::answer("list", status, out)?;
+        if text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        match json::parse(&text)
+            .map_err(|e| format!("the host's store answered invalid JSON: {}", e))?
+        {
+            Value::Array(items) => items
+                .iter()
+                .map(|v| {
+                    ExecutionState::from_value(v).ok_or_else(|| {
+                        "the host's store listed something that is not a state".to_string()
+                    })
+                })
+                .collect(),
+            Value::Null => Ok(Vec::new()),
+            _ => Err("the host's store must list states as a JSON array".to_string()),
+        }
+    }
+
+    fn publish_event(&self, job_id: &str, event: LiveEvent) -> Result<(), String> {
+        let Some(publish) = self.publish else {
+            return self.events.publish_event(job_id, event);
+        };
+        let json =
+            Value::Object(vmap! { "event" => event.event.as_str(), "data" => event.data.clone() })
+                .to_json_string();
+        let _ = self.events.publish_event(job_id, event);
+        let mut out = OctopusOut { bytes: Vec::new() };
+        let status = unsafe {
+            publish(
+                self.user_data.0,
+                job_id.as_ptr(),
+                job_id.len(),
+                json.as_ptr(),
+                json.len(),
+                &mut out,
+            )
+        };
+        Self::answer("publish", status, out).map(|_| ())
+    }
+
+    fn subscribe_events(
+        &self,
+        job_id: &str,
+    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+        self.events.subscribe_events(job_id)
+    }
+}
+
+/// Keeps the engine's jobs in a store the host implements, such as an SDK's
+/// own, instead of the core's. A blueprint's `persistence:` store then doesn't
+/// replace it (its Temporal settings still apply). `save`, `get` and `list`
+/// are required; a null `store` goes back to an in-memory store. The
+/// callbacks and `user_data` are copied; the host keeps `user_data` valid
+/// until the engine is freed or its store set again.
+///
+/// # Safety
+/// `engine` is a live engine and `store` null or readable. The callbacks and
+/// `user_data` are safe to use from any thread.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_set_host_state_store(
+    engine: *const OctopusEngine,
+    store: *const OctopusStateStore,
+    user_data: *mut c_void,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let Some(store) = store.as_ref() else {
+            e.engine.write().unwrap().use_in_memory_state_store();
+            return Ok(OCTOPUS_OK);
+        };
+        let (Some(save), Some(get), Some(list)) = (store.save, store.get, store.list) else {
+            return Err(Error::argument("the store needs save, get and list"));
+        };
+        let host = HostStateStore {
+            save,
+            get,
+            list,
+            publish: store.publish,
+            user_data: UserData(user_data),
+            events: InMemoryStateStore::new(),
+        };
+        e.engine
+            .write()
+            .unwrap()
+            .set_host_state_store(Arc::new(host));
         Ok(OCTOPUS_OK)
     })
 }

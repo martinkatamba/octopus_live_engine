@@ -156,11 +156,80 @@ public class CoreEngineTests
     }
 
     [Fact]
-    public void CustomStoresAreRefusedOnTheCore()
+    public async Task ACustomStoreKeepsTheCoresJobs()
     {
-        using var engine = new OctopusLiveEngine(engine: "core");
-        var ex = Assert.Throws<NotSupportedException>(() => engine.SetStateStore(new InMemoryStateStore()));
-        Assert.Contains("engine: \"dotnet\"", ex.Message);
+        using var engine = NewCoreEngine();
+        var store = new InMemoryStateStore();
+        engine.SetStateStore(store);
+        Assert.Equal("core", engine.EngineName);
+        await engine.RegisterBlueprintAsync(Greet());
+
+        var state = await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada", ["job_id"] = "kept-1" });
+        Assert.Equal(ExecutionStatus.COMPLETED, state.Status);
+        var stored = await store.GetStateAsync("kept-1");
+        Assert.Equal(ExecutionStatus.COMPLETED, stored!.Status);
+        Assert.Equal("HI ADA", stored.Data["shout"]);
+        Assert.Equal(2, stored.Traces.Count);
+        // The core reads its jobs back from the store.
+        Assert.Equal("kept-1", (await engine.StateStore.GetStateAsync("kept-1"))!.JobId);
+        Assert.Contains(await engine.StateStore.ListStatesAsync("greet", 10), s => s.JobId == "kept-1");
+
+        // A blueprint's persistence: store doesn't replace it.
+        var dir = Directory.CreateTempSubdirectory("octopus-store-").FullName;
+        var yaml = Path.Combine(dir, "other.yaml");
+        await File.WriteAllTextAsync(yaml, $"""
+            workflow_name: other
+            version: "1.0.0"
+            persistence:
+              store: sqlite
+              sqlite_path: "{Path.Combine(dir, "jobs.sqlite").Replace("\\", "/")}"
+            steps:
+              - id: hello
+                activity: Hello
+            """);
+        engine.LoadBlueprintFile(yaml);
+        await engine.ExecuteSyncAsync("other", new Dictionary<string, object> { ["name"] = "bo", ["job_id"] = "kept-2" });
+        Assert.NotNull(await store.GetStateAsync("kept-2"));
+
+        // Null goes back to the core's own store.
+        engine.SetStateStore(null);
+        await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "cy", ["job_id"] = "kept-3" });
+        Assert.Null(await store.GetStateAsync("kept-3"));
+        Assert.NotNull(await engine.StateStore.GetStateAsync("kept-3"));
+    }
+
+    [Fact]
+    public async Task AJobWaitingForASignalKeepsItsStatusInACustomStore()
+    {
+        using var engine = NewCoreEngine();
+        var store = new InMemoryStateStore();
+        engine.SetStateStore(store);
+        var yaml = Path.Combine(Directory.CreateTempSubdirectory("octopus-signal-").FullName, "approve.yaml");
+        await File.WriteAllTextAsync(yaml, """
+            workflow_name: approve
+            version: "1.0.0"
+            steps:
+              - id: hello
+                activity: Hello
+              - id: wait
+                await_signal: approved
+            """);
+        engine.LoadBlueprintFile(yaml);
+        var state = await engine.ExecuteSyncAsync("approve", new Dictionary<string, object> { ["name"] = "ada", ["job_id"] = "waits" });
+        Assert.Equal(ExecutionStatus.AWAITING_SIGNAL, state.Status);
+        Assert.Equal(ExecutionStatus.AWAITING_SIGNAL, (await store.GetStateAsync("waits"))!.Status);
+    }
+
+    [Fact]
+    public async Task ACustomStoreOutlivesANewApiKey()
+    {
+        using var engine = NewCoreEngine();
+        var store = new InMemoryStateStore();
+        engine.SetStateStore(store);
+        await engine.RegisterBlueprintAsync(Greet());
+        engine.ApiKey = "secret"; // makes a new core
+        await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada", ["job_id"] = "after-key" });
+        Assert.NotNull(await store.GetStateAsync("after-key"));
     }
 
     [Fact]
@@ -180,7 +249,7 @@ public class CoreEngineTests
     }
 
     [Fact]
-    public async Task OnAutoACustomStoreMovesTheEngineToDotnetBeforeItStarts()
+    public async Task OnAutoACustomDispatcherMovesTheEngineToDotnetBeforeItStarts()
     {
         using var engine = new OctopusLiveEngine(engine: "auto");
         engine.RegisterActivity("Hello", input =>
@@ -194,7 +263,10 @@ public class CoreEngineTests
 
         var store = new InMemoryStateStore();
         engine.SetStateStore(store);
+        Assert.Equal("core", engine.EngineName);
+        engine.SetAsyncDispatcher(new InMemoryAsyncActivityDispatcher());
         Assert.Equal("dotnet", engine.EngineName);
+        // The store goes with it.
         Assert.Same(store, engine.StateStore);
 
         var state = await engine.ExecuteSyncAsync("hello", new Dictionary<string, object> { ["name"] = "ada" });
@@ -203,12 +275,12 @@ public class CoreEngineTests
     }
 
     [Fact]
-    public async Task OnAutoACustomStoreIsRefusedOnceTheCoreHasStarted()
+    public async Task OnAutoACustomDispatcherIsRefusedOnceTheCoreHasStarted()
     {
         using var engine = NewCoreEngineOn("auto");
         await engine.RegisterBlueprintAsync(Greet());
         await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada" });
-        var ex = Assert.Throws<NotSupportedException>(() => engine.SetStateStore(new InMemoryStateStore()));
+        var ex = Assert.Throws<NotSupportedException>(() => engine.SetAsyncDispatcher(new InMemoryAsyncActivityDispatcher()));
         Assert.Contains("already started", ex.Message);
         Assert.Equal("core", engine.EngineName);
     }
