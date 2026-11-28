@@ -266,10 +266,10 @@ when its library loads. Done so far is in done.md.
   - [ ] A host async dispatcher (`SetAsyncDispatcher`): refused on the
         core; on "auto" it moves the engine to .NET before it starts.
         Python has none on the core either: Temporal runs in the core (D13).
-- [ ] On the .NET engine, a `mode: hybrid` blueprint whose Temporal is not
-      running stops the server from starting (the auth portal example hangs
-      before `/health` answers; the same on main). The core falls back to
-      in-process.
+- [x] On the .NET engine, a `mode: hybrid` blueprint whose Temporal is not
+      running no longer holds up startup (2026-11-28, see done.md). The
+      hang itself no longer reproduces; loading the blueprint could still
+      wait about 3 s for an unreachable host, and now doesn't.
 - [x] Python: adopt the tooling access rule (local only by default), as Go,
       Rust and .NET do (2026-11-27, see done.md). Release: SDK 1.2.0,
       prepared; publish it from the release PR's merge commit.

@@ -339,6 +339,16 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
+    /// <summary>
+    /// Starts the embedded worker off the caller's thread: connecting to Temporal can
+    /// block for seconds when the server doesn't answer, and loading a blueprint
+    /// must not wait for it. Without Temporal, async steps run in-process.
+    /// </summary>
+    private void StartWorkerInBackground(TemporalAsyncActivityDispatcher dispatcher)
+    {
+        _ = Task.Run(() => dispatcher.StartWorkerAsync(ActivityExecutor));
+    }
+
     private void ConfigureTemporalIfPresent(WorkflowBlueprint? blueprint)
     {
         if (blueprint == null || blueprint.Persistence == null) return;
@@ -388,12 +398,12 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
                 SetAsyncDispatcher(temporalDispatcher);
                 if (_embeddedWorkerEnabled)
                 {
-                    _ = temporalDispatcher.StartWorkerAsync(ActivityExecutor);
+                    StartWorkerInBackground(temporalDispatcher);
                 }
             }
             else if (AsyncDispatcher is TemporalAsyncActivityDispatcher temporalDispatcher && _embeddedWorkerEnabled && !temporalDispatcher.IsWorkerStarted)
             {
-                _ = temporalDispatcher.StartWorkerAsync(ActivityExecutor);
+                StartWorkerInBackground(temporalDispatcher);
             }
         }
     }
