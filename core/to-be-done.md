@@ -259,9 +259,8 @@ when its library loads. Done so far is in done.md.
         give a built-in its own token validator (and so on), add a hooks
         callback to `octopus_middleware_new`, as PyO3's
         `build_middleware_with_hooks`.
-  - [ ] Built-in middlewares' `after` (audit, cache) runs only after a
-        successful declared route, as on the .NET engine; Python runs it
-        after failures too.
+  - [x] Built-in middlewares' `after` (audit, cache) runs after a failed
+        declared route too, as in Python (2026-11-28, see done.md).
   - [ ] A host `IStateStore` (`SetStateStore`) or async dispatcher: refused
         on the core, with a message that says so; on "auto" they move the
         engine to .NET before it starts. Temporal itself runs in the core.

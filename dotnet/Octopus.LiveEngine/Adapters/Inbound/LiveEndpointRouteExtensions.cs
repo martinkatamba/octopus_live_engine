@@ -1012,6 +1012,13 @@ public static class LiveEndpointRouteExtensions
 
                         ctx.Response.Headers["X-Job-ID"] = jobId;
                         ctx.Response.Headers["X-Execution-Status"] = "FAILED";
+                        if (pipeline != null)
+                        {
+                            // The middlewares' `after` sees failures too, as in Python: an
+                            // audit records the status; a cache keeps only 200s.
+                            var after = existingState ?? new ExecutionState { JobId = jobId, WorkflowName = wfName };
+                            await pipeline.ProcessPostAsync(ctx, "", statusCode, sw.Elapsed.TotalMilliseconds, after);
+                        }
                         return Results.Json(new
                         {
                             error = errorName,
@@ -1078,6 +1085,13 @@ public static class LiveEndpointRouteExtensions
 
                         ctx.Response.Headers["X-Job-ID"] = jobId;
                         ctx.Response.Headers["X-Execution-Status"] = "FAILED";
+                        if (pipeline != null)
+                        {
+                            // The middlewares' `after` sees failures too, as in Python: an
+                            // audit records the status; a cache keeps only 200s.
+                            var after = existingState ?? new ExecutionState { JobId = jobId, WorkflowName = wfName };
+                            await pipeline.ProcessPostAsync(ctx, "", statusCode, sw.Elapsed.TotalMilliseconds, after);
+                        }
                         return Results.Json(new
                         {
                             error = errorName,
