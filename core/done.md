@@ -3,6 +3,36 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-28: .NET engine: startup doesn't wait for Temporal
+
+The open item said that on the .NET engine, a `mode: hybrid` blueprint whose
+Temporal isn't running stops the server from starting: the auth portal
+example hung before `/health` answered. That no longer reproduces on
+`main`. With `OCTOPUS_LIVE_ENGINE=dotnet`, and with neither Temporal nor
+Redis running, the auth portal answers `/health` 2.9 s after launch.
+`dotnet run`'s own overhead made the first launch look like 11 s. A login
+answers in 0.5 s, and its async steps run in-process after the failed
+connection.
+
+What was left: the embedded worker was started fire-and-forget, but
+`StartWorkerAsync` runs on the caller's thread up to its first real wait,
+which includes part of Temporal's connect. So `LoadBlueprintFile` waited
+for the connection:
+
+| Temporal host | Load before | Load after |
+| --- | --- | --- |
+| unroutable (`10.255.255.1`) | 3.1 s | 0.3 s |
+| refused (nothing listening) | 0.3 s, prints the connection error first | 0.1 s |
+
+The worker now starts with `Task.Run` (`StartWorkerInBackground`). With a
+Temporal dev server running it still starts, polls, and takes the async
+step.
+
+There's no test for it. The delay depends on the network: a local port that
+accepts and never answers doesn't reproduce it (0.8 s either way), so a
+timing test would be flaky. Measured with a small app in the scratchpad.
+The SDK passes 50/50 on both engines.
+
 ## 2026-11-28: .NET: a custom state store on the core
 
 `SetStateStore` now works on the core, as a Python `IStateStore` does.
