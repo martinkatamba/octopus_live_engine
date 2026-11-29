@@ -1,5 +1,4 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -399,7 +398,7 @@ impl IStateStore for RedisStateStore {
     fn subscribe_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.fallback.subscribe_events(job_id)
     }
 }

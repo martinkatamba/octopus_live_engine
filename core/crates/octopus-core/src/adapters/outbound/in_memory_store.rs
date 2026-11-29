@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, RwLock};
 
 use crate::domain::models::{ExecutionState, LiveEvent};
@@ -118,7 +118,7 @@ impl IStateStore for InMemoryStateStore {
     fn subscribe_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         let mut guard = self.inner.write().unwrap();
         let (tx, rx) = mpsc::sync_channel(50);
         let sub_id = self.next_sub_id.fetch_add(1, Ordering::SeqCst);

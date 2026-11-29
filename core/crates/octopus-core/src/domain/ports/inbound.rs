@@ -1,6 +1,4 @@
-use std::sync::mpsc::Receiver;
-
-use crate::domain::models::{APIEndpointConfig, ExecutionState, LiveEvent, WorkflowBlueprint};
+use crate::domain::models::{APIEndpointConfig, ExecutionState, WorkflowBlueprint};
 use crate::json::ValueMap;
 
 pub trait IWorkflowEngine: Send + Sync {
@@ -36,7 +34,7 @@ pub trait IWorkflowEngine: Send + Sync {
     fn stream_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String>;
+    ) -> Result<crate::domain::ports::EventSubscription, String>;
 
     fn get_execution_state(&self, job_id: &str) -> Result<ExecutionState, String>;
 

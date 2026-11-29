@@ -119,10 +119,12 @@ impl IAsyncActivityDispatcher for InMemoryAsyncActivityDispatcher {
         step_id: &str,
         executor: Arc<dyn IActivityExecutor>,
     ) {
-        let mut step = WorkflowStep::default();
-        step.id = step_id.to_string();
-        step.activity = activity_name.to_string();
-        step.retry_policy = Some(vmap! { "max_attempts" => 1i64 });
+        let step = WorkflowStep {
+            id: step_id.to_string(),
+            activity: activity_name.to_string(),
+            retry_policy: Some(vmap! { "max_attempts" => 1i64 }),
+            ..Default::default()
+        };
         self.dispatch_step(&step, payload, job_id, executor);
     }
 

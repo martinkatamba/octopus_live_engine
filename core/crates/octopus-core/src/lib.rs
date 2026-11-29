@@ -5,6 +5,12 @@
 //! compiler. HTTP routing and activity code stay in the host language.
 //! See `plan.md` at the workspace root.
 
+// A failed run returns its job with the error, `(Option<ExecutionState>,
+// String)`, so the host can store and answer it; that makes the `Err` large.
+// Boxing it would change the public API every binding uses, for a cost paid
+// once per run.
+#![allow(clippy::result_large_err)]
+
 /// Version of this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

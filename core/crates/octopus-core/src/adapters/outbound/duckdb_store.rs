@@ -7,7 +7,6 @@
 //! `execution_state_details`, which Python leaves alone. Live events stay in
 //! this process, as with Python's store.
 
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 use duckdb::types::Value as DbValue;
@@ -364,7 +363,7 @@ impl IStateStore for DuckDbStateStore {
     fn subscribe_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.cache.subscribe_events(job_id)
     }
 }

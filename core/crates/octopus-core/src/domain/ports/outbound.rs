@@ -6,6 +6,9 @@ use crate::domain::models::{
 };
 use crate::json::ValueMap;
 
+/// A job's live events, and a function that ends the subscription.
+pub type EventSubscription = (Receiver<LiveEvent>, Box<dyn FnOnce() + Send>);
+
 pub type ActivityFunc = Arc<dyn Fn(&ValueMap) -> Result<ValueMap, String> + Send + Sync + 'static>;
 
 pub trait IntoActivityFunc {
@@ -48,10 +51,7 @@ pub trait IStateStore: Send + Sync {
     fn has_listeners(&self, _job_id: &str) -> bool {
         true
     }
-    fn subscribe_events(
-        &self,
-        job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String>;
+    fn subscribe_events(&self, job_id: &str) -> Result<EventSubscription, String>;
 }
 
 pub type AsyncCompletion = Arc<dyn Fn(&str, &str, &str, ValueMap, Option<&str>) + Send + Sync>;

@@ -3,6 +3,34 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: the core's clippy lints, decided
+
+`octopus-core` had 15 clippy warnings from the older code. Fixed:
+
+- `field_reassign_with_default` (4): the blueprint, step and middleware
+  parsers and the async dispatcher set their fields in the initializer.
+- `type_complexity` (2): `EventSubscription` names `(Receiver<LiveEvent>,
+  Box<dyn FnOnce() + Send>)` in `IStateStore::subscribe_events` and
+  `IWorkflowEngine::stream_events`. It is an alias, so the bindings' own
+  stores need no change.
+
+Allowed where they are, with the reason, because a fix would change the
+public API of the published crate:
+
+- `result_large_err` (7), for the crate: a failed run returns its job with
+  the error, `(Option<ExecutionState>, String)`, so the host can store and
+  answer it. Boxing it would change every binding, to save a copy once per
+  run.
+- `module_inception` (1): `domain::models::models` is a public path.
+- `should_implement_trait` (1): `ExecutionStatus::from_str` is lenient (any
+  case; unknown is `Idle`), which `FromStr` isn't meant to be.
+
+The `ffi` workflow's `check` now runs clippy on the core and the C ABI with
+`-D warnings` (Linux, default features), so a new lint fails CI. A newer
+clippy can add lints, so a toolchain update may need a fix too. The core's
+56 tests, the C ABI's 16 and the Rust SDK's pass; the Python binding
+compiles.
+
 ## 2026-11-29: the SQL Server store, against a live server
 
 `sqlserver_store_round_trip` (`../rust/tests/state_store_integration_test.rs`,

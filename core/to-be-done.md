@@ -8,10 +8,12 @@ to [done.md](done.md) when it is finished.
 - [x] Verify the SQL Server store against a live server (2026-11-29, see
       done.md): SQL Server 2022 passes the round trip and the shared-instance
       check.
-- [ ] Decide on the 15 clippy style lints in older code: large `Err` variants,
-      `field_reassign_with_default`, complex types, and a module with the same
-      name as its parent. All 15 are in `octopus-core` now; `../rust` has
-      none.
+- [x] Decide on the 15 clippy style lints in older code (2026-11-29, see
+      done.md): 6 fixed, 9 allowed with the reason, and CI fails on any new
+      one.
+- [ ] CI doesn't run `octopus-core`'s own tests (56): only the C ABI's,
+      the SDKs' and the conformance suite reach it. Add
+      `cargo test -p octopus-live-core` to the `ffi` workflow's `check`.
 - [ ] Add a Rust column to the SDK-differences table in
       `octopus_workflow_docs/docs/09-live-engine/overview.md`.
 - [ ] Parity gap with Python: there is no equivalent of
