@@ -298,8 +298,8 @@ Done so far is in done.md.
   - [ ] Other platforms (musl, win-arm64) have no engine since 2.0.0,
         unless `OCTOPUS_CORE_LIB` points at a build of the library; ship
         their libraries if anyone needs them (see below).
-  - [ ] Publish 2.0.0, the release without the .NET engine: run `ffi` by
-        hand on `main` with `publish` once the PR is merged.
+  - [x] Publish 2.0.0, the release without the .NET engine (2026-11-29):
+        on nuget.org from `bc85077`.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
