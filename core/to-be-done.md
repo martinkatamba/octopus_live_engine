@@ -11,9 +11,8 @@ to [done.md](done.md) when it is finished.
 - [x] Decide on the 15 clippy style lints in older code (2026-11-29, see
       done.md): 6 fixed, 9 allowed with the reason, and CI fails on any new
       one.
-- [ ] CI doesn't run `octopus-core`'s own tests (56): only the C ABI's,
-      the SDKs' and the conformance suite reach it. Add
-      `cargo test -p octopus-live-core` to the `ffi` workflow's `check`.
+- [x] CI doesn't run `octopus-core`'s own tests (2026-11-30, see done.md):
+      the `ffi` workflow's `check` runs them on Linux, macOS and Windows.
 - [ ] Add a Rust column to the SDK-differences table in
       `octopus_workflow_docs/docs/09-live-engine/overview.md`.
 - [ ] Parity gap with Python: there is no equivalent of
