@@ -1,0 +1,34 @@
+workflow_name: orders
+version: "1.0.0"
+description: Take an order, charge the customer, ship it
+
+middlewares:
+  - name: RateLimitMiddleware
+    limit: 100
+    window_seconds: 60
+
+api:
+  - route: /api/v1/orders
+    method: POST
+    summary: Place an order
+    steps:
+      - id: check_stock
+        activity: CheckStock
+        description: Make sure every item is in the warehouse
+        compensation: ReleaseStock
+
+      - id: charge_card
+        activity: ChargeCard
+        description: Take the payment
+        retry_policy:
+          max_attempts: 3
+        compensation: RefundPayment
+        exceptions:
+          - exception: PaymentDeclined
+            code: 402
+            message: The card was declined
+
+      - id: ship_order
+        activity: ShipOrder
+        description: Book the courier
+        is_output: true

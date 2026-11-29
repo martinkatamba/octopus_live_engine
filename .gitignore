@@ -61,3 +61,5 @@ Thumbs.db
 # macOS
 /Library/
 .DS_Store
+# The promo video's render (promo/render.cjs writes it).
+promo/out/
