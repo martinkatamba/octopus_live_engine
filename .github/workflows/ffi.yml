@@ -49,10 +49,17 @@ jobs:
         run: cargo test -p octopus-live-ffi
       - name: Clippy, with no warnings
         # The core and the C ABI, default features. The lints the code keeps
-        # are allowed where they are, with the reason.
+        # are allowed where they are, with the reason. Clippy is pinned so a
+        # new Rust release can't fail CI with lints it adds: to move to a
+        # newer one, change CLIPPY_RUST and fix what it finds in the same PR.
         if: runner.os == 'Linux'
         working-directory: core
-        run: cargo clippy -p octopus-live-core -p octopus-live-ffi --all-targets -- -D warnings
+        env:
+          CLIPPY_RUST: "1.100.0"
+        run: |
+          rustup toolchain install "$CLIPPY_RUST" --profile minimal --component clippy
+          cargo "+$CLIPPY_RUST" clippy --version
+          cargo "+$CLIPPY_RUST" clippy -p octopus-live-core -p octopus-live-ffi --all-targets -- -D warnings
       - name: Third-party licence notices are up to date
         # The NuGet package ships them with the library.
         if: runner.os == 'Linux'
