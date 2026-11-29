@@ -3,6 +3,15 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: clippy pinned in CI
+
+The `ffi` workflow's clippy step ran the runner's Rust, so a new release
+could fail CI with lints it adds, as 1.100 did on the day the step was
+added. It now installs Rust 1.100.0 with clippy and runs that
+(`CLIPPY_RUST` in the step); moving to a newer clippy is a change to that
+value, with its fixes, in one PR. The rest of CI still builds with the
+runner's Rust.
+
 ## 2026-11-29: the core's clippy lints, decided
 
 `octopus-core` had 15 clippy warnings from the older code. Fixed:
