@@ -669,27 +669,43 @@ public static class LiveEndpointRouteExtensions
                 catch (Exception ex)
                 {
                     sw.Stop();
-                    var failedState = new ExecutionState
+                    // The engine stored the failed run, with its traces and the blueprint's
+                    // mapped code: add what the route knows rather than replace the job.
+                    var job = await workflowUseCase.GetExecutionStateAsync(jobId);
+                    if (job != null)
                     {
-                        JobId = jobId,
-                        WorkflowName = wfName,
-                        Status = ExecutionStatus.FAILED,
-                        Route = $"{prefix}/execute",
-                        Method = "POST",
-                        ClientHost = clientIp,
-                        DurationMs = sw.Elapsed.TotalMilliseconds,
-                        Error = ex.Message,
-                        ErrorType = ex.GetType().Name,
-                        ErrorCode = 500,
-                        StartedAt = DateTime.UtcNow.ToString("o"),
-                        FinishedAt = DateTime.UtcNow.ToString("o"),
-                        Data = new Dictionary<string, object>(payload)
-                    };
+                        job.Route = $"{prefix}/execute";
+                        job.Method = "POST";
+                        job.ClientHost = clientIp;
+                        job.DurationMs = sw.Elapsed.TotalMilliseconds;
+                    }
+                    else
+                    {
+                        job = new ExecutionState
+                        {
+                            JobId = jobId,
+                            WorkflowName = wfName,
+                            Status = ExecutionStatus.FAILED,
+                            Route = $"{prefix}/execute",
+                            Method = "POST",
+                            ClientHost = clientIp,
+                            DurationMs = sw.Elapsed.TotalMilliseconds,
+                            Error = ex.Message,
+                            ErrorType = ex.GetType().Name,
+                            ErrorCode = 500,
+                            StartedAt = DateTime.UtcNow.ToString("o"),
+                            FinishedAt = DateTime.UtcNow.ToString("o"),
+                            Data = new Dictionary<string, object>(payload)
+                        };
+                    }
                     if (engine?.StateStore != null)
                     {
-                        await engine.StateStore.SaveStateAsync(failedState);
+                        await engine.StateStore.SaveStateAsync(job);
                     }
-                    return Results.Problem(detail: ex.Message, statusCode: 500);
+                    var statusCode = job.ErrorCode is int code and >= 400 and < 600 ? code : 500;
+                    ctx.Response.Headers["X-Job-ID"] = jobId;
+                    ctx.Response.Headers["X-Execution-Status"] = "FAILED";
+                    return Results.Problem(detail: job.Error ?? ex.Message, statusCode: statusCode);
                 }
             }).WithTags(wfName);
 

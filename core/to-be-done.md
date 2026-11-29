@@ -303,13 +303,12 @@ when its library loads. Done so far is in done.md.
 - [ ] The .NET engine's 21 failing cases (conditions, retries, async
       steps, D14, D15–D21, job IDs, masking). Not planned: the core
       replaces that engine. If it is kept after "auto" becomes the
-      default, make it conform, or drop it.
-- [ ] On the .NET engine, the execute route answers a failed run by saving
-      a new state over the job (no traces, `error_code` 500 rather than
-      the mapped one). On the core it overwrites the core's stored job the
-      same way. Read in the code (`LiveEndpointRouteExtensions`, the
-      `/execute` handler's catch) while writing the runner; not yet
-      confirmed by a test, and no case covers HTTP.
+      default, make it conform, or drop it. Also on that engine: a failed
+      run comes back without an exception, so `/execute` answers it 200
+      with the job's data.
+- [x] The execute route no longer saves a bare state over a failed run's
+      job (2026-11-28, see done.md): it keeps the engine's job and answers
+      with its mapped code.
 
 ## Phase 5: Java SDK on the core
 

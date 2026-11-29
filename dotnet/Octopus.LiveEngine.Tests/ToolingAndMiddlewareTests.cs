@@ -55,6 +55,10 @@ steps:
   - id: order
     activity: Order
     is_output: true
+    exceptions:
+      - exception: InvalidOperationException
+        code: 409
+        message: out of stock
 ";
 
     private sealed class Server : IAsyncDisposable
@@ -253,6 +257,29 @@ steps:
         Assert.Equal(500L, Convert.ToInt64(audit["status_code"]));
         Assert.Equal("/api/v1.0.0/shop/orders", audit["route"]);
         Assert.Equal(failed.Headers.GetValues("X-Job-ID").First(), audit["job_id"]);
+    }
+
+    [Fact]
+    public async Task AFailedExecuteKeepsTheEnginesJob()
+    {
+        // The core stored the failed run with its traces and the blueprint's mapped
+        // code; the route adds what it knows instead of replacing the job. (The .NET
+        // engine returns a failed run without throwing, and answers it with 200.)
+        await using var server = await Serve(engine: "core");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1.0.0/shop/execute")
+        {
+            Content = new StringContent("{\"sku\": \"boom\", \"job_id\": \"exec-fails\"}", Encoding.UTF8, "application/json"),
+        };
+        using var res = await server.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Conflict, res.StatusCode);
+
+        var job = await server.Engine.StateStore.GetStateAsync("exec-fails");
+        Assert.NotNull(job);
+        Assert.Equal(Octopus.LiveEngine.Domain.Models.ExecutionStatus.FAILED, job!.Status);
+        Assert.Equal(409, job.ErrorCode);
+        Assert.NotEmpty(job.Traces);
+        Assert.Equal("/api/v1.0.0/shop/execute", job.Route);
+        Assert.Equal("POST", job.Method);
     }
 
     [Fact]

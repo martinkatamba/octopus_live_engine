@@ -3,6 +3,29 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-28: .NET: a failed `/execute` keeps the engine's job
+
+When a run failed, the `/execute` route caught the exception and saved a
+new state over the job. That state had no traces, `error_code` 500 instead
+of the blueprint's mapped code, and the request payload as its data. On
+the core this replaced the job the core had just stored, and the route
+answered 500.
+
+Now the catch reads the engine's job and adds what the route knows (route,
+method, client, duration) before saving it. It answers with the job's
+mapped code and message, and sets `X-Job-ID` and `X-Execution-Status:
+FAILED`, as the declared routes do. Only when the engine stored no job does
+it build one as before. Python's `/execute` doesn't replace the job either:
+it passes the route and method into the run.
+
+`AFailedExecuteKeepsTheEnginesJob` covers it on the core. A step's
+`exceptions:` maps `InvalidOperationException` to 409, and the stored job
+must keep its traces and 409, with the route and method recorded. Before
+the fix, the answer was 500. The .NET engine doesn't reach that catch: its
+failed runs come back without an exception and `/execute` answers them
+200. That is noted under its 21 failing cases. The SDK passes 51/51 on
+both engines.
+
 ## 2026-11-28: .NET engine: startup doesn't wait for Temporal
 
 The open item said that on the .NET engine, a `mode: hybrid` blueprint whose
