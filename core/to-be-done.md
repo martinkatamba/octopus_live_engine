@@ -5,9 +5,9 @@ to [done.md](done.md) when it is finished.
 
 ## Carried over from the Rust engine (`../rust`)
 
-- [ ] Verify the SQL Server store against a live server. The container crashes
-      with Docker's ~2 GB memory limit; give Docker ≥ 4 GB and run
-      `OCTOPUS_TEST_SQLSERVER_DSN=... cargo test --test state_store_integration_test sqlserver`.
+- [x] Verify the SQL Server store against a live server (2026-11-29, see
+      done.md): SQL Server 2022 passes the round trip and the shared-instance
+      check.
 - [ ] Decide on the 15 clippy style lints in older code: large `Err` variants,
       `field_reassign_with_default`, complex types, and a module with the same
       name as its parent. All 15 are in `octopus-core` now; `../rust` has
