@@ -18,7 +18,7 @@ async function clean(page) {
     defaultViewport: { width: 1400, height: 1000, deviceScaleFactor: 2 },
   });
   const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:8765/visualizer?domain=orders&job_id=${jobId}`, { waitUntil: "load", timeout: 60000 });
+  await page.goto(`${process.env.BASE || "http://127.0.0.1:8765"}/visualizer?domain=${process.env.DOMAIN || "orders"}${jobId === "-" ? "" : "&job_id=" + jobId}`, { waitUntil: "load", timeout: 60000 });
   await new Promise(r => setTimeout(r, 2000));
   const box = await page.evaluate(id => { const b = document.querySelector(`[data-cell-id="${id}"]`).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, nodeId);
   await page.mouse.click(box[0], box[1]);

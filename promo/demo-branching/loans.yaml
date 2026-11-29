@@ -1,0 +1,39 @@
+workflow_name: loans
+version: "1.0.0"
+description: Decide a loan application
+
+api:
+  - route: /api/v1/loans
+    method: POST
+    summary: Apply for a loan
+    steps:
+      - id: score_applicant
+        activity: CreditScore
+        description: Look up the applicant's credit score
+
+      - id: decide
+        description: Good scores are approved straight away
+        condition:
+          field: credit_score
+          operator: greater_than_or_equal
+          value: 700
+          then_steps:
+            - id: approve_loan
+              activity: ApproveLoan
+          else_steps:
+            - id: check_risk
+              description: Very low scores are declined
+              condition:
+                field: credit_score
+                operator: less_than
+                value: 500
+                then_steps:
+                  - id: decline_loan
+                    activity: DeclineLoan
+                else_steps:
+                  - id: underwriter_review
+                    activity: SendToUnderwriter
+
+      - id: notify_applicant
+        activity: NotifyApplicant
+        is_output: true

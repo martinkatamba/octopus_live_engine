@@ -1,4 +1,4 @@
-// Renders video.html: `node render.cjs stills OUT_DIR t1,t2,...` saves PNG stills;
+// Renders video.html (or the page PAGE names): `node render.cjs stills OUT_DIR t1,t2,...` saves PNG stills;
 // `node render.cjs video OUT.mp4 [fps]` renders every frame into an H.264 MP4.
 // TOOLS names a folder whose node_modules has puppeteer-core and ffmpeg-static.
 const path = require("path");
@@ -14,7 +14,7 @@ const [mode, out, arg] = process.argv.slice(2);
     defaultViewport: { width: 1080, height: 1920, deviceScaleFactor: 1 },
   });
   const page = await browser.newPage();
-  await page.goto("file://" + path.join(__dirname, "video.html"), { waitUntil: "load" });
+  await page.goto("file://" + path.join(__dirname, process.env.PAGE || "video.html"), { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const duration = await page.evaluate(() => window.DURATION);
 

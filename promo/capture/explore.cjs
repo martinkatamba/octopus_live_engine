@@ -18,7 +18,7 @@ async function clean(page) {
     defaultViewport: { width: 1400, height: 1000, deviceScaleFactor: 2 },
   });
   const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:8765/visualizer?domain=orders&job_id=${jobId}`, { waitUntil: "load", timeout: 60000 });
+  await page.goto(`${process.env.BASE || "http://127.0.0.1:8765"}/visualizer?domain=${process.env.DOMAIN || "orders"}${jobId === "-" ? "" : "&job_id=" + jobId}`, { waitUntil: "load", timeout: 60000 });
   // Long enough for the "trace loaded" toast to go.
   await new Promise(r => setTimeout(r, 7000));
   await clean(page);
