@@ -349,3 +349,20 @@ Done so far is in done.md.
       other way round.
 - [ ] A release process: core version, `CONTRACT_VERSION` bumps, and binding
       version pins.
+
+## The core: visualizer and saga gaps
+
+Found 2026-11-29 while making the promo video (`promo/`), on the core
+through the Python SDK.
+
+- [ ] The visualizer's end node reads "200 OK" for a failed job (dimmed, on
+      a `ROLLED_BACK` run that answered 402). It should show the job's
+      error code and message, or a failed end.
+- [ ] The step inspector of a failed step shows `FAILED` and the input, but
+      not the error message or the number of attempts, though the trace has
+      both (`error_message`, `attempts`).
+- [ ] A rollback a step triggers on purpose ignores `compensation_mode:
+      async`'s dispatcher: it always runs the compensations on a local
+      thread (`pipeline_manager.rs`, the declarative compensation branch),
+      while the failure path sends them to the async dispatcher (Temporal in
+      hybrid mode). Make both use the dispatcher.

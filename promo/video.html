@@ -1,0 +1,434 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Octopus LiveWire Short</title>
+<!--
+  The promo Short, 1080x1920. Every frame is a function of time: render.cjs
+  calls renderAt(t) for each frame and screenshots it. Open the page in a
+  browser with ?t=12.5 to see one moment, or ?play to watch it in real time.
+-->
+<style>
+  :root {
+    --bg: #0B1220; --panel: #111a2e; --line: #1f2b45;
+    --cyan: #22D3EE; --deep: #0891B2; --violet: #8B5CF6; --magenta: #d946ef;
+    --green: #10b981; --red: #ef4444; --text: #e6edf7; --muted: #8fa3bf;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1920px; overflow: hidden; background: var(--bg); }
+  body {
+    font-family: -apple-system, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: var(--text); position: relative;
+    background:
+      radial-gradient(900px 700px at 15% 8%, rgba(34, 211, 238, 0.10), transparent 70%),
+      radial-gradient(900px 800px at 90% 92%, rgba(139, 92, 246, 0.14), transparent 70%),
+      var(--bg);
+  }
+  .abs { position: absolute; }
+  .scene { position: absolute; inset: 0; opacity: 0; }
+  .mono { font-family: "SF Mono", Menlo, Monaco, monospace; }
+  .grad { background: linear-gradient(90deg, var(--cyan), var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .cap {
+    position: absolute; left: 60px; right: 60px; text-align: center;
+    font-weight: 800; font-size: 64px; line-height: 1.12; letter-spacing: -1px;
+    text-shadow: 0 4px 30px rgba(0, 0, 0, 0.6);
+  }
+  .cap .hl { color: var(--cyan); }
+  .cap .hl2 { color: var(--magenta); }
+
+  /* Brand tag at the top of the middle scenes */
+  #tag { left: 0; right: 0; top: 96px; display: flex; justify-content: center; align-items: center; gap: 14px; opacity: 0; }
+  #tag img { width: 46px; height: 46px; }
+  #tag span { font-size: 30px; font-weight: 700; letter-spacing: 1px; color: #cfe7ff; }
+
+  /* Scene 1: logo */
+  #s1 svg.icon { position: absolute; left: 340px; top: 470px; width: 400px; height: 400px; overflow: visible; }
+  #s1 .word { position: absolute; left: 290px; top: 900px; width: 500px; }
+  #s1 .slogan { position: absolute; left: 60px; right: 60px; top: 1110px; text-align: center; font-size: 50px; font-weight: 600; color: #cfe7ff; line-height: 1.2; }
+  #s1 .question { position: absolute; left: 60px; right: 60px; top: 1080px; text-align: center; font-size: 84px; font-weight: 800; line-height: 1.08; letter-spacing: -1.5px; }
+
+  /* Scene 2: people */
+  #codewall { position: absolute; left: -40px; right: -40px; top: 0; bottom: 0; font-size: 26px; line-height: 40px; color: #6b7fa3; white-space: pre; opacity: 0.12; }
+  .person { position: absolute; top: 760px; width: 300px; text-align: center; }
+  .person .face { width: 210px; height: 210px; margin: 0 auto; border-radius: 50%; background: #16223a; border: 3px solid #2a3a5c; display: flex; align-items: center; justify-content: center; font-size: 120px; }
+  .person .role { margin-top: 26px; font-size: 38px; font-weight: 700; color: #cfe7ff; }
+  .person .q { position: absolute; top: -70px; right: 20px; width: 96px; height: 96px; border-radius: 50%; background: var(--violet); color: white; font-size: 66px; font-weight: 900; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 40px rgba(139, 92, 246, 0.6); }
+
+  /* Scene 3: YAML */
+  #yaml { position: absolute; left: 40px; right: 40px; top: 440px; background: #0d1526; border: 2px solid var(--line); border-radius: 28px; padding: 74px 34px 30px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
+  #yaml .bar { position: absolute; top: 22px; left: 30px; display: flex; gap: 12px; align-items: center; }
+  #yaml .bar i { width: 18px; height: 18px; border-radius: 50%; display: block; }
+  #yaml .bar b { margin-left: 18px; font-size: 24px; font-weight: 600; color: var(--muted); }
+  .yl { position: relative; font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 26px; line-height: 38px; white-space: pre; padding-left: 10px; border-radius: 8px; }
+  .yl .k { color: var(--cyan); }
+  .yl .d { color: var(--violet); }
+  .yl .v { color: #f5f7fb; }
+  .yl .n { color: #fbbf24; }
+  .yl .hlbar { position: absolute; inset: 0 -14px; border-radius: 8px; background: rgba(34, 211, 238, 0.14); border-left: 6px solid var(--cyan); opacity: 0; }
+  #plain { position: absolute; left: 40px; right: 40px; top: 1262px; }
+  .pl { display: flex; align-items: center; gap: 22px; padding: 12px 24px; margin-bottom: 12px; border-radius: 20px; background: #121c31; border: 2px solid var(--line); font-size: 35px; font-weight: 700; opacity: 0; }
+  .pl .em { font-size: 44px; width: 56px; text-align: center; }
+
+  /* Scenes 4-5: the visualizer */
+  #win { position: absolute; left: 40px; right: 40px; top: 430px; height: 1180px; border-radius: 28px; overflow: hidden; background: #0a0f1c; border: 2px solid var(--line); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55); opacity: 0; }
+  #win .bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; background: #101a2e; border-bottom: 2px solid var(--line); display: flex; align-items: center; padding: 0 26px; gap: 12px; z-index: 5; }
+  #win .bar i { width: 18px; height: 18px; border-radius: 50%; display: block; }
+  #win .bar .url { margin-left: 20px; flex: 1; height: 40px; border-radius: 20px; background: #0b1324; color: var(--muted); font-size: 22px; display: flex; align-items: center; padding: 0 20px; }
+  #view { position: absolute; left: 0; right: 0; top: 64px; bottom: 0; overflow: hidden; }
+  #stage { position: absolute; left: 0; top: 0; width: 1400px; height: 1000px; transform-origin: 0 0; }
+  #stage img { position: absolute; left: 0; top: 0; width: 1400px; height: 1000px; }
+  #mask { position: absolute; left: 520px; width: 360px; background: linear-gradient(180deg, rgba(10, 15, 28, 0) 0, rgba(10, 15, 28, 0.86) 34px); }
+  #ring { position: absolute; border-radius: 14px; border: 3px solid var(--cyan); box-shadow: 0 0 30px var(--cyan), inset 0 0 18px rgba(34, 211, 238, 0.4); opacity: 0; }
+  #undo { position: absolute; left: 0; top: 0; width: 1400px; height: 1000px; overflow: visible; opacity: 0; }
+  #undo-label { position: absolute; left: 900px; top: 500px; font-size: 21px; font-weight: 800; color: var(--magenta); background: rgba(217, 70, 239, 0.14); border: 2px solid var(--magenta); border-radius: 10px; padding: 4px 12px; white-space: nowrap; opacity: 0; }
+  #hlbox { position: absolute; border-radius: 10px; border: 3px solid var(--magenta); box-shadow: 0 0 26px var(--magenta); opacity: 0; }
+  .chip { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); padding: 18px 30px; border-radius: 18px; font-size: 34px; font-weight: 800; white-space: nowrap; opacity: 0; z-index: 6; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5); }
+  .chip.ok { background: #062a22; border: 2px solid var(--green); color: #a7f3d0; }
+  .chip.bad { background: #2a0a10; border: 2px solid var(--red); color: #fecaca; }
+  .chip.undo { background: #2a0b2e; border: 2px solid var(--magenta); color: #f5d0fe; }
+
+  /* Scene 6: what else */
+  .card { position: absolute; left: 40px; right: 40px; border-radius: 26px; background: #0d1526; border: 2px solid var(--line); overflow: hidden; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5); opacity: 0; }
+  .card .title { position: absolute; left: 0; right: 0; top: 0; height: 76px; display: flex; align-items: center; gap: 16px; padding: 0 30px; font-size: 36px; font-weight: 800; background: #121c31; border-bottom: 2px solid var(--line); z-index: 2; }
+  .card .crop { position: absolute; left: 0; right: 0; top: 76px; bottom: 0; overflow: hidden; }
+  .card .crop img { position: absolute; width: 1400px; height: 1000px; transform-origin: 0 0; }
+  .card.temporal .body { position: absolute; left: 0; right: 0; top: 76px; bottom: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 40px; gap: 10px; }
+  .card.temporal .big { font-size: 46px; font-weight: 800; }
+  .card.temporal .small { font-size: 32px; color: var(--muted); font-weight: 600; }
+
+  /* Scene 7: end card */
+  #s7 .logo { position: absolute; left: 290px; top: 300px; width: 500px; }
+  #s7 .name { position: absolute; left: 0; right: 0; top: 790px; text-align: center; font-size: 104px; font-weight: 900; letter-spacing: -2px; }
+  #s7 .by { position: absolute; left: 0; right: 0; top: 925px; text-align: center; font-size: 38px; color: var(--muted); font-weight: 600; }
+  #s7 .slogan { position: absolute; left: 60px; right: 60px; top: 1030px; text-align: center; font-size: 54px; font-weight: 700; line-height: 1.18; color: #e8f4ff; }
+  .inst { position: absolute; left: 80px; right: 80px; height: 96px; border-radius: 48px; background: #0d1526; border: 2px solid var(--cyan); display: flex; align-items: center; gap: 22px; padding: 0 30px; box-shadow: 0 0 40px rgba(34, 211, 238, 0.2); }
+  .inst .lang { font-size: 26px; font-weight: 800; color: var(--bg); background: var(--cyan); border-radius: 14px; padding: 6px 14px; width: 128px; text-align: center; }
+  .inst code { font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 32px; color: var(--cyan); }
+  .inst.net { border-color: var(--violet); box-shadow: 0 0 40px rgba(139, 92, 246, 0.25); }
+  .inst.net .lang { background: var(--violet); color: white; }
+  .inst.net code { color: #c4b5fd; }
+  .web { position: absolute; left: 0; right: 0; text-align: center; font-size: 48px; font-weight: 800; color: #e8f4ff; letter-spacing: -0.5px; }
+</style>
+</head>
+<body>
+
+<div id="tag" class="abs"><img src="assets/octopus-icon.svg"><span>Octopus LiveWire</span></div>
+
+<!-- 1. Logo, slogan, the question -->
+<div id="s1" class="scene">
+  <svg class="icon" viewBox="0 0 128 128">
+    <defs><linearGradient id="g1" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs>
+    <path id="head" fill="url(#g1)" fill-rule="evenodd" d="M37 44a27 27 0 1 0 54 0a27 27 0 1 0 -54 0ZM51.5 44a12.5 12.5 0 1 0 25.0 0a12.5 12.5 0 1 0 -25.0 0ZM56.5 44a7.5 7.5 0 1 0 15.0 0a7.5 7.5 0 1 0 -15.0 0ZM60.5 44a3.5 3.5 0 1 0 7.0 0a3.5 3.5 0 1 0 -7.0 0Z"/>
+    <path class="arm" d="M64 70 L64 104" stroke="url(#g1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path class="arm" d="M52 68 L52 84 L40 96 L40 104" stroke="url(#g1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path class="arm" d="M76 68 L76 84 L88 96 L88 104" stroke="url(#g1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path class="arm" d="M42 62 L28 76 L18 76" stroke="url(#g1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path class="arm" d="M86 62 L100 76 L110 76" stroke="url(#g1)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <circle class="dot" cx="64" cy="111" r="6.5" fill="url(#g1)"/>
+    <circle class="dot" cx="40" cy="111" r="6.5" fill="url(#g1)"/>
+    <circle class="dot" cx="88" cy="111" r="6.5" fill="url(#g1)"/>
+    <circle class="dot" cx="13" cy="76" r="6.5" fill="url(#g1)"/>
+    <circle class="dot" cx="115" cy="76" r="6.5" fill="url(#g1)"/>
+  </svg>
+  <img class="word" src="assets/octopus-wordmark-dark-bg.svg">
+  <div class="slogan">Complex business workflows,<br>made simple.</div>
+  <div class="question">What does this API<br><span class="grad">actually do?</span></div>
+</div>
+
+<!-- 2. Only the author knows -->
+<div id="s2" class="scene">
+  <div id="codewall" class="mono"></div>
+  <div class="person" id="p1" style="left:30px"><div class="face">👩‍💻</div><div class="role">Developer</div><div class="q">?</div></div>
+  <div class="person" id="p2" style="left:390px"><div class="face">🧑‍💼</div><div class="role">Product manager</div><div class="q">?</div></div>
+  <div class="person" id="p3" style="left:750px"><div class="face">🧑‍🎓</div><div class="role">New hire</div><div class="q">?</div></div>
+  <div class="cap" style="top:1230px">Usually, only the person<br>who wrote it <span class="hl">knows.</span></div>
+</div>
+
+<!-- 3. The YAML, in plain English -->
+<div id="s3" class="scene">
+  <div class="cap" id="s3cap" style="top:200px; font-size:58px">With Octopus LiveWire, an API is<br>a <span class="hl">YAML file</span> that reads like<br>the process it runs.</div>
+  <div id="yaml"><div class="bar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#10b981"></i><b class="mono">orders.yaml</b></div><div id="ylines"></div></div>
+  <div id="plain"></div>
+</div>
+
+<!-- 4-5. The visualizer -->
+<div id="s4" class="scene">
+  <div class="cap" id="cap4" style="top:180px">And everyone can watch it run,<br><span class="hl">step by step.</span></div>
+  <div class="cap" id="cap5a" style="top:180px">When something breaks,<br>you see <span class="hl2">exactly where.</span></div>
+  <div class="cap" id="cap5b" style="top:180px">And the <span class="hl2">undo steps</span><br>run automatically.</div>
+  <div id="win">
+    <div class="bar"><i style="background:#ef4444"></i><i style="background:#f59e0b"></i><i style="background:#10b981"></i><div class="url mono">localhost:8000/visualizer</div></div>
+    <div id="view">
+      <div id="stage">
+        <img id="imgOk" src="assets/vis-ok.png">
+        <img id="imgFail" src="assets/vis-fail.png">
+        <img id="imgInsp" src="assets/vis-fail-inspector.png">
+        <div id="mask"></div>
+        <div id="ring"></div>
+        <svg id="undo" viewBox="0 0 1400 1000">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#d946ef"/></marker></defs>
+          <path id="undoPath" d="M823 600 C 900 600, 900 435, 823 435" stroke="#d946ef" stroke-width="5" fill="none" stroke-linecap="round" marker-end="url(#ah)"/>
+        </svg>
+        <div id="undo-label">↩ ReleaseStock()</div>
+        <div id="hlbox"></div>
+      </div>
+    </div>
+    <div class="chip ok" id="chipOk">✅ order-1042 · COMPLETED · 2 ms</div>
+    <div class="chip bad" id="chipBad">❌ 402 · The card was declined</div>
+    <div class="chip undo" id="chipUndo">↩ order-1043 · ROLLED_BACK</div>
+  </div>
+</div>
+
+<!-- 6. Built in -->
+<div id="s6" class="scene">
+  <div class="cap" style="top:200px">Job history, API docs,<br>Temporal support. <span class="hl">Built in.</span></div>
+  <div class="card" id="c1" style="top:470px; height:470px"><div class="title">📋 Every job, kept and searchable</div><div class="crop"><img src="assets/jobs.png" id="cimg1"></div></div>
+  <div class="card" id="c2" style="top:975px; height:330px"><div class="title">📘 API docs, generated for you</div><div class="crop" style="background:#fff"><img src="assets/docs.png" id="cimg2"></div></div>
+  <div class="card temporal" id="c3" style="top:1340px; height:250px"><div class="title">⏱ Long-running work?</div><div class="body"><div class="big">Works with <span class="grad">Temporal</span></div><div class="small">for durable async steps</div></div></div>
+</div>
+
+<!-- 7. End card -->
+<div id="s7" class="scene">
+  <img class="logo" src="assets/octopus-logo-stacked-dark-bg.svg">
+  <div class="name"><span class="grad">Octopus LiveWire</span></div>
+  <div class="by">open source, by Octopus Workflow</div>
+  <div class="slogan">Complex business workflows,<br>made simple.</div>
+  <div class="inst py" style="top:1225px"><span class="lang">Python</span><code>pip install octopus-live-wire</code></div>
+  <div class="inst net" style="top:1341px"><span class="lang">.NET</span><code>dotnet add package OctopusLiveWire</code></div>
+  <div class="web" style="top:1480px">octopusworkflow.com</div>
+</div>
+
+<script>
+const DURATION = 56;
+
+// --- easing and helpers ---------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const ramp = (t, a, b, ease = easeOut) => ease(clamp((t - a) / (b - a)));
+// 0 -> 1 between a and a+fin, 1 -> 0 between b-fout and b.
+const window_ = (t, a, b, fin = 0.4, fout = 0.4) => Math.min(ramp(t, a, a + fin), 1 - ramp(t, b - fout, b, x => x));
+const lerp = (a, b, x) => a + (b - a) * x;
+const $ = id => document.getElementById(id);
+const set = (el, opacity, transform) => { el.style.opacity = opacity; if (transform !== undefined) el.style.transform = transform; };
+// Keyframes: [[t, value], ...] interpolated with easeInOut.
+function keys(t, kf) {
+  if (t <= kf[0][0]) return kf[0][1];
+  for (let i = 1; i < kf.length; i++) {
+    if (t <= kf[i][0]) {
+      const [t0, v0] = kf[i - 1], [t1, v1] = kf[i];
+      const x = easeInOut((t - t0) / (t1 - t0));
+      return Array.isArray(v0) ? v0.map((v, j) => lerp(v, v1[j], x)) : lerp(v0, v1, x);
+    }
+  }
+  return kf[kf.length - 1][1];
+}
+
+// --- scene 2: a wall of code ------------------------------------------------
+const codeSample = [
+  "def process(req):", "    if req.get('tier') == 'VIP' and not legacy_flag:", "        ok = svc.charge(req, retries=3)",
+  "    try:", "        reserve(req['items'])  # TODO why twice?", "    except StockError as e:", "        rollback_v2(e, req)",
+  "        log.warn('see ticket #4411')", "    return handle(ok) if ok else fallback(req)", "# don't touch, ask Sam", "def fallback(r):",
+  "    return legacy.process_order_v3(r, mode=7)",
+];
+$("codewall").textContent = Array.from({ length: 60 }, (_, i) => codeSample[i % codeSample.length]).join("\n");
+
+// --- scene 3: the YAML, line by line ------------------------------------------
+const yamlText = [
+  "api:",
+  "  - route: /api/v1/orders",
+  "    method: POST",
+  "    steps:",
+  "      - id: check_stock",
+  "        activity: CheckStock",
+  "        compensation: ReleaseStock",
+  "      - id: charge_card",
+  "        activity: ChargeCard",
+  "        retry_policy:",
+  "          max_attempts: 3",
+  "        compensation: RefundPayment",
+  "        exceptions:",
+  "          - exception: PaymentDeclined",
+  "            code: 402",
+  "            message: The card was declined",
+  "      - id: ship_order",
+  "        activity: ShipOrder",
+];
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function colour(line) {
+  const m = line.match(/^(\s*)(- )?([A-Za-z_]+):( ?)(.*)$/);
+  if (!m) return esc(line);
+  const [, sp, dash, key, gap, val] = m;
+  const vcls = /^\d+$/.test(val) ? "n" : "v";
+  return sp + (dash ? `<span class="d">- </span>` : "") + `<span class="k">${key}</span>:${gap}<span class="${vcls}">${esc(val)}</span>`;
+}
+$("ylines").innerHTML = yamlText.map((l, i) => `<div class="yl" id="yl${i}"><div class="hlbar"></div>${colour(l)}</div>`).join("");
+const plain = [
+  { em: "📦", text: "Check the items are in stock", lines: [4, 5], at: 15.0 },
+  { em: "💳", text: "Charge the card, up to 3 tries", lines: [7, 8, 9, 10], at: 16.6 },
+  { em: "↩️", text: "Declined? Put the stock back, answer 402", lines: [6, 12, 13, 14, 15], at: 18.2 },
+  { em: "🚚", text: "Ship the order", lines: [16, 17], at: 19.8 },
+];
+$("plain").innerHTML = plain.map((p, i) => `<div class="pl" id="pl${i}"><span class="em">${p.em}</span><span>${p.text}</span></div>`).join("");
+
+// --- the visualizer's node boxes, in the screenshots' CSS pixels ------------
+const NODES = {
+  start: [634, 113, 132, 55], guards: [579, 250, 242, 61], check: [579, 393, 242, 83],
+  charge: [579, 558, 242, 83], ship: [579, 723, 242, 83], end: [623, 888, 154, 55],
+};
+const VIEW_W = 996, VIEW_H = 1112; // #view, inside #win's borders
+function camera(cx, cy, z) {
+  $("stage").style.transform = `translate(${VIEW_W / 2 - cx * z}px, ${VIEW_H / 2 - cy * z}px) scale(${z})`;
+}
+function ring(node, colour, pulse) {
+  const [x, y, w, h] = NODES[node], pad = 6 + pulse * 6;
+  const r = $("ring");
+  r.style.left = (x - pad) + "px"; r.style.top = (y - pad) + "px";
+  r.style.width = (w + 2 * pad) + "px"; r.style.height = (h + 2 * pad) + "px";
+  r.style.borderColor = colour; r.style.boxShadow = `0 0 30px ${colour}`;
+}
+// Hides what the run hasn't reached yet: the screenshot below revealY.
+function reveal(y) { const m = $("mask"); m.style.top = (y - 34) + "px"; m.style.height = (1000 - y + 34) + "px"; }
+// Which node the run is at, and where the reveal line is, from a list of [time, node].
+function progress(t, steps) {
+  let cur = null;
+  for (const [at, node] of steps) if (t >= at) cur = node;
+  if (!cur) return { node: null, y: NODES[steps[0][1]][1] - 10 };
+  const [, y, , h] = NODES[cur];
+  // The line slides down to the node's bottom (plus the edge below it) over 0.5 s.
+  const at = steps.find(s => s[1] === cur)[0];
+  const prevBottom = (() => { const i = steps.findIndex(s => s[1] === cur); if (i === 0) return y - 10; const [, py, , ph] = NODES[steps[i - 1][1]]; return py + ph + 40; })();
+  return { node: cur, at, y: lerp(prevBottom, y + h + 40, ramp(t, at, at + 0.5)) };
+}
+
+// --- one frame --------------------------------------------------------------
+function renderAt(t) {
+  // Scene 1: 0 - 4.2
+  const s1 = window_(t, 0, 4.2, 0.01, 0.5);
+  set($("s1"), s1);
+  const head = $("head");
+  head.style.opacity = ramp(t, 0.15, 0.8);
+  head.style.transformOrigin = "64px 44px";
+  head.style.transform = `scale(${lerp(0.6, 1, ramp(t, 0.15, 0.9))})`;
+  document.querySelectorAll("#s1 .arm").forEach((p, i) => {
+    const len = p.getTotalLength();
+    p.style.strokeDasharray = len; p.style.strokeDashoffset = len * (1 - ramp(t, 0.5 + i * 0.08, 1.3 + i * 0.08));
+  });
+  document.querySelectorAll("#s1 .dot").forEach((d, i) => {
+    const k = ramp(t, 1.25 + i * 0.06, 1.6 + i * 0.06, x => 1 - Math.pow(1 - x, 2) * Math.cos(x * 6) * 0.9 - 0.1 * (1 - x));
+    d.style.opacity = clamp(k * 3); d.style.transformBox = "fill-box"; d.style.transformOrigin = "center"; d.style.transform = `scale(${clamp(k, 0, 1.2)})`;
+  });
+  const up = ramp(t, 2.5, 3.1, easeInOut); // the logo moves up for the question
+  $("s1").querySelector("svg.icon").style.transform = `translateY(${-230 * up}px) scale(${1 - 0.25 * up})`;
+  set($("s1").querySelector(".word"), ramp(t, 1.2, 1.7) * (1 - up), `translateY(${-230 * up}px)`);
+  set($("s1").querySelector(".slogan"), ramp(t, 1.6, 2.1) * (1 - ramp(t, 2.4, 2.7)), `translateY(${20 * (1 - ramp(t, 1.6, 2.1))}px)`);
+  set($("s1").querySelector(".question"), ramp(t, 2.8, 3.3), `translateY(${-120 + 30 * (1 - ramp(t, 2.8, 3.3))}px) scale(${lerp(0.92, 1, ramp(t, 2.8, 3.3))})`);
+
+  // Brand tag: scenes 2-6
+  set($("tag"), window_(t, 4.3, 50.8, 0.5, 0.5));
+
+  // Scene 2: 4 - 9.2
+  set($("s2"), window_(t, 4.0, 9.2, 0.4, 0.5));
+  $("codewall").style.transform = `translateY(${-(t - 4) * 22}px)`;
+  ["p1", "p2", "p3"].forEach((id, i) => {
+    const a = 4.3 + i * 0.25, q = 5.0 + i * 0.45;
+    set($(id), ramp(t, a, a + 0.4), `translateY(${40 * (1 - ramp(t, a, a + 0.5))}px)`);
+    const k = ramp(t, q, q + 0.35, x => 1 + 0.25 * Math.sin(x * Math.PI) - 0.0);
+    set($(id).querySelector(".q"), clamp((t - q) * 4), `scale(${t < q ? 0 : Math.min(k, 1.25)}) rotate(${Math.sin((t - q) * 5) * 8}deg)`);
+  });
+  set($("s2").querySelector(".cap"), ramp(t, 6.3, 6.8), `translateY(${24 * (1 - ramp(t, 6.3, 6.8))}px)`);
+
+  // Scene 3: 9 - 22.2
+  set($("s3"), window_(t, 9.0, 22.2, 0.4, 0.5));
+  set($("s3cap"), ramp(t, 9.2, 9.7));
+  yamlText.forEach((_, i) => {
+    const a = 9.9 + i * 0.26;
+    set($("yl" + i), ramp(t, a, a + 0.25), `translateX(${-16 * (1 - ramp(t, a, a + 0.3))}px)`);
+  });
+  let active = -1;
+  plain.forEach((p, i) => { if (t >= p.at) active = i; });
+  plain.forEach((p, i) => {
+    set($("pl" + i), ramp(t, p.at, p.at + 0.35), `translateY(${20 * (1 - ramp(t, p.at, p.at + 0.35))}px)`);
+    const el = $("pl" + i), on = i === active;
+    el.style.borderColor = on ? "var(--cyan)" : "var(--line)";
+    el.style.background = on ? "rgba(34,211,238,0.12)" : "#121c31";
+  });
+  yamlText.forEach((_, i) => {
+    const on = active >= 0 && plain[active].lines.includes(i);
+    $("yl" + i).querySelector(".hlbar").style.opacity = on ? ramp(t, plain[active].at, plain[active].at + 0.3) : 0;
+  });
+
+  // Scenes 4-5: 22 - 45.2, one window
+  set($("s4"), window_(t, 22.0, 45.2, 0.4, 0.5));
+  set($("win"), ramp(t, 22.2, 22.8), `translateY(${50 * (1 - ramp(t, 22.2, 22.8))}px)`);
+  set($("cap4"), window_(t, 22.3, 33.9, 0.4, 0.4));
+  set($("cap5a"), window_(t, 34.0, 38.6, 0.4, 0.4));
+  set($("cap5b"), window_(t, 38.7, 45.2, 0.4, 0.4));
+  const fail = t >= 33.8;
+  set($("imgOk"), 1 - ramp(t, 33.6, 34.0));
+  set($("imgFail"), ramp(t, 33.6, 34.0) * (1 - ramp(t, 41.2, 41.7)));
+  set($("imgInsp"), ramp(t, 41.2, 41.7));
+  const okRun = [[22.6, "start"], [23.7, "guards"], [25.0, "check"], [26.3, "charge"], [27.6, "ship"], [28.9, "end"]];
+  const failRun = [[34.1, "start"], [34.6, "guards"], [35.2, "check"], [35.9, "charge"]];
+  const p = fail ? progress(t, failRun) : progress(t, okRun);
+  reveal(t >= 39.0 ? 1000 : p.y);
+  $("mask").style.opacity = fail ? 1 - ramp(t, 40.6, 41.2) : 1 - ramp(t, 30.0, 30.6);
+  if (fail && t >= 35.9) $("mask").style.top = (NODES.charge[1] + NODES.charge[3] + 6) + "px";
+  const failed = fail && p.node === "charge";
+  const pulse = 0.5 + 0.5 * Math.sin(t * 7);
+  if (p.node) ring(p.node, failed ? "#ef4444" : "#22D3EE", pulse);
+  $("ring").style.opacity = p.node ? (fail ? 1 - ramp(t, 40.4, 40.9) : 1 - ramp(t, 31.5, 32.0)) * ramp(t, p.at || 0, (p.at || 0) + 0.2) : 0;
+  if (failed && t < 36.6) $("stage").style.marginLeft = (Math.sin(t * 60) * 6 * (1 - ramp(t, 35.9, 36.6))) + "px"; else $("stage").style.marginLeft = "0px";
+  set($("chipOk"), window_(t, 29.6, 33.7, 0.35, 0.3), `translateX(-50%) translateY(${20 * (1 - ramp(t, 29.6, 30.0))}px)`);
+  set($("chipBad"), window_(t, 36.4, 40.9, 0.35, 0.3), `translateX(-50%) translateY(${20 * (1 - ramp(t, 36.4, 36.8))}px)`);
+  set($("chipUndo"), window_(t, 41.9, 45.2, 0.35, 0.3), `translateX(-50%) translateY(${20 * (1 - ramp(t, 41.9, 42.3))}px)`);
+  // The undo arrow: charge_card back up to check_stock.
+  const undoK = ramp(t, 38.9, 39.8, easeInOut);
+  const up_ = $("undoPath"), ulen = up_.getTotalLength();
+  up_.style.strokeDasharray = ulen; up_.style.strokeDashoffset = ulen * (1 - undoK);
+  $("undo").style.opacity = window_(t, 38.8, 41.4, 0.1, 0.4);
+  set($("undo-label"), window_(t, 39.6, 41.4, 0.3, 0.4));
+  // The inspector's compensation line.
+  const hb = $("hlbox");
+  hb.style.left = "1038px"; hb.style.top = "862px"; hb.style.width = "248px"; hb.style.height = "40px";
+  hb.style.opacity = window_(t, 42.2, 45.2, 0.3, 0.3) * (0.75 + 0.25 * pulse);
+  // The camera.
+  camera(...keys(t, [
+    [22.0, [700, 300, 1.55]], [24.4, [700, 330, 1.55]], [28.6, [700, 640, 1.55]],
+    [30.4, [700, 590, 1.2]], [33.6, [700, 590, 1.2]],
+    [34.0, [700, 400, 1.55]], [36.2, [700, 520, 1.6]], [38.8, [720, 520, 1.6]],
+    [40.6, [760, 540, 1.3]], [41.6, [1200, 740, 1.75]], [43.0, [1170, 800, 2.3]], [45.2, [1170, 800, 2.35]],
+  ]));
+
+  // Scene 6: 45 - 51.2
+  set($("s6"), window_(t, 45.0, 51.2, 0.4, 0.5));
+  [["c1", 45.4], ["c2", 46.5], ["c3", 47.6]].forEach(([id, a]) => set($(id), ramp(t, a, a + 0.45), `translateX(${120 * (1 - ramp(t, a, a + 0.5))}px)`));
+  // Crops: the jobs table's status, job and route columns; the docs' title and route.
+  const j = keys(t, [[45.4, 1.36], [51.2, 1.46]]);
+  $("cimg1").style.transform = `translate(${-152 * j}px, ${-238 * j}px) scale(${j})`;
+  const d = keys(t, [[46.5, 0.9], [51.2, 0.95]]);
+  $("cimg2").style.transform = `translate(${-14 * d}px, ${-44 * d}px) scale(${d})`;
+
+  // Scene 7: 51 - 55
+  set($("s7"), ramp(t, 50.8, 51.4));
+  const e = $("s7");
+  set(e.querySelector(".logo"), ramp(t, 51.0, 51.6), `scale(${lerp(0.85, 1, ramp(t, 51.0, 51.7))})`);
+  [".name", ".by", ".slogan", ".py", ".net", ".web"].forEach((sel, i) => {
+    const a = 51.3 + i * 0.22;
+    set(e.querySelector(sel), ramp(t, a, a + 0.4), `translateY(${24 * (1 - ramp(t, a, a + 0.45))}px)`);
+  });
+}
+
+window.renderAt = renderAt;
+window.DURATION = DURATION;
+const q = new URLSearchParams(location.search);
+if (q.has("play")) {
+  const t0 = performance.now();
+  const tick = () => { const t = (performance.now() - t0) / 1000; renderAt(t % DURATION); requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+} else {
+  renderAt(parseFloat(q.get("t") || "0"));
+}
+</script>
+</body>
+</html>

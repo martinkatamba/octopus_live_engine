@@ -1,0 +1,82 @@
+1
+00:00:00,300 --> 00:00:02,300
+Octopus Workflow.
+Complex business workflows, made simple.
+
+2
+00:00:02,600 --> 00:00:03,900
+Who gets the loan?
+
+3
+00:00:04,000 --> 00:00:06,200
+Can everyone on your team
+answer that from the code?
+
+4
+00:00:06,300 --> 00:00:09,000
+Write the business rules in YAML,
+where everyone can read them.
+
+5
+00:00:09,100 --> 00:00:11,300
+Here's a loan decision.
+
+6
+00:00:11,400 --> 00:00:12,700
+First, score the applicant.
+
+7
+00:00:12,800 --> 00:00:14,100
+700 or more? Approve.
+
+8
+00:00:14,200 --> 00:00:15,500
+Under 500? Decline.
+
+9
+00:00:15,600 --> 00:00:17,200
+Anything else: a person decides.
+
+10
+00:00:17,300 --> 00:00:21,800
+The visualizer draws every path,
+straight from the YAML.
+
+11
+00:00:21,900 --> 00:00:23,000
+Three applicants, three paths.
+
+12
+00:00:23,000 --> 00:00:27,400
+Ada scores 760: approved.
+
+13
+00:00:27,600 --> 00:00:32,500
+Ben scores 620:
+the application goes to an underwriter.
+
+14
+00:00:32,700 --> 00:00:37,700
+Cy scores 430: declined.
+
+15
+00:00:37,900 --> 00:00:41,500
+Click a decision to see why.
+
+16
+00:00:41,600 --> 00:00:44,200
+620 isn't 700 or more,
+so the else path ran.
+
+17
+00:00:44,300 --> 00:00:46,200
+No digging through logs.
+
+18
+00:00:46,300 --> 00:00:49,000
+Octopus LiveWire: open source,
+for Python and .NET.
+
+19
+00:00:49,100 --> 00:00:51,800
+Learn more at octopusworkflow.com.
