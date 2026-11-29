@@ -1,0 +1,33 @@
+# The old name, octopus-live-engine (1.0.0 to 1.2.0 on PyPI). It holds no
+# code: installing it installs octopus-live-wire, the SDK's name from 1.3.0.
+# Released once; the python-wheels workflow builds it with the SDK and only
+# warns when this version is already on PyPI.
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "octopus-live-engine"
+version = "1.3.0"
+description = "Renamed to octopus-live-wire: installing this installs that."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Katamba Martin" }]
+classifiers = [
+    "Development Status :: 7 - Inactive",
+    "Programming Language :: Python :: 3",
+]
+dependencies = ["octopus-live-wire>=1.3.0"]
+
+[project.optional-dependencies]
+core = ["octopus-live-wire[core]>=1.3.0"]
+dev = ["octopus-live-wire[dev]>=1.3.0"]
+
+[project.urls]
+Homepage = "https://pypi.org/project/octopus-live-wire/"
+Source = "https://github.com/martinkatamba/octopus_live_engine"
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true

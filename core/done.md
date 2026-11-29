@@ -3,6 +3,25 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: the Python SDK is `octopus-live-wire`
+
+The SDK is published as `octopus-live-wire` from 1.3.0, next to the NuGet
+package `OctopusLiveWire`. PyPI can't rename a project, so
+`octopus-live-engine` (1.0.0 to 1.2.0) stays, and its 1.3.0
+(`python/redirect`) holds no code: it requires `octopus-live-wire>=1.3.0`,
+with the `core` and `dev` extras passed on, so `pip install
+octopus-live-engine` keeps working and its page says where the SDK went.
+The import is still `octopus_live`, and `octopus-core` keeps its name.
+
+`python-wheels` builds both. A new check fails the run when the old name's
+requirement doesn't accept the SDK version built. Publishing uploads
+`octopus-live-wire` from the new `pypi-wire` environment (main only, with a
+reviewer), then the old name from `pypi-sdk`, where a version already on
+PyPI only warns. A clean virtualenv that installs
+`octopus-live-engine[core]` from this build gets `octopus-live-wire` 1.3.0
+and `octopus-core`, and `OctopusLiveEngine()` starts. The SDK's tests pass
+(97, 3 skipped).
+
 ## 2026-11-29: clippy pinned in CI
 
 The `ffi` workflow's clippy step ran the runner's Rust, so a new release
