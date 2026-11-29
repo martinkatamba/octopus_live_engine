@@ -17,7 +17,7 @@ public class ConcurrentRegistrationTests
     {
         const int engines = 32;
         var start = new Barrier(engines);
-        var all = Enumerable.Range(0, engines).Select(i => new OctopusLiveEngine(engine: "core")).ToList();
+        var all = Enumerable.Range(0, engines).Select(i => new OctopusLiveEngine()).ToList();
         try
         {
             // A thread each, so all of them can wait at the barrier together.

@@ -14,10 +14,9 @@ Running it needs Go, Cargo, Python 3.11+ and the .NET 8 SDK. The Python
 runner uses the repository's `.venv` when there is one; set `PYTHON=...` to
 pick another interpreter.
 
-The .NET SDK runs twice: on its own engine (`dotnet`) and on the core
-through its C ABI (`dotnet-core`), which checks the binding as well. The
-.NET engine is reported but not gated (`check.py --report-only dotnet`):
-the core is replacing it, and it predates most decisions.
+The .NET SDK runs on the core through its C ABI (`dotnet-core`), which
+checks the binding as well. It had its own engine until 2026-11-29, when
+that engine was dropped.
 
 ## Layout
 
@@ -25,7 +24,7 @@ the core is replacing it, and it predates most decisions.
 cases/NNN_name/blueprint.yaml   an ordinary live-engine blueprint
 cases/NNN_name/case.json        activity scripts, inputs and expectations
 runners/{go,rust,python}/       one small program per engine
-runners/dotnet/                 the .NET SDK, on its own engine or the core
+runners/dotnet/                 the .NET SDK, on the core
 runners/core/                   the core directly, with no HTTP host
 check.py                        compares the runners' output with the cases
 run.sh                          runs everything

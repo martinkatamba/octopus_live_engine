@@ -3,6 +3,34 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: .NET: the SDK's own engine is dropped
+
+The .NET SDK ran its workflows on the core by default ("auto") since
+2026-11-27, and its own engine still failed 21 of the 38 conformance cases.
+Rather than make it conform, it is gone: every workflow runs on the core,
+and `new OctopusLiveEngine()` throws when the core's library doesn't load.
+This is OctopusLiveWire 2.0.0.
+
+Removed: `PipelineManager` and its condition, saga, idempotency and masking
+services; `VisualizerService` and the .NET visualizer page (the core draws
+the diagrams and serves the page); the Temporal dispatcher and the
+`Temporalio` package (the core runs Temporal itself, D13); `SetAsyncDispatcher`;
+the `engine:` and `asyncDispatcher:` constructor arguments,
+`OCTOPUS_LIVE_ENGINE`, `EngineChoice` and `EngineName`; the public
+`MapOctopusLiveEndpoints` (use `MapLiveEndpoints`); and the routes' .NET
+access rule and client-IP code, which the core decides. Kept: the .NET
+stores (`SetStateStore` takes them), the middleware classes (code-registered
+middlewares still run in .NET, and use `InMemoryAsyncActivityDispatcher` for
+their `mode: async` activities), and the blueprint models.
+
+CI runs the SDK's tests once per OS, no longer per engine, and the
+conformance suite runs .NET once, as `dotnet-core` (38/38), gated like the
+others. The SDK passes 48 tests: three were about choosing an engine. The
+tests that drew diagrams with the .NET visualizer now draw them on the core.
+The four .NET examples build, and the package check passes on a local 2.0.0
+pack. Platforms the package carries no library for (musl, win-arm64) now
+need `OCTOPUS_CORE_LIB`.
+
 ## 2026-11-28: .NET: a failed `/execute` keeps the engine's job
 
 When a run failed, the `/execute` route caught the exception and saved a

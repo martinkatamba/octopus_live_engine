@@ -11,18 +11,6 @@ public interface ILiveWorkflowUseCase
     Task<IReadOnlyList<ExecutionState>> ListExecutionStatesAsync(string? workflowName = null, int limit = 100, CancellationToken cancellationToken = default);
 }
 
-public interface IVisualizerUseCase
-{
-    Task<Dictionary<string, object>> CompileX6DiagramAsync(
-        string workflowName,
-        string? jobId,
-        string? route = null,
-        string? method = null,
-        CancellationToken cancellationToken = default
-    );
-    Task<IReadOnlyList<WorkflowBlueprint>> ListBlueprintsAsync(CancellationToken cancellationToken = default);
-}
-
 public delegate Task<Dictionary<string, object>> ActivityHandlerFunc(Dictionary<string, object> input, CancellationToken cancellationToken);
 
 public interface IActivityExecutor
@@ -48,6 +36,7 @@ public interface IStateStore
     IAsyncEnumerable<LiveEvent> SubscribeEventsAsync(string jobId, CancellationToken cancellationToken = default);
 }
 
+/// <summary>How a code-registered middleware runs its <c>mode: async</c> activities.</summary>
 public interface IAsyncActivityDispatcher
 {
     void Dispatch(string activityName, Dictionary<string, object> payload, string jobId, string stepId, IActivityExecutor localExecutor);

@@ -6,9 +6,8 @@ using Xunit;
 namespace Octopus.LiveEngine.Tests;
 
 /// <summary>
-/// The engine on the core (octopus-ffi). Needs the library: a build in
-/// core/target, or OCTOPUS_CORE_LIB. The other tests run on whichever engine
-/// OCTOPUS_LIVE_ENGINE picks: by default "auto", which is the core.
+/// The engine on the core (octopus-ffi). Every test needs the library: a build in
+/// core/target, or OCTOPUS_CORE_LIB.
 /// </summary>
 public class CoreEngineTests
 {
@@ -22,11 +21,9 @@ public class CoreEngineTests
         },
     };
 
-    private static OctopusLiveEngine NewCoreEngine() => NewCoreEngineOn("core");
-
-    private static OctopusLiveEngine NewCoreEngineOn(string choice)
+    private static OctopusLiveEngine NewCoreEngine()
     {
-        var engine = new OctopusLiveEngine(engine: choice);
+        var engine = new OctopusLiveEngine();
         engine.RegisterActivity("Hello", input =>
             new Dictionary<string, object> { ["greeting"] = $"hi {input["name"]}" });
         engine.RegisterActivity("Shout", async (input, ct) =>
@@ -39,14 +36,11 @@ public class CoreEngineTests
     }
 
     [Fact]
-    public void TheEngineChoiceIsHonoured()
+    public void TheJobsAreTheCores()
     {
-        using var core = new OctopusLiveEngine(engine: "core");
-        Assert.Equal("core", core.EngineName);
-        Assert.IsType<CoreStateStore>(core.StateStore);
-        using var dotnet = new OctopusLiveEngine(engine: "dotnet");
-        Assert.Equal("dotnet", dotnet.EngineName);
-        Assert.Throws<ArgumentException>(() => new OctopusLiveEngine(engine: "java"));
+        using var engine = new OctopusLiveEngine();
+        Assert.IsType<CoreStateStore>(engine.StateStore);
+        Assert.IsType<CorePipelineManager>(engine.Workflows);
     }
 
     [Fact]
@@ -83,7 +77,7 @@ public class CoreEngineTests
     [Fact]
     public async Task ValuesRoundTripThroughActivities()
     {
-        using var engine = new OctopusLiveEngine(engine: "core");
+        using var engine = new OctopusLiveEngine();
         Dictionary<string, object>? seen = null;
         engine.RegisterActivity("Echo", input =>
         {
@@ -161,7 +155,6 @@ public class CoreEngineTests
         using var engine = NewCoreEngine();
         var store = new InMemoryStateStore();
         engine.SetStateStore(store);
-        Assert.Equal("core", engine.EngineName);
         await engine.RegisterBlueprintAsync(Greet());
 
         var state = await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada", ["job_id"] = "kept-1" });
@@ -233,65 +226,11 @@ public class CoreEngineTests
     }
 
     [Fact]
-    public void TheDefaultIsTheCore()
-    {
-        Assert.Equal("auto", EngineChoice.Default);
-        using var auto = new OctopusLiveEngine(engine: "auto");
-        Assert.Equal("core", auto.EngineName);
-        // An empty name counts as none, as an empty OCTOPUS_LIVE_ENGINE does.
-        Assert.Equal(EngineChoice.Resolve(null), EngineChoice.Resolve(" "));
-        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EngineChoice.EnvVar)))
-        {
-            Assert.Equal("auto", EngineChoice.Resolve(null));
-            using var unnamed = new OctopusLiveEngine();
-            Assert.Equal("core", unnamed.EngineName);
-        }
-    }
-
-    [Fact]
-    public async Task OnAutoACustomDispatcherMovesTheEngineToDotnetBeforeItStarts()
-    {
-        using var engine = new OctopusLiveEngine(engine: "auto");
-        engine.RegisterActivity("Hello", input =>
-            new Dictionary<string, object> { ["greeting"] = $"hi {input["name"]}" });
-        await engine.RegisterBlueprintAsync(new WorkflowBlueprint
-        {
-            WorkflowName = "hello",
-            Steps = new List<WorkflowStep> { new() { Id = "hello", Activity = "Hello" } },
-        });
-        Assert.Equal("core", engine.EngineName);
-
-        var store = new InMemoryStateStore();
-        engine.SetStateStore(store);
-        Assert.Equal("core", engine.EngineName);
-        engine.SetAsyncDispatcher(new InMemoryAsyncActivityDispatcher());
-        Assert.Equal("dotnet", engine.EngineName);
-        // The store goes with it.
-        Assert.Same(store, engine.StateStore);
-
-        var state = await engine.ExecuteSyncAsync("hello", new Dictionary<string, object> { ["name"] = "ada" });
-        Assert.Equal(ExecutionStatus.COMPLETED, state.Status);
-        Assert.NotNull(await store.GetStateAsync(state.JobId));
-    }
-
-    [Fact]
-    public async Task OnAutoACustomDispatcherIsRefusedOnceTheCoreHasStarted()
-    {
-        using var engine = NewCoreEngineOn("auto");
-        await engine.RegisterBlueprintAsync(Greet());
-        await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada" });
-        var ex = Assert.Throws<NotSupportedException>(() => engine.SetAsyncDispatcher(new InMemoryAsyncActivityDispatcher()));
-        Assert.Contains("already started", ex.Message);
-        Assert.Equal("core", engine.EngineName);
-    }
-
-    [Fact]
     public async Task TheCoresApiKeyCanBeSetUntilTheEngineStarts()
     {
-        using var engine = NewCoreEngineOn("core");
+        using var engine = NewCoreEngine();
         await engine.RegisterBlueprintAsync(Greet());
         engine.ApiKey = "secret";
-        Assert.Equal("core", engine.EngineName);
         // The new core has the blueprint and the activities.
         var state = await engine.ExecuteSyncAsync("greet", new Dictionary<string, object> { ["name"] = "ada" });
         Assert.Equal(ExecutionStatus.COMPLETED, state.Status);

@@ -11,40 +11,23 @@ namespace Octopus.LiveEngine.Adapters.Inbound;
 
 public static class LiveEndpointRouteExtensions
 {
-    public static IEndpointRouteBuilder MapOctopusLiveEndpoints(
-        this IEndpointRouteBuilder endpoints,
-        ILiveWorkflowUseCase workflowUseCase,
-        IVisualizerUseCase visualizerUseCase,
-        string? apiKey = null,
-        OctopusLiveEngine? engine = null
+    private static IEndpointRouteBuilder MapOctopusLiveEndpoints(
+        IEndpointRouteBuilder endpoints,
+        OctopusLiveEngine engine
     )
     {
+        var workflowUseCase = engine.Workflows;
+        var options = engine.Options;
+        // The core decides access and derives the client IP (D11, D12).
+        var corePipeline = engine.Core;
+
         // With an engine API key set, a request must carry exactly that key (X-API-Key,
         // or ?api_key=). There are no built-in keys, and a request with no key is refused.
         // The visualizer page sends its key in the header.
-        var expectedKey = string.IsNullOrEmpty(apiKey) ? null : System.Text.Encoding.UTF8.GetBytes(apiKey);
-        var options = engine?.Options ?? new EngineOptions();
-        // On the core, it decides access and derives the client IP (D11, D12).
-        var corePipeline = workflowUseCase as Octopus.LiveEngine.Core.CorePipelineManager;
-        var coreKey = corePipeline != null && (corePipeline.ApiKey ?? "") == (apiKey ?? "");
-        bool CheckAuth(HttpContext context)
-        {
-            if (coreKey)
-            {
-                return corePipeline!.Core.ApiKeyAllows(
-                    context.Request.Headers["X-API-Key"].FirstOrDefault(),
-                    context.Request.Query["api_key"].FirstOrDefault());
-            }
-            if (expectedKey == null) return true;
-            var reqKey = context.Request.Headers["X-API-Key"].FirstOrDefault();
-            if (string.IsNullOrEmpty(reqKey))
-            {
-                reqKey = context.Request.Query["api_key"].FirstOrDefault();
-            }
-            if (string.IsNullOrEmpty(reqKey)) return false;
-            return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
-                System.Text.Encoding.UTF8.GetBytes(reqKey), expectedKey);
-        }
+        bool CheckAuth(HttpContext context) =>
+            corePipeline.Core.ApiKeyAllows(
+                context.Request.Headers["X-API-Key"].FirstOrDefault(),
+                context.Request.Query["api_key"].FirstOrDefault());
 
         string ExtractOrCreateJobId(HttpContext context, Dictionary<string, object>? payload = null)
         {
@@ -67,26 +50,12 @@ public static class LiveEndpointRouteExtensions
             return jobId;
         }
 
-        // The TCP peer, as the access rules see it.
-        string Peer(HttpContext context)
-        {
-            var peer = context.Connection.RemoteIpAddress;
-            if (peer is { IsIPv4MappedToIPv6: true }) peer = peer.MapToIPv4();
-            return peer?.ToString() ?? "";
-        }
-
         // Who may use the tooling routes (the visualizer, history, streams, diagrams and
         // docs): null to serve the request, else the answer that refuses it.
         IResult? ToolingDenied(HttpContext context)
         {
             var hasAuthorizer = options.ToolingAuthorizer != null;
-            var (decision, detail) = corePipeline != null
-                ? corePipeline.Core.ToolingDecision(hasAuthorizer, AccessRules.IsLoopback(corePipeline.ClientIp(context)))
-                : AccessRules.Decide(options.Tooling, hasAuthorizer, expectedKey != null, AccessRules.IsLoopback(AccessRules.ClientIp(
-                    Peer(context),
-                    context.Request.Headers["X-Forwarded-For"].ToString(),
-                    context.Request.Headers["X-Real-IP"].ToString(),
-                    options.TrustedProxies)));
+            var (decision, detail) = corePipeline.Core.ToolingDecision(hasAuthorizer, AccessRules.IsLoopback(corePipeline.ClientIp(context)));
             switch (decision)
             {
                 case "allow":
@@ -104,21 +73,7 @@ public static class LiveEndpointRouteExtensions
             }
         }
 
-        string ExtractClientIp(HttpContext context)
-        {
-            if (corePipeline != null) return corePipeline.ClientIp(context);
-            var forwarded = context.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(forwarded))
-            {
-                return forwarded.Split(',')[0].Trim();
-            }
-            var realIp = context.Request.Headers["X-Real-IP"].FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(realIp))
-            {
-                return realIp.Trim();
-            }
-            return context.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
-        }
+        string ExtractClientIp(HttpContext context) => corePipeline.ClientIp(context);
 
         void InjectAuthContext(HttpContext ctx, Dictionary<string, object> payload)
         {
@@ -144,8 +99,8 @@ public static class LiveEndpointRouteExtensions
         {
             status = "UP",
             engine = "OCTOPUS Live In-Memory Engine (.NET)",
-            // "core" (the Rust engine core) or "dotnet", as the Python SDK reports it
-            backend = workflowUseCase is Octopus.LiveEngine.Core.CorePipelineManager ? "core" : "dotnet",
+            // The Rust engine core, as the Python SDK reports it.
+            backend = "core",
             mode = "sync",
             version = "1.0.0"
         };
@@ -156,7 +111,7 @@ public static class LiveEndpointRouteExtensions
         endpoints.MapGet("/openapi.json", async (HttpContext context) =>
         {
             if (ToolingDenied(context) is { } denied) return denied;
-            var blueprints = await visualizerUseCase.ListBlueprintsAsync();
+            var blueprints = await engine.BlueprintRepo.ListBlueprintsAsync();
             var paths = new Dictionary<string, Dictionary<string, object>>();
             var schemas = new Dictionary<string, object>();
 
@@ -172,7 +127,7 @@ public static class LiveEndpointRouteExtensions
                 }
             };
 
-            var modelRegistry = engine?.GetModelRegistry();
+            var modelRegistry = engine.GetModelRegistry();
             if (modelRegistry != null)
             {
                 foreach (var (k, t) in modelRegistry)
@@ -188,7 +143,7 @@ public static class LiveEndpointRouteExtensions
             var bearerExcludes = new List<string>();
             var bearerIncludes = new List<string>();
             var hasBearer = false;
-            var hasApiKey = !string.IsNullOrEmpty(apiKey);
+            var hasApiKey = !string.IsNullOrEmpty(engine.ApiKey);
 
             foreach (var bp in blueprints)
             {
@@ -271,7 +226,7 @@ public static class LiveEndpointRouteExtensions
                         var modelName = ep.InputModel;
                         if (!schemas.ContainsKey(modelName))
                         {
-                            var modelCls = engine?.GetModel(modelName);
+                            var modelCls = engine.GetModel(modelName);
                             if (modelCls != null)
                             {
                                 schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry);
@@ -313,7 +268,7 @@ public static class LiveEndpointRouteExtensions
                         var modelName = ep.OutputModel;
                         if (!schemas.ContainsKey(modelName))
                         {
-                            var modelCls = engine?.GetModel(modelName);
+                            var modelCls = engine.GetModel(modelName);
                             if (modelCls != null)
                             {
                                 schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry);
@@ -456,22 +411,20 @@ public static class LiveEndpointRouteExtensions
         endpoints.MapGet("/visualizer", async (HttpContext context) =>
         {
             if (ToolingDenied(context) is { } denied) return denied;
-            var blueprints = await visualizerUseCase.ListBlueprintsAsync();
+            var blueprints = await engine.BlueprintRepo.ListBlueprintsAsync();
             // Only a registered workflow's name reaches the page, which writes it into its script.
             var asked = context.Request.Query["domain"].FirstOrDefault();
             var bp = blueprints.FirstOrDefault(b => b.WorkflowName == asked) ?? blueprints.FirstOrDefault();
             var domain = bp?.WorkflowName ?? "default";
             var prefix = bp != null ? $"/api/v{bp.Version}/{domain}" : $"/api/v1.0.0/{domain}";
-            var html = corePipeline != null
-                ? Octopus.LiveEngine.Core.CoreEngine.VisualizerPage(prefix, domain)
-                : VisualizerHtmlRenderer.RenderHtml(domain, prefix);
+            var html = Octopus.LiveEngine.Core.CoreEngine.VisualizerPage(prefix, domain);
             return Results.Content(html, "text/html");
         }).WithTags("Visualizer");
 
         endpoints.MapGet("/api/visualizer/domains", async (HttpContext context) =>
         {
             if (ToolingDenied(context) is { } denied) return denied;
-            var blueprints = await visualizerUseCase.ListBlueprintsAsync();
+            var blueprints = await engine.BlueprintRepo.ListBlueprintsAsync();
             var result = blueprints.Select(bp => new
             {
                 domain = bp.WorkflowName,
@@ -533,7 +486,7 @@ public static class LiveEndpointRouteExtensions
             int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
             IReadOnlyList<ExecutionState> states;
-            if (engine?.StateStore != null)
+            if (engine.StateStore != null)
             {
                 states = await engine.StateStore.ListStatesAsync(wf, limit, context.RequestAborted);
             }
@@ -576,7 +529,7 @@ public static class LiveEndpointRouteExtensions
             int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
             IReadOnlyList<ExecutionState> states;
-            if (engine?.StateStore != null)
+            if (engine.StateStore != null)
             {
                 states = await engine.StateStore.ListStatesAsync(wf, limit, context.RequestAborted);
             }
@@ -610,12 +563,12 @@ public static class LiveEndpointRouteExtensions
         }).WithTags("Jobs");
 
         // 3. Dynamic routes per blueprint
-        var allBlueprints = visualizerUseCase.ListBlueprintsAsync().GetAwaiter().GetResult();
+        var allBlueprints = engine.BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult();
         foreach (var bp in allBlueprints)
         {
             var wfName = bp.WorkflowName;
             var prefix = $"/api/v{bp.Version}/{wfName}";
-            var pipeline = engine != null ? engine.BuildMiddlewarePipeline(bp) : null;
+            var pipeline = engine.BuildMiddlewarePipeline(bp);
 
             // Standard Execute POST
             endpoints.MapPost($"{prefix}/execute", async (HttpContext ctx, Dictionary<string, object> payload) =>
@@ -644,7 +597,7 @@ public static class LiveEndpointRouteExtensions
                     state.Route = $"{prefix}/execute";
                     state.Method = "POST";
                     state.DurationMs = sw.Elapsed.TotalMilliseconds;
-                    if (engine?.StateStore != null)
+                    if (engine.StateStore != null)
                     {
                         await engine.StateStore.SaveStateAsync(state);
                     }
@@ -698,7 +651,7 @@ public static class LiveEndpointRouteExtensions
                             Data = new Dictionary<string, object>(payload)
                         };
                     }
-                    if (engine?.StateStore != null)
+                    if (engine.StateStore != null)
                     {
                         await engine.StateStore.SaveStateAsync(job);
                     }
@@ -723,7 +676,7 @@ public static class LiveEndpointRouteExtensions
                 int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
                 IReadOnlyList<ExecutionState> states;
-                if (engine?.StateStore != null)
+                if (engine.StateStore != null)
                 {
                     states = await engine.StateStore.ListStatesAsync(wfName, limit, ctx.RequestAborted);
                 }
@@ -875,15 +828,10 @@ public static class LiveEndpointRouteExtensions
                 var jobId = ctx.Request.Query["job_id"].FirstOrDefault();
                 var route = ctx.Request.Query["route"].FirstOrDefault();
                 var method = ctx.Request.Query["method"].FirstOrDefault();
-                if (corePipeline != null)
-                {
-                    var graph = await corePipeline.DiagramAsync(wfName, jobId, route, method);
-                    return graph == null
-                        ? Results.NotFound(new { error = $"Workflow '{wfName}' not found" })
-                        : Results.Content(graph, "application/json");
-                }
-                var diagram = await visualizerUseCase.CompileX6DiagramAsync(wfName, jobId, route, method, ctx.RequestAborted);
-                return Results.Ok(diagram);
+                var graph = await corePipeline.DiagramAsync(wfName, jobId, route, method);
+                return graph == null
+                    ? Results.NotFound(new { error = $"Workflow '{wfName}' not found" })
+                    : Results.Content(graph, "application/json");
             }).WithTags(wfName);
 
             // 4. Map Declared Custom API Endpoints (from YAML `api:` section)
@@ -896,7 +844,7 @@ public static class LiveEndpointRouteExtensions
 
                 Func<HttpContext, Task<IResult>> handler = async (HttpContext ctx) =>
                 {
-                    if (engine?.StateStore != null)
+                    if (engine.StateStore != null)
                     {
                         ctx.Items["octopus_state_store"] = engine.StateStore;
                     }
@@ -954,14 +902,7 @@ public static class LiveEndpointRouteExtensions
 
                     try
                     {
-                        if (workflowUseCase is Octopus.LiveEngine.Core.IEndpointWorkflowUseCase pm)
-                        {
-                            state = await pm.ExecuteEndpointSyncAsync(wfName, ep, epRoute, epMethod, payload, ctx.RequestAborted);
-                        }
-                        else
-                        {
-                            state = await workflowUseCase.ExecuteSyncAsync(wfName, payload, ctx.RequestAborted);
-                        }
+                        state = await workflowUseCase.ExecuteEndpointSyncAsync(wfName, ep, epRoute, epMethod, payload, ctx.RequestAborted);
                     }
                     catch (OctopusMiddlewareException omEx)
                     {
@@ -997,7 +938,7 @@ public static class LiveEndpointRouteExtensions
                             existingState.Method = epMethod;
                             existingState.DurationMs = sw.Elapsed.TotalMilliseconds;
                             existingState.FinishedAt = DateTime.UtcNow.ToString("o");
-                            if (engine?.StateStore != null)
+                            if (engine.StateStore != null)
                             {
                                 await engine.StateStore.SaveStateAsync(existingState);
                             }
@@ -1020,7 +961,7 @@ public static class LiveEndpointRouteExtensions
                                 FinishedAt = DateTime.UtcNow.ToString("o"),
                                 Data = new Dictionary<string, object>(payload)
                             };
-                            if (engine?.StateStore != null)
+                            if (engine.StateStore != null)
                             {
                                 await engine.StateStore.SaveStateAsync(failedState);
                             }
@@ -1070,7 +1011,7 @@ public static class LiveEndpointRouteExtensions
                             existingState.Method = epMethod;
                             existingState.DurationMs = sw.Elapsed.TotalMilliseconds;
                             existingState.FinishedAt = DateTime.UtcNow.ToString("o");
-                            if (engine?.StateStore != null)
+                            if (engine.StateStore != null)
                             {
                                 await engine.StateStore.SaveStateAsync(existingState);
                             }
@@ -1093,7 +1034,7 @@ public static class LiveEndpointRouteExtensions
                                 FinishedAt = DateTime.UtcNow.ToString("o"),
                                 Data = new Dictionary<string, object>(payload)
                             };
-                            if (engine?.StateStore != null)
+                            if (engine.StateStore != null)
                             {
                                 await engine.StateStore.SaveStateAsync(failedState);
                             }
@@ -1122,7 +1063,7 @@ public static class LiveEndpointRouteExtensions
                     state.Route = epRoute;
                     state.Method = epMethod;
                     state.DurationMs = sw.Elapsed.TotalMilliseconds;
-                    if (engine?.StateStore != null)
+                    if (engine.StateStore != null)
                     {
                         await engine.StateStore.SaveStateAsync(state);
                     }
@@ -1190,7 +1131,7 @@ public static class LiveEndpointRouteExtensions
     )
     {
         engine.StartEmbeddedCoreWorker();
-        return endpoints.MapOctopusLiveEndpoints(engine.Workflows, engine.VisualizerService, engine.ApiKey, engine);
+        return MapOctopusLiveEndpoints(endpoints, engine);
     }
 
 

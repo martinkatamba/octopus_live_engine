@@ -57,7 +57,7 @@ public class LiveEngineTests
         Assert.Equal(230.0, Convert.ToDouble(state.Data["total"]));
 
         // Test Visualizer Diagram
-        var diagram = await engine.VisualizerService.CompileX6DiagramAsync("order_tax_pipeline", state.JobId);
+        var diagram = (await engine.CompileX6DiagramAsync("order_tax_pipeline", state.JobId))!;
         var nodes = Assert.IsAssignableFrom<IEnumerable<object>>(diagram["nodes"]);
         Assert.Equal(4, nodes.Count());
     }
@@ -510,8 +510,8 @@ public class LiveEngineTests
         Assert.Equal("PRIORITY_EXPRESS_AIR", vipState.OutputData!["shipping_method"]);
 
         // 3. Visualizer Diagram Test
-        var diagram = await engine.VisualizerService.CompileX6DiagramAsync("order_fulfillment_pipeline", null);
-        var nodes = Assert.IsAssignableFrom<IEnumerable<Dictionary<string, object>>>(diagram["nodes"]).ToList();
+        var diagram = (await engine.CompileX6DiagramAsync("order_fulfillment_pipeline", null))!;
+        var nodes = Assert.IsAssignableFrom<IEnumerable<object>>(diagram["nodes"]).Cast<Dictionary<string, object>>().ToList();
 
         var endNode = nodes.FirstOrDefault(n => n.TryGetValue("id", out var id) && id?.ToString() == "node__end");
         Assert.NotNull(endNode);
@@ -588,8 +588,8 @@ public class LiveEngineTests
         Assert.Equal("authenticated", trace.OutputPayload["status"]);
 
         // Verify visualizer diagram inspection nodes are masked
-        var diagram = await engine.VisualizerService.CompileX6DiagramAsync("secure_auth_pipeline", state.JobId);
-        var nodes = Assert.IsAssignableFrom<IEnumerable<Dictionary<string, object>>>(diagram["nodes"]).ToList();
+        var diagram = (await engine.CompileX6DiagramAsync("secure_auth_pipeline", state.JobId))!;
+        var nodes = Assert.IsAssignableFrom<IEnumerable<object>>(diagram["nodes"]).Cast<Dictionary<string, object>>().ToList();
         var authNode = nodes.FirstOrDefault(n => n.TryGetValue("id", out var id) && id?.ToString() == "node__step_auth");
         Assert.NotNull(authNode);
         var nodeData = authNode["data"] as Dictionary<string, object>;

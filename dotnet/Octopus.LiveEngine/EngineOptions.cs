@@ -44,56 +44,9 @@ public sealed class EngineOptions
     };
 }
 
-/// <summary>
-/// The core's access rules (octopus-core <c>tooling.rs</c> and <c>net.rs</c>), for the
-/// .NET engine; on the core, the core itself decides.
-/// </summary>
+/// <summary>Whether a client IP is this machine's, for the core's tooling access rule.</summary>
 internal static class AccessRules
 {
-    public const string DenyNoApiKey = "Tooling requires an API key, but none is configured.";
-    public const string DenyNotLocal = "The visualizer and execution history are only available from this machine. Configure an API key, a ToolingAuthorizer or EngineOptions.Tooling to allow remote access.";
-
-    /// <summary>allow, not_found, ask_authorizer, require_api_key or deny, with the detail of a deny.</summary>
-    public static (string Decision, string Detail) Decide(ToolingAccess tooling, bool hasAuthorizer, bool apiKeyConfigured, bool clientIsLoopback)
-    {
-        if (tooling == ToolingAccess.Disabled) return ("not_found", "");
-        if (hasAuthorizer) return ("ask_authorizer", "");
-        if (tooling == ToolingAccess.Open) return ("allow", "");
-        if (tooling == ToolingAccess.ApiKey || apiKeyConfigured)
-        {
-            return apiKeyConfigured ? ("require_api_key", "") : ("deny", DenyNoApiKey);
-        }
-        return clientIsLoopback ? ("allow", "") : ("deny", DenyNotLocal);
-    }
-
-    /// <summary>The client's IP: the TCP peer, or the forwarded headers when the peer is a trusted proxy.</summary>
-    public static string ClientIp(string? peer, string? forwardedFor, string? realIp, IEnumerable<string> trustedProxies)
-    {
-        peer = (peer ?? "").Trim();
-        if (peer.Length == 0) return "127.0.0.1";
-        if (!IPAddress.TryParse(peer, out var peerIp)) return peer;
-        if (peerIp.IsIPv4MappedToIPv6) peerIp = peerIp.MapToIPv4();
-        if (trustedProxies.Any(p => Contains(p, peerIp)))
-        {
-            var first = (forwardedFor ?? "").Split(',')[0].Trim();
-            if (first.Length > 0) return first;
-            var real = (realIp ?? "").Trim();
-            if (real.Length > 0) return real;
-        }
-        return peerIp.ToString();
-    }
-
     public static bool IsLoopback(string ip) =>
         ip == "localhost" || (IPAddress.TryParse(ip, out var a) && IPAddress.IsLoopback(a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a));
-
-    private static bool Contains(string proxy, IPAddress ip)
-    {
-        proxy = proxy.Trim();
-        if (!proxy.Contains('/'))
-        {
-            return IPAddress.TryParse(proxy, out var single)
-                && (single.IsIPv4MappedToIPv6 ? single.MapToIPv4() : single).Equals(ip);
-        }
-        return IPNetwork.TryParse(proxy, out var net) && net.Contains(ip);
-    }
 }
