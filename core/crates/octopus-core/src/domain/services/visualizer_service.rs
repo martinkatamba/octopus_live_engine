@@ -545,9 +545,7 @@ pub fn compile_diagram(
 
     let has_ingress_guards = !pre_middlewares.is_empty();
     let has_egress_guards = !post_middlewares.is_empty();
-    let initial_prev: Vec<PrevItem>;
-
-    if has_ingress_guards {
+    let initial_prev: Vec<PrevItem> = if has_ingress_guards {
         let mut mw_exc_names: HashSet<String> = HashSet::new();
         for m in &pre_middlewares {
             for e in &m.exceptions {
@@ -678,20 +676,20 @@ pub fn compile_diagram(
             }),
         }));
 
-        initial_prev = vec![PrevItem {
+        vec![PrevItem {
             id: "node__ingress_guards".to_string(),
             label: "✅ Quota & Security OK".to_string(),
             color: "#10b981".to_string(),
             executed: has_live_execution && !is_ingress_failed,
-        }];
+        }]
     } else {
-        initial_prev = vec![PrevItem {
+        vec![PrevItem {
             id: "node__start".to_string(),
             label: String::new(),
             color: "#6366f1".to_string(),
             executed: has_live_execution,
-        }];
-    }
+        }]
+    };
 
     let branch_taken = |raw_step_id: &str, step: &WorkflowStep| -> (bool, bool, bool) {
         if let Some(out) = output_map.get(raw_step_id) {

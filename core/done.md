@@ -27,7 +27,10 @@ public API of the published crate:
 
 The `ffi` workflow's `check` now runs clippy on the core and the C ABI with
 `-D warnings` (Linux, default features), so a new lint fails CI. A newer
-clippy can add lints, so a toolchain update may need a fix too. The core's
+clippy can add lints, so a toolchain update may need a fix too: the first
+run, on Rust 1.100, found two that 1.92 lacks, now fixed. The SHA-256 loop
+takes `as_chunks::<64>()` (Rust 1.88+) instead of `chunks_exact(64)`, and the
+visualizer's first node is the value of its `if`, not assigned late. The core's
 56 tests, the C ABI's 16 and the Rust SDK's pass; the Python binding
 compiles.
 
