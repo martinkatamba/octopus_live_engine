@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use crate::adapters::outbound::in_memory_store::InMemoryStateStore;
@@ -834,7 +833,7 @@ impl IStateStore for RelationalStateStore {
     fn subscribe_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.cache.subscribe_events(job_id)
     }
 }

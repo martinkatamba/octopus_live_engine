@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -1650,7 +1649,7 @@ impl IWorkflowEngine for PipelineManager {
     fn stream_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.state_store.read().unwrap().subscribe_events(job_id)
     }
 

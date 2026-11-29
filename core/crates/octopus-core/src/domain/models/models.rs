@@ -30,6 +30,8 @@ impl ExecutionStatus {
         }
     }
 
+    /// Lenient, unlike `FromStr`: any case, and an unknown status is `Idle`.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_uppercase().as_str() {
             "IDLE" => ExecutionStatus::Idle,
@@ -422,27 +424,29 @@ impl WorkflowStep {
 
     pub fn from_value(v: &Value) -> Option<Self> {
         let map = v.as_object()?;
-        let mut step = Self::default();
-        step.id = get_str(map, "id");
-        step.activity = get_str(map, "activity");
-        step.branching_step = get_str(map, "branching_step");
-        step.human_step = get_str(map, "human_step");
-        step.await_signal = get_str(map, "await_signal");
-        step.description = get_str(map, "description");
-        step.timeout_seconds = get_i64(map, "timeout_seconds").unwrap_or(0) as i32;
-        step.delay_seconds = get_f64(map, "delay_seconds").unwrap_or(0.0);
-        step.compensation = get_str(map, "compensation");
-        step.pivot = get_bool(map, "pivot").unwrap_or(false);
-        step.condition = map.get("condition").and_then(StepCondition::from_value);
-        step.conditions = map.get("conditions").and_then(ConditionsGroup::from_value);
-        step.then_steps = parse_steps_array(map.get("then_steps"));
-        step.else_steps = parse_steps_array(map.get("else_steps"));
-        step.then = parse_steps_array(map.get("then"));
-        step.r#else = parse_steps_array(map.get("else"));
-        step.r#loop = map.get("loop").and_then(|x| x.as_object()).cloned();
-        step.for_each = map.get("for_each").and_then(|x| x.as_object()).cloned();
-        step.retry_policy = map.get("retry_policy").and_then(|x| x.as_object()).cloned();
-        step.jump_to = get_str(map, "jump_to");
+        let mut step = Self {
+            id: get_str(map, "id"),
+            activity: get_str(map, "activity"),
+            branching_step: get_str(map, "branching_step"),
+            human_step: get_str(map, "human_step"),
+            await_signal: get_str(map, "await_signal"),
+            description: get_str(map, "description"),
+            timeout_seconds: get_i64(map, "timeout_seconds").unwrap_or(0) as i32,
+            delay_seconds: get_f64(map, "delay_seconds").unwrap_or(0.0),
+            compensation: get_str(map, "compensation"),
+            pivot: get_bool(map, "pivot").unwrap_or(false),
+            condition: map.get("condition").and_then(StepCondition::from_value),
+            conditions: map.get("conditions").and_then(ConditionsGroup::from_value),
+            then_steps: parse_steps_array(map.get("then_steps")),
+            else_steps: parse_steps_array(map.get("else_steps")),
+            then: parse_steps_array(map.get("then")),
+            r#else: parse_steps_array(map.get("else")),
+            r#loop: map.get("loop").and_then(|x| x.as_object()).cloned(),
+            for_each: map.get("for_each").and_then(|x| x.as_object()).cloned(),
+            retry_policy: map.get("retry_policy").and_then(|x| x.as_object()).cloned(),
+            jump_to: get_str(map, "jump_to"),
+            ..Default::default()
+        };
         step.jump_to_step_index = get_i64(map, "jump_to_step_index").and_then(|i| {
             if i >= 0 {
                 Some(i as usize)
@@ -559,8 +563,10 @@ impl MiddlewareConfig {
             });
         }
         let raw = v.as_object()?;
-        let mut m = Self::default();
-        m.r#type = "pre-request".to_string();
+        let mut m = Self {
+            r#type: "pre-request".to_string(),
+            ..Default::default()
+        };
         if let Some(name) = raw.get("name").and_then(|x| x.as_str()) {
             m.name = name.to_string();
         }
@@ -719,14 +725,16 @@ impl WorkflowBlueprint {
         let map = v
             .as_object()
             .ok_or_else(|| "Blueprint root must be a YAML/JSON mapping".to_string())?;
-        let mut bp = Self::default();
-        bp.workflow_name = get_str(map, "workflow_name");
-        bp.version = get_str(map, "version");
-        bp.namespace = get_str(map, "namespace");
-        bp.description = get_str(map, "description");
-        bp.mode = get_str(map, "mode");
-        bp.compensation_mode = get_str(map, "compensation_mode");
-        bp.allowed_initiator_roles = to_string_vec(map.get("allowed_initiator_roles"));
+        let mut bp = Self {
+            workflow_name: get_str(map, "workflow_name"),
+            version: get_str(map, "version"),
+            namespace: get_str(map, "namespace"),
+            description: get_str(map, "description"),
+            mode: get_str(map, "mode"),
+            compensation_mode: get_str(map, "compensation_mode"),
+            allowed_initiator_roles: to_string_vec(map.get("allowed_initiator_roles")),
+            ..Default::default()
+        };
 
         if let Some(mws) = map.get("middlewares").and_then(|x| x.as_array()) {
             for item in mws {

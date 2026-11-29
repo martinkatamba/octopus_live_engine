@@ -1,7 +1,7 @@
 # The C ABI (core/crates/octopus-ffi) that the .NET, Java and Go SDKs load.
 # `check` verifies that include/octopus.h matches the exports, that a C
-# program runs against the library and that the library's licence notices are
-# up to date. `build` makes the release library for each platform those SDKs
+# program runs against the library, that the core and the C ABI have no clippy
+# warnings and that the library's licence notices are up to date. `build` makes the release library for each platform those SDKs
 # ship, one artifact per .NET runtime identifier (runtimes/<rid>/native, as a
 # NuGet package lays them out), and runs the C program against it.
 #
@@ -47,6 +47,12 @@ jobs:
       - name: Tests
         working-directory: core
         run: cargo test -p octopus-live-ffi
+      - name: Clippy, with no warnings
+        # The core and the C ABI, default features. The lints the code keeps
+        # are allowed where they are, with the reason.
+        if: runner.os == 'Linux'
+        working-directory: core
+        run: cargo clippy -p octopus-live-core -p octopus-live-ffi --all-targets -- -D warnings
       - name: Third-party licence notices are up to date
         # The NuGet package ships them with the library.
         if: runner.os == 'Linux'

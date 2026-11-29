@@ -3,7 +3,6 @@
 //! Rust host and the FFI both build on it; neither wires the parts itself.
 
 use std::fs;
-use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "temporal")]
@@ -15,7 +14,7 @@ use crate::adapters::outbound::{
 use crate::crypto::constant_time_eq;
 use crate::domain::models::{
     APIEndpointConfig, EngineOptions, ErrorHandlingConfig, ExecutionState,
-    GlobalExceptionHandlerConfig, LiveEvent, MiddlewareConfig, WorkflowBlueprint,
+    GlobalExceptionHandlerConfig, MiddlewareConfig, WorkflowBlueprint,
 };
 use crate::domain::ports::{
     ActivityFunc, IActivityExecutor, IAsyncActivityDispatcher, IBlueprintRepository, IStateStore,
@@ -380,7 +379,7 @@ impl Engine {
     pub fn subscribe_events(
         &self,
         job_id: &str,
-    ) -> Result<(Receiver<LiveEvent>, Box<dyn FnOnce() + Send>), String> {
+    ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.state_store.subscribe_events(job_id)
     }
 
