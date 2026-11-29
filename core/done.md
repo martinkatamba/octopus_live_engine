@@ -3,6 +3,26 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: the SQL Server store, against a live server
+
+`sqlserver_store_round_trip` (`../rust/tests/state_store_integration_test.rs`,
+which runs the core's relational store) passes against SQL Server 2022
+(`2022-CU14-ubuntu-22.04`) in Docker with 6 GB: every field survives a save,
+an upsert replaces the traces, listing is newest first, and a second store
+on the same database reads the first one's job. The server used about
+590 MB; the old crash was Docker's 2 GB limit. Docker 20.10 can't unpack
+`2022-latest` or `2019-latest` ("invalid tar header"); the CU14 tag works.
+
+The first run failed: SQL Server logs "ready for client connections" about
+a minute before it finishes recovery and accepts logins, and the run fell
+in that gap. That run also showed a hole in the test. `StoreFactory` keeps
+jobs in memory when it can't connect, so the round trip passed on memory
+and only the shared-instance check failed. The relational tests now
+connect with `sql_backend::connect` and fail when the database can't be
+reached; `unreachable_database_falls_back_to_memory` still checks the
+factory's fallback. The test's header says how to start SQL Server and to
+wait for "Recovery is complete".
+
 ## 2026-11-29: .NET: the SDK's own engine is dropped
 
 The .NET SDK ran its workflows on the core by default ("auto") since

@@ -4,12 +4,24 @@
 //!   OCTOPUS_TEST_POSTGRES_DSN=postgresql://postgres:postgrespassword@localhost:5432/octopus_db?sslmode=disable
 //!   OCTOPUS_TEST_MYSQL_DSN=mysql://octopus_user:octopus_password@localhost:3306/octopus_db
 //!   OCTOPUS_TEST_SQLSERVER_DSN="Server=localhost,1433;Database=master;User Id=sa;Password=StrongPassword123!;TrustServerCertificate=True"
-//! SQLite always runs, against a temporary file.
+//! SQLite always runs, against a temporary file. A relational test fails
+//! when its database can't be reached, rather than pass on the memory-only
+//! store the factory falls back to.
+//!
+//! SQL Server needs about 1 GB, so give Docker more than its old 2 GB
+//! default, and wait for "Recovery is complete" in its log: it logs "ready
+//! for client connections" about a minute before it accepts logins.
+//!   docker run -d -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=StrongPassword123!' \
+//!     -p 127.0.0.1:1433:1433 mcr.microsoft.com/mssql/server:2022-latest
+//! (Docker 20.10 can't unpack `2022-latest`; `2022-CU14-ubuntu-22.04` works.)
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use octopus_live_engine::adapters::outbound::StoreFactory;
+use octopus_live_engine::adapters::outbound::{
+    sql_backend, MySqlDialect, PostgresDialect, RelationalStateStore, SqlDialect, SqlServerDialect,
+    StoreFactory,
+};
 use octopus_live_engine::domain::models::{
     ExecutionState, ExecutionStatus, LiveEvent, StepExecutionTrace,
 };
@@ -158,8 +170,19 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
 }
 
+/// A store on the database at `dsn`. Unlike `StoreFactory`, it panics when
+/// the database can't be reached instead of keeping jobs in memory.
 fn relational(kind: &str, dsn: &str) -> Arc<dyn IStateStore> {
-    StoreFactory::new().create(kind, Some(&vmap! { "dsn" => dsn }))
+    let dialect: Box<dyn SqlDialect> = match kind {
+        "postgres" => Box::new(PostgresDialect),
+        "mysql" => Box::new(MySqlDialect),
+        "sqlserver" => Box::new(SqlServerDialect),
+        other => panic!("no relational dialect {}", other),
+    };
+    let backend = sql_backend::connect(kind, dsn, 2)
+        .unwrap_or_else(|e| panic!("{} at the test DSN: {}", kind, e));
+    RelationalStateStore::with_backend(dialect, backend)
+        .unwrap_or_else(|e| panic!("{} tables: {}", kind, e))
 }
 
 #[cfg(feature = "sqlite")]
@@ -242,10 +265,10 @@ fn redis_store_round_trip_and_cross_instance_events() {
 
 #[test]
 fn unreachable_database_falls_back_to_memory() {
-    // Nothing listens on port 1; the store must still work, in memory.
-    let store = relational(
+    // Nothing listens on port 1; the factory's store must still work, in memory.
+    let store = StoreFactory::new().create(
         "postgres",
-        "postgresql://u:p@127.0.0.1:1/db?connect_timeout=1",
+        Some(&vmap! { "dsn" => "postgresql://u:p@127.0.0.1:1/db?connect_timeout=1" }),
     );
     exercise(store);
 }
