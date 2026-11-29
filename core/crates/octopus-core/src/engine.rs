@@ -763,4 +763,146 @@ steps:
             Some(&Value::String("bad item".into()))
         );
     }
+
+    /// Records what is dispatched instead of running it.
+    #[derive(Default)]
+    struct RecordingDispatcher(Mutex<Vec<(String, String)>>);
+
+    impl IAsyncActivityDispatcher for RecordingDispatcher {
+        fn dispatch(
+            &self,
+            activity_name: &str,
+            _payload: ValueMap,
+            _job_id: &str,
+            step_id: &str,
+            _executor: Arc<dyn IActivityExecutor>,
+        ) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((activity_name.to_string(), step_id.to_string()));
+        }
+        fn get_dispatcher_type(&self) -> &str {
+            "RECORDING"
+        }
+    }
+
+    #[test]
+    fn async_compensations_go_to_the_dispatcher_on_failure_and_on_a_requested_rollback() {
+        let ok = || Arc::new(|_: &ValueMap| Ok(ValueMap::new())) as ActivityFunc;
+        for (name, last) in [
+            ("asked", "  - id: abort\n    rollback: true\n"),
+            ("failed", "  - id: ship\n    activity: Ship\n"),
+        ] {
+            let mut engine = Engine::new("");
+            let dispatcher = Arc::new(RecordingDispatcher::default());
+            engine.set_async_dispatcher(dispatcher.clone());
+            engine
+                .register_blueprint_yaml(&format!(
+                    "workflow_name: {name}\nversion: \"1.0.0\"\ncompensation_mode: async\nsteps:\n\
+                     \x20 - id: reserve\n    activity: Reserve\n    compensation: Release\n\
+                     \x20 - id: pay\n    activity: Pay\n    compensation: Refund\n{last}"
+                ))
+                .unwrap();
+            for activity in ["Reserve", "Pay", "Release", "Refund"] {
+                engine.register_activity_func(activity, ok());
+            }
+            engine
+                .register_activity_func("Ship", Arc::new(|_: &ValueMap| Err("no courier".into())));
+
+            let (state, _) = engine.execute_sync(name, ValueMap::new()).unwrap_err();
+            let state = state.unwrap();
+            assert_eq!(state.status, ExecutionStatus::RolledBack, "{name}");
+            assert_eq!(
+                *dispatcher.0.lock().unwrap(),
+                [
+                    ("Refund".to_string(), "saga_pay".to_string()),
+                    ("Release".to_string(), "saga_reserve".to_string()),
+                ],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_job_shows_its_error_at_the_end_and_in_the_failed_step() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: orders
+version: "1.0.0"
+steps:
+  - id: reserve
+    activity: Reserve
+    compensation: Release
+  - id: charge_card
+    activity: Pay
+    retry_policy:
+      max_attempts: 3
+      initial_interval_ms: 1
+    exceptions:
+      - exception: PaymentDeclined
+        code: 402
+        message: The card was declined
+  - id: ship
+    activity: Ship
+"#,
+            )
+            .unwrap();
+        for activity in ["Reserve", "Release", "Ship"] {
+            engine.register_activity_func(activity, Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        }
+        engine.register_activity_func(
+            "Pay",
+            Arc::new(|_: &ValueMap| Err("PaymentDeclined: card declined by the bank".into())),
+        );
+        let (state, _) = engine.execute_sync("orders", ValueMap::new()).unwrap_err();
+        let state = state.unwrap();
+        assert_eq!(state.error_code, Some(402));
+
+        let graph = engine
+            .compile_diagram("orders", Some(&state.job_id), None, None)
+            .unwrap();
+        let find = |key: &str, id: &str| -> ValueMap {
+            graph[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+                .and_then(|n| n.as_object())
+                .unwrap_or_else(|| panic!("no {} {}", key, id))
+                .clone()
+        };
+        let end = find("nodes", "node__end_job_failed");
+        assert_eq!(
+            end["label"].as_str(),
+            Some("🛑 402 · The card was declined")
+        );
+        assert_eq!(
+            end["data"].get("type").and_then(|v| v.as_str()),
+            Some("end_failed")
+        );
+        let edge = find("edges", "edge_node__charge_card_to_node__end_job_failed");
+        assert_eq!(edge["source"].as_str(), Some("node__charge_card"));
+        // The success end is still drawn, as the path the job didn't take.
+        assert_eq!(
+            find("nodes", "node__end")["data"]
+                .get("executed")
+                .and_then(|v| v.as_bool()),
+            Some(false)
+        );
+
+        let trace = state
+            .traces
+            .iter()
+            .find(|t| t.step_id == "charge_card")
+            .unwrap();
+        let step = find("nodes", "node__charge_card");
+        let data = step["data"].as_object().unwrap();
+        assert_eq!(data["error"].as_str(), Some(trace.error_message.as_str()));
+        assert!(!trace.error_message.is_empty());
+        assert_eq!(data["attempts"].as_i64(), Some(trace.attempts as i64));
+        assert_eq!(data["max_attempts"].as_i64(), Some(3));
+    }
 }

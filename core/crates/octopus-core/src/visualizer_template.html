@@ -1005,6 +1005,16 @@
                 <div id="insp-exc-desc" style="font-size: 11px; color: var(--text-muted); line-height: 1.5; border-top: 1px dashed rgba(255,255,255,0.1); padding-top: 6px; margin-top: 2px;"></div>
             </div>
 
+            <!-- What went wrong, and how many tries it took -->
+            <div class="meta-field" id="insp-error-field" style="display: none; flex-direction: column; gap: 6px; background: rgba(69, 10, 10, 0.45); border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 8px; padding: 10px;">
+                <div class="meta-label">❌ Error</div>
+                <div id="insp-error" style="color: #fca5a5; font-family: 'Fira Code', monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word;"></div>
+            </div>
+            <div class="meta-field" id="insp-attempts-field" style="display: none;">
+                <div class="meta-label">Attempts</div>
+                <div class="meta-value" id="insp-attempts">-</div>
+            </div>
+
             <!-- Input and Output Payloads -->
             <div class="meta-field" id="insp-input-payload-field" style="display: none; flex-direction: column; gap: 6px;">
                 <div class="meta-label">📥 Input Payload</div>
@@ -1727,6 +1737,16 @@
                     excField.style.display = 'none';
                 }
             }
+
+            // What went wrong, and how many tries it took
+            const errText = data.error ? String(data.error) : '';
+            document.getElementById('insp-error-field').style.display = errText ? 'flex' : 'none';
+            document.getElementById('insp-error').innerText = errText;
+            const attempts = Number(data.attempts || 0);
+            const maxAttempts = Number(data.max_attempts || 0);
+            const showAttempts = attempts > 1 || (attempts > 0 && (maxAttempts > 1 || data.status === 'FAILED'));
+            document.getElementById('insp-attempts-field').style.display = showAttempts ? 'flex' : 'none';
+            document.getElementById('insp-attempts').innerText = maxAttempts > 1 ? attempts + ' of ' + maxAttempts : String(attempts);
 
             // Dynamic Loop & Batch Configuration
             if (data.is_loop || data.type === 'loop' || Boolean(data.loop)) {
