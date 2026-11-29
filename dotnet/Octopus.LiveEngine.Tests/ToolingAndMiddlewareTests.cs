@@ -13,8 +13,8 @@ using Xunit;
 namespace Octopus.LiveEngine.Tests;
 
 /// <summary>
-/// Who may use the tooling routes (EngineOptions), on whichever engine
-/// OCTOPUS_LIVE_ENGINE picks, and the core's middlewares and visualizer over HTTP.
+/// Who may use the tooling routes (EngineOptions), and the core's middlewares and
+/// visualizer over HTTP.
 /// </summary>
 public class ToolingAndMiddlewareTests
 {
@@ -33,7 +33,7 @@ middlewares:
   - name: ResponseAuditMiddleware
     activity: Audit
     includes: [/api/v1.0.0/shop/orders]
-  # Only the core has this one; on the .NET engine it is skipped.
+  # A built-in only the core has.
   - name: RoleAuthorizationMiddleware
     config:
       required_roles: [admin]
@@ -77,9 +77,9 @@ steps:
         }
     }
 
-    private static async Task<Server> Serve(string? apiKey = null, EngineOptions? options = null, string? engine = null)
+    private static async Task<Server> Serve(string? apiKey = null, EngineOptions? options = null)
     {
-        var octopus = new OctopusLiveEngine(apiKey, engine: engine, options: options);
+        var octopus = new OctopusLiveEngine(apiKey, options: options);
         var path = Path.Combine(Directory.CreateTempSubdirectory("octopus-shop-").FullName, "shop.yaml");
         await File.WriteAllTextAsync(path, Blueprint);
         octopus.LoadBlueprintFile(path);
@@ -214,7 +214,7 @@ steps:
     [Fact]
     public async Task TheCoresMiddlewaresGuardAndEnrichDeclaredRoutes()
     {
-        await using var server = await Serve(engine: "core");
+        await using var server = await Serve();
 
         // Refused by the core's bearer check, with the blueprint's exceptions: override.
         using (var refused = await Order(server.Client, null))
@@ -246,7 +246,7 @@ steps:
     [Fact]
     public async Task TheAuditRecordsAFailedRouteToo()
     {
-        // On either engine, as in Python: `after` runs on the failure's answer.
+        // As in Python: `after` runs on the failure's answer.
         await using var server = await Serve();
         var token = Jwt(new() { ["sub"] = "ada", ["user_id"] = "u-1" }, "test-secret");
         using var failed = await Order(server.Client, token, sku: "boom");
@@ -265,7 +265,7 @@ steps:
         // The core stored the failed run with its traces and the blueprint's mapped
         // code; the route adds what it knows instead of replacing the job. (The .NET
         // engine returns a failed run without throwing, and answers it with 200.)
-        await using var server = await Serve(engine: "core");
+        await using var server = await Serve();
         using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1.0.0/shop/execute")
         {
             Content = new StringContent("{\"sku\": \"boom\", \"job_id\": \"exec-fails\"}", Encoding.UTF8, "application/json"),
@@ -285,7 +285,7 @@ steps:
     [Fact]
     public async Task OnTheCoreTheBuiltInsAreTheCores()
     {
-        await using var server = await Serve(engine: "core");
+        await using var server = await Serve();
         Assert.Equal(HttpStatusCode.Forbidden, await Get(server.Client, "/api/v1.0.0/shop/admin"));
         using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1.0.0/shop/admin");
         req.Headers.Add("X-User-Roles", "admin");
@@ -296,7 +296,7 @@ steps:
     [Fact]
     public async Task MiddlewaresRegisteredInCodeStillRunInDotnet()
     {
-        var octopus = new OctopusLiveEngine(engine: "core");
+        var octopus = new OctopusLiveEngine();
         var seen = 0;
         octopus.RegisterCustomMiddleware("BearerAuthAndClaimsMiddleware", (cfg, exec, disp) => new CountingMiddleware(() => seen++));
         var path = Path.Combine(Directory.CreateTempSubdirectory("octopus-shop-").FullName, "shop.yaml");
@@ -325,7 +325,7 @@ steps:
     [Fact]
     public async Task TheCoreServesTheVisualizerAndItsDiagrams()
     {
-        await using var server = await Serve(engine: "core");
+        await using var server = await Serve();
         var html = await server.Client.GetStringAsync("/visualizer");
         Assert.Contains("C# Activity", html);
 

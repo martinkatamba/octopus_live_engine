@@ -11,32 +11,7 @@ using YamlDotNet.Serialization.NamingConventions;
 
 namespace Octopus.LiveEngine.Core;
 
-/// <summary>Which engine runs the workflows: the core (octopus-ffi) or the .NET one.</summary>
-public static class EngineChoice
-{
-    /// <summary>Sets the default when the constructor is given none: "auto", "core" or "dotnet".</summary>
-    public const string EnvVar = "OCTOPUS_LIVE_ENGINE";
-
-    /// <summary>The engine when neither the constructor nor <c>OCTOPUS_LIVE_ENGINE</c> names one.</summary>
-    public const string Default = "auto";
-
-    /// <summary>
-    /// "auto", "core" or "dotnet": <paramref name="engine"/>, else <c>OCTOPUS_LIVE_ENGINE</c>,
-    /// else <see cref="Default"/>. An empty value counts as none.
-    /// </summary>
-    public static string Resolve(string? engine)
-    {
-        var given = !string.IsNullOrWhiteSpace(engine) ? engine : Environment.GetEnvironmentVariable(EnvVar);
-        var choice = (!string.IsNullOrWhiteSpace(given) ? given : Default).Trim().ToLowerInvariant();
-        if (choice is not ("auto" or "core" or "dotnet"))
-        {
-            throw new ArgumentException($"engine must be 'auto', 'core' or 'dotnet', not '{choice}'", nameof(engine));
-        }
-        return choice;
-    }
-}
-
-/// <summary><see cref="PipelineManager"/>'s way of running a declared <c>api:</c> endpoint.</summary>
+/// <summary>The workflows, and running a declared <c>api:</c> endpoint.</summary>
 public interface IEndpointWorkflowUseCase : ILiveWorkflowUseCase
 {
     Task<ExecutionState> ExecuteEndpointSyncAsync(
@@ -44,7 +19,7 @@ public interface IEndpointWorkflowUseCase : ILiveWorkflowUseCase
         Dictionary<string, object> payload, CancellationToken cancellationToken = default);
 }
 
-/// <summary>The workflows run on the core; the counterpart of <see cref="Domain.Services.PipelineManager"/>.</summary>
+/// <summary>The workflows run on the core.</summary>
 public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
 {
     private static readonly string[] FinalEvents = { "workflow_completed", "workflow_failed", "workflow_rolled_back" };
@@ -86,7 +61,7 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             ["options"] = new Dictionary<string, object>
             {
                 // The routes choose job IDs (X-Job-ID, the payload's job_id, or a new one),
-                // and take the key from ?api_key= too, as on the .NET engine.
+                // and take the key from ?api_key= too.
                 ["allow_client_job_ids"] = true,
                 ["allow_api_key_in_query"] = true,
                 ["trusted_proxies"] = options.TrustedProxies.ToList(),

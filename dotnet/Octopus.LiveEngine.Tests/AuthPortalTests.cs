@@ -441,17 +441,17 @@ public class AuthPortalTests
         engine.LoadBlueprintFile("octopus_live_engine/examples/dotnet/auth_portal_api/auth_portal_workflow.yaml");
 
         // 1. Checkout route diagram
-        var checkoutDiagram = await engine.VisualizerService.CompileX6DiagramAsync(
+        var checkoutDiagram = (await engine.CompileX6DiagramAsync(
             "customer_auth_portal",
             null,
             "/api/v1.0.0/customer_auth_portal/cart/checkout",
             "POST"
-        );
+        ))!;
         Assert.NotNull(checkoutDiagram);
         Assert.True(checkoutDiagram.ContainsKey("nodes"));
         Assert.True(checkoutDiagram.ContainsKey("edges"));
 
-        var checkoutNodes = Assert.IsAssignableFrom<IEnumerable<Dictionary<string, object>>>(checkoutDiagram["nodes"]).ToList();
+        var checkoutNodes = Assert.IsAssignableFrom<IEnumerable<object>>(checkoutDiagram["nodes"]).Cast<Dictionary<string, object>>().ToList();
         Assert.NotEmpty(checkoutNodes);
 
         var startNode = checkoutNodes.FirstOrDefault(n => n.TryGetValue("id", out var id) && id?.ToString() == "node__start");
@@ -470,13 +470,13 @@ public class AuthPortalTests
         Assert.NotNull(endNode);
 
         // 2. Login route diagram (BearerAuth excluded)
-        var loginDiagram = await engine.VisualizerService.CompileX6DiagramAsync(
+        var loginDiagram = (await engine.CompileX6DiagramAsync(
             "customer_auth_portal",
             null,
             "/api/v1.0.0/customer_auth_portal/auth/login",
             "POST"
-        );
-        var loginNodes = Assert.IsAssignableFrom<IEnumerable<Dictionary<string, object>>>(loginDiagram["nodes"]).ToList();
+        ))!;
+        var loginNodes = Assert.IsAssignableFrom<IEnumerable<object>>(loginDiagram["nodes"]).Cast<Dictionary<string, object>>().ToList();
         var loginExc401 = loginNodes.FirstOrDefault(n => n.TryGetValue("id", out var id) && id?.ToString() == "node__exc_invalidcredentials");
         Assert.NotNull(loginExc401);
     }

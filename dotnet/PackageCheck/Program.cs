@@ -1,11 +1,9 @@
-// The README's example, on the installed package: it must run on the core (or on
-// the engine EXPECT_ENGINE names) and answer over HTTP. Exits non-zero otherwise.
+// The README's example, on the installed package: it must load the core's library
+// and answer over HTTP. Exits non-zero otherwise.
 using System.Net.Http.Json;
 using System.Text.Json;
 using Octopus.LiveEngine;
 using Octopus.LiveEngine.Adapters.Inbound;
-
-var expected = Environment.GetEnvironmentVariable("EXPECT_ENGINE") ?? "core";
 
 var blueprint = Path.Combine(Path.GetTempPath(), $"hello-{Environment.ProcessId}.yaml");
 File.WriteAllText(blueprint, """
@@ -36,9 +34,6 @@ await app.StartAsync();
 var failures = new List<string>();
 try
 {
-    Console.WriteLine($"engine: {engine.EngineName}");
-    if (engine.EngineName != expected) failures.Add($"engine is {engine.EngineName}, not {expected}");
-
     var url = app.Urls.First();
     using var http = new HttpClient { BaseAddress = new Uri(url) };
     var res = await http.PostAsJsonAsync("/api/v1/hello", new { name = "ada" });

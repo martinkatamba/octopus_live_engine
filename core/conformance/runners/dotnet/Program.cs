@@ -1,10 +1,9 @@
 // Runs the conformance cases on the .NET SDK and prints the results as JSON.
 //
-//   dotnet run -- CASES_DIR [dotnet|core]
+//   dotnet run -- CASES_DIR
 //
-// "dotnet" (the default) runs the SDK's own engine and reports as "dotnet";
-// "core" runs the SDK on octopus-core through its C ABI and reports as
-// "dotnet-core", which checks the binding as well as the core.
+// The SDK runs on octopus-core through its C ABI and reports as "dotnet-core",
+// which checks the binding as well as the core.
 
 using System.Reflection;
 using System.Reflection.Emit;
@@ -15,7 +14,6 @@ using Octopus.LiveEngine;
 using Octopus.LiveEngine.Domain.Models;
 
 var casesDir = args.Length > 0 ? args[0] : Path.Combine("..", "..", "cases");
-var engineChoice = args.Length > 1 ? args[1] : "dotnet";
 
 // stdout carries the results only: what the engine logs goes to stderr.
 var stdout = Console.Out;
@@ -28,7 +26,7 @@ foreach (var dir in Directory.GetDirectories(casesDir).Order(StringComparer.Ordi
     JsonArray runs;
     try
     {
-        runs = await Runner.RunCase(dir, engineChoice);
+        runs = await Runner.RunCase(dir);
     }
     catch (Exception e)
     {
@@ -38,7 +36,7 @@ foreach (var dir in Directory.GetDirectories(casesDir).Order(StringComparer.Ordi
 }
 var report = new JsonObject
 {
-    ["engine"] = engineChoice == "core" ? "dotnet-core" : "dotnet",
+    ["engine"] = "dotnet-core",
     ["cases"] = results,
 };
 stdout.WriteLine(report.ToJsonString());
@@ -58,7 +56,7 @@ static class Runner
     static JsonNode? Dump(object? value) =>
         value == null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), StateJson);
 
-    public static async Task<JsonArray> RunCase(string dir, string engineChoice)
+    public static async Task<JsonArray> RunCase(string dir)
     {
         var testCase = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "case.json")))!.AsObject();
         var workflow = testCase["workflow"]!.GetValue<string>();
@@ -77,7 +75,7 @@ static class Runner
                 calls = new Calls();
                 try
                 {
-                    engine = NewEngine(dir, testCase, engineChoice, calls);
+                    engine = NewEngine(dir, testCase, calls);
                 }
                 catch (Exception e)
                 {
@@ -151,9 +149,9 @@ static class Runner
         return runs;
     }
 
-    static OctopusLiveEngine NewEngine(string dir, JsonObject testCase, string engineChoice, Calls calls)
+    static OctopusLiveEngine NewEngine(string dir, JsonObject testCase, Calls calls)
     {
-        var engine = new OctopusLiveEngine(engine: engineChoice);
+        var engine = new OctopusLiveEngine();
         try
         {
             engine.LoadBlueprintFile(Path.Combine(dir, "blueprint.yaml"));

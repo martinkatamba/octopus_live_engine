@@ -239,10 +239,9 @@ cross-border tests needed a server already running.
 
 ## Phase 4: .NET SDK on the core
 
-Started 2026-11-21. `OctopusLiveEngine(engine: "core")`, or
-`OCTOPUS_LIVE_ENGINE=core`, runs the workflows on the core; "dotnet" keeps
-the .NET engine, and "auto" (the default since 2026-11-27) takes the core
-when its library loads. Done so far is in done.md.
+Started 2026-11-21. The workflows run on the core; the SDK's own .NET
+engine was dropped on 2026-11-29 (OctopusLiveWire 2.0.0, see done.md).
+Done so far is in done.md.
 
 - [x] **Step 1: the engine.** The core runs the steps and keeps the jobs
       (`Octopus.LiveEngine/Core/`). P/Invoke is hand-written with
@@ -263,9 +262,9 @@ when its library loads. Done so far is in done.md.
         declared route too, as in Python (2026-11-28, see done.md).
   - [x] A host `IStateStore` (`SetStateStore`) runs on the core
         (2026-11-28, see done.md), as a Python one does.
-  - [ ] A host async dispatcher (`SetAsyncDispatcher`): refused on the
-        core; on "auto" it moves the engine to .NET before it starts.
-        Python has none on the core either: Temporal runs in the core (D13).
+  - [x] A host async dispatcher (`SetAsyncDispatcher`): dropped with the
+        .NET engine (2026-11-29). Python has none on the core either:
+        Temporal runs in the core (D13).
 - [x] On the .NET engine, a `mode: hybrid` blueprint whose Temporal is not
       running no longer holds up startup (2026-11-28, see done.md). The
       hang itself no longer reproduces; loading the blueprint could still
@@ -290,8 +289,11 @@ when its library loads. Done so far is in done.md.
         deployment.
   - [ ] Reserve the `OctopusLive.` prefix on nuget.org, if more packages
         follow.
-  - [ ] Other platforms (musl, win-arm64) get the .NET engine on "auto";
-        ship their libraries if anyone needs them (see below).
+  - [ ] Other platforms (musl, win-arm64) have no engine since 2.0.0,
+        unless `OCTOPUS_CORE_LIB` points at a build of the library; ship
+        their libraries if anyone needs them (see below).
+  - [ ] Publish 2.0.0, the release without the .NET engine: run `ffi` by
+        hand on `main` with `publish` once the PR is merged.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
@@ -300,12 +302,8 @@ when its library loads. Done so far is in done.md.
 - [x] A conformance runner for .NET (phase 0), 2026-11-27, see done.md:
       the SDK on the core passes 38/38 and CI gates it; the .NET engine
       passes 17/38 and is reported only.
-- [ ] The .NET engine's 21 failing cases (conditions, retries, async
-      steps, D14, D15–D21, job IDs, masking). Not planned: the core
-      replaces that engine. If it is kept after "auto" becomes the
-      default, make it conform, or drop it. Also on that engine: a failed
-      run comes back without an exception, so `/execute` answers it 200
-      with the job's data.
+- [x] The .NET engine's 21 failing cases: the engine is dropped instead
+      (2026-11-29, see done.md).
 - [x] The execute route no longer saves a bare state over a failed run's
       job (2026-11-28, see done.md): it keeps the engine's job and answers
       with its mapped code.
@@ -325,7 +323,9 @@ when its library loads. Done so far is in done.md.
 ## Phase 7: retire the duplicates
 
 - [ ] Run each SDK on the core behind a flag for one release.
-- [ ] Delete the old engine internals in each SDK.
+- [ ] Delete the old engine internals in each SDK. .NET: done
+      (2026-11-29, see done.md), after "auto" ran on the core by default
+      in 1.0.0.
 
 ## Shared infrastructure
 

@@ -8,100 +8,86 @@ using Octopus.LiveEngine.Domain.Services;
 
 namespace Octopus.LiveEngine;
 
+/// <summary>
+/// Runs YAML workflow blueprints on the shared Rust core (octopus-ffi), whose library
+/// the package carries for each platform, behind ASP.NET Core routes.
+/// </summary>
 public class OctopusLiveEngine : IAsyncDisposable, IDisposable
 {
     public YamlBlueprintRepository BlueprintRepo { get; }
     public CallableActivityExecutor ActivityExecutor { get; }
+
+    /// <summary>
+    /// The core's jobs: in memory, in a blueprint's <c>persistence:</c> store, or in the
+    /// store given to <see cref="SetStateStore"/>.
+    /// </summary>
     public IStateStore StateStore { get; private set; }
-    public IAsyncActivityDispatcher AsyncDispatcher { get; private set; }
-    public PipelineManager PipelineManager { get; private set; }
-    public VisualizerService VisualizerService { get; private set; }
+
+    /// <summary>Runs a code-registered middleware's <c>mode: async</c> activities.</summary>
+    public IAsyncActivityDispatcher AsyncDispatcher { get; } = new InMemoryAsyncActivityDispatcher();
+
     private string? _apiKey;
 
     /// <summary>
     /// The key the engine's routes require (X-API-Key or ?api_key=); none means they are open.
-    /// On the core, set it before the engine starts (running a workflow or mounting the routes),
-    /// or in the constructor.
+    /// Set it before the engine starts (running a workflow or mounting the routes), or in the constructor.
     /// </summary>
     public string? ApiKey
     {
         get => _apiKey;
         set
         {
-            if (_core != null && value != _core.ApiKey)
+            if (value != _core.ApiKey)
             {
                 if (_started)
                 {
                     throw new NotSupportedException(
-                        "On the core, the API key can't change once the engine has started; set it in the constructor: new OctopusLiveEngine(apiKey)");
+                        "The API key can't change once the engine has started; set it in the constructor: new OctopusLiveEngine(apiKey)");
                 }
                 // The core takes its key when it is made: make a new one.
                 _core.Dispose();
                 StartCore(value);
                 _core.SyncAll();
-                Rewire();
             }
             _apiKey = value;
         }
     }
 
-    /// <summary>How the routes are served (tooling access, trusted proxies). On the core, set them in the constructor.</summary>
+    /// <summary>How the routes are served (tooling access, trusted proxies). Set them in the constructor.</summary>
     public EngineOptions Options { get; }
     private readonly Dictionary<string, Type> _models = new();
     public Dictionary<string, CustomMiddlewareFactory> CustomMiddlewares { get; } = new(StringComparer.OrdinalIgnoreCase);
     private bool _embeddedWorkerEnabled = true;
-    private CorePipelineManager? _core;
+    private CorePipelineManager _core;
 
-    // The store given to SetStateStore, on either engine; blueprints' persistence: stores don't replace it.
+    // The store given to SetStateStore; blueprints' persistence: stores don't replace it.
     private IStateStore? _hostStore;
 
-    // "auto", "core" or "dotnet", as resolved by the constructor.
-    private readonly string _choice;
-
     // Set once a workflow runs, the routes are mounted or the visualizer draws: from
-    // then on the engine can't change, nor can the core's API key.
+    // then on the core's API key can't change.
     private bool _started;
 
     /// <summary>
-    /// <paramref name="engine"/> picks what runs the workflows: "auto" (the default:
-    /// the shared Rust core, octopus-ffi, when its library loads, else this SDK's own
-    /// engine), "core" (the core, or an error) or "dotnet" (this SDK's own engine).
-    /// Without it, the <c>OCTOPUS_LIVE_ENGINE</c> environment variable decides.
-    /// On "auto", what only the .NET engine can do (a custom async dispatcher) moves
-    /// this instance to the .NET engine, if it hasn't started yet.
+    /// Loads the core's library, from the package's <c>runtimes/{rid}/native</c> (or the
+    /// path in <c>OCTOPUS_FFI_LIBRARY</c>), and throws when it can't.
     /// <paramref name="options"/> sets how the routes are served; by default the
     /// tooling routes are for this machine only.
     /// </summary>
-    public OctopusLiveEngine(string? apiKey = null, IAsyncActivityDispatcher? asyncDispatcher = null, string? engine = null, EngineOptions? options = null)
+    public OctopusLiveEngine(string? apiKey = null, EngineOptions? options = null)
     {
         Options = options ?? new EngineOptions();
         BlueprintRepo = new YamlBlueprintRepository();
         ActivityExecutor = new CallableActivityExecutor();
-        StateStore = new InMemoryStateStore();
-        AsyncDispatcher = asyncDispatcher ?? new InMemoryAsyncActivityDispatcher();
         _apiKey = apiKey;
 
-        _choice = EngineChoice.Resolve(engine);
-        if (_choice != "dotnet")
+        if (!CoreEngine.IsAvailable(out var reason))
         {
-            string? reason = null;
-            if (asyncDispatcher != null) reason = "a custom async dispatcher runs on the .NET engine only";
-            else if (!CoreEngine.IsAvailable(out var why)) reason = why;
-            if (reason == null)
-            {
-                StartCore(apiKey);
-            }
-            else if (_choice == "core")
-            {
-                throw new InvalidOperationException($"engine \"core\" was asked for, but {reason}");
-            }
+            throw new InvalidOperationException($"OCTOPUS runs its workflows on the core, but {reason}");
         }
-
-        PipelineManager = new PipelineManager(BlueprintRepo, ActivityExecutor, StateStore, AsyncDispatcher);
-        VisualizerService = new VisualizerService(BlueprintRepo, StateStore);
+        StartCore(apiKey);
     }
 
-    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_core))]
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_core), nameof(StateStore))]
     private void StartCore(string? apiKey)
     {
         _core = new CorePipelineManager(BlueprintRepo, ActivityExecutor, apiKey, Options);
@@ -109,89 +95,35 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         StateStore = new CoreStateStore(_core);
     }
 
-    private void Rewire()
-    {
-        PipelineManager = new PipelineManager(BlueprintRepo, ActivityExecutor, StateStore, AsyncDispatcher);
-        VisualizerService = new VisualizerService(BlueprintRepo, StateStore);
-    }
-
-    /// <summary>"core" or "dotnet": the engine that runs this instance's workflows.</summary>
-    public string EngineName => _core != null ? "core" : "dotnet";
-
-    /// <summary>What runs the workflows: the core's pipeline, or <see cref="PipelineManager"/>.</summary>
+    /// <summary>What runs the workflows: the core's pipeline.</summary>
     public IEndpointWorkflowUseCase Workflows
     {
         get
         {
             _started = true;
-            return (IEndpointWorkflowUseCase?)_core ?? PipelineManager;
+            return _core;
         }
     }
 
     /// <summary>
-    /// For what only the .NET engine can do: on "auto", before the engine has started,
-    /// this instance moves to the .NET engine; else the core refuses it.
-    /// </summary>
-    private void LeaveCore(string what)
-    {
-        if (_core == null) return;
-        if (_choice != "auto")
-        {
-            throw new NotSupportedException(
-                $"{what} is not supported on the core; create the engine with engine: \"dotnet\"");
-        }
-        if (_started)
-        {
-            throw new NotSupportedException(
-                $"{what} runs on the .NET engine only, and this engine has already started on the core; set it before running a workflow or mounting the routes, or create the engine with engine: \"dotnet\"");
-        }
-
-        Console.Error.WriteLine($"octopus: {what} runs on the .NET engine only; this engine (\"auto\") now uses the .NET engine instead of the core");
-        _core.Dispose();
-        _core = null;
-        StateStore = _hostStore ?? new InMemoryStateStore();
-        Rewire();
-        // On the core the blueprints' persistence: blocks went to the core; give them to .NET.
-        foreach (var bp in BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult())
-        {
-            ConfigurePersistenceIfPresent(bp);
-        }
-    }
-
-    /// <summary>
-    /// Keeps the jobs in <paramref name="store"/>, on either engine; null goes back to
-    /// memory. A blueprint's <c>persistence:</c> store then doesn't replace it (its
-    /// Temporal settings still apply). On the core, the core calls the store from its
-    /// own threads, and <see cref="StateStore"/> stays the core's view of the jobs.
+    /// Keeps the jobs in <paramref name="store"/>; null goes back to memory. A blueprint's
+    /// <c>persistence:</c> store then doesn't replace it (its Temporal settings still apply).
+    /// The core calls the store from its own threads, and <see cref="StateStore"/> stays
+    /// the core's view of the jobs.
     /// </summary>
     public void SetStateStore(IStateStore? store)
     {
         _hostStore = store;
-        if (_core != null)
-        {
-            _core.Core.SetHostStateStore(store);
-            return;
-        }
-        UseStore(store ?? new InMemoryStateStore());
+        _core.Core.SetHostStateStore(store);
     }
 
-    private void UseStore(IStateStore store)
-    {
-        StateStore = store;
-        PipelineManager = new PipelineManager(BlueprintRepo, ActivityExecutor, StateStore, AsyncDispatcher);
-        VisualizerService = new VisualizerService(BlueprintRepo, StateStore);
-    }
-
+    /// <summary>
+    /// Whether mounting the routes starts the core's Temporal worker for the blueprints'
+    /// <c>mode: hybrid</c> async steps (on by default). Off, call <see cref="StartWorkerAsync"/>.
+    /// </summary>
     public void EnableEmbeddedWorker(bool enabled = true)
     {
         _embeddedWorkerEnabled = enabled;
-    }
-
-    public void SetAsyncDispatcher(IAsyncActivityDispatcher dispatcher)
-    {
-        LeaveCore("A custom async dispatcher");
-        AsyncDispatcher = dispatcher ?? new InMemoryAsyncActivityDispatcher();
-        PipelineManager = new PipelineManager(BlueprintRepo, ActivityExecutor, StateStore, AsyncDispatcher);
     }
 
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory)
@@ -207,9 +139,9 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
             for (var i = 0; i < blueprint.Middlewares.Count; i++)
             {
                 var mwCfg = blueprint.Middlewares[i];
-                // On the core, a built-in is the core's (D11); a middleware registered
-                // in code, or one the core lacks, runs here.
-                var mw = _core != null && !CustomMiddlewares.ContainsKey((mwCfg.Name ?? "").Trim())
+                // A built-in is the core's (D11); a middleware registered in code, or one
+                // the core lacks, runs here.
+                var mw = !CustomMiddlewares.ContainsKey((mwCfg.Name ?? "").Trim())
                     ? _core.BuiltInMiddleware(blueprint, i)
                     : null;
                 mw ??= MiddlewareFactory.BuildMiddlewareFromConfig(mwCfg, ActivityExecutor, CustomMiddlewares, AsyncDispatcher);
@@ -243,169 +175,39 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
 
     public async Task RegisterBlueprintAsync(WorkflowBlueprint blueprint, CancellationToken cancellationToken = default)
     {
-        ConfigurePersistenceIfPresent(blueprint);
         await BlueprintRepo.SaveBlueprintAsync(blueprint, cancellationToken);
-        _core?.SyncBlueprint(blueprint);
+        _core.SyncBlueprint(blueprint);
     }
 
     public void LoadBlueprintsFromDirectory(string directoryPath)
     {
         BlueprintRepo.LoadFromDirectory(directoryPath);
-        var bps = BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult();
-        foreach (var bp in bps)
-        {
-            ConfigurePersistenceIfPresent(bp);
-        }
-        _core?.SyncAll();
+        _core.SyncAll();
     }
 
     public void LoadBlueprintFile(string filePath)
     {
         BlueprintRepo.LoadFromFile(filePath);
-        var bps = BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult();
-        foreach (var bp in bps)
-        {
-            ConfigurePersistenceIfPresent(bp);
-        }
-        _core?.SyncAll();
-    }
-
-    private void ConfigurePersistenceIfPresent(WorkflowBlueprint? blueprint)
-    {
-        // On the core, the blueprint's persistence: block configures the core's own store.
-        if (_core != null) return;
-        if (blueprint == null || blueprint.Persistence == null) return;
-
-        var persDict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kvp in blueprint.Persistence)
-        {
-            persDict[kvp.Key] = kvp.Value;
-        }
-
-        string? storeType = null;
-        if (persDict.TryGetValue("store", out var s) && s != null)
-        {
-            storeType = s.ToString();
-        }
-
-        if (_hostStore == null && !string.IsNullOrWhiteSpace(storeType) && !string.Equals(storeType, "inmemory", StringComparison.OrdinalIgnoreCase))
-        {
-            var store = StoreFactory.Create(storeType, persDict);
-            if (store != null)
-            {
-                UseStore(store);
-            }
-        }
-
-        ConfigureTemporalIfPresent(blueprint);
+        _core.SyncAll();
     }
 
     /// <summary>
-    /// Starts the Temporal worker for the blueprints' <c>mode: hybrid</c> async steps. On the
-    /// core, the core's own worker (D13), when a blueprint configures Temporal and the core
-    /// was built with it; it runs this engine's activities, so <paramref name="executor"/> is
-    /// for the .NET engine only.
+    /// Starts the core's Temporal worker for the blueprints' <c>mode: hybrid</c> async steps,
+    /// when a blueprint configures Temporal and the core was built with it (D13). It runs
+    /// the activities registered with <see cref="RegisterActivity(string, ActivityHandlerFunc)"/>.
     /// </summary>
-    public async Task StartWorkerAsync(IActivityExecutor? executor = null, CancellationToken cancellationToken = default)
+    public async Task StartWorkerAsync(CancellationToken cancellationToken = default)
     {
-        if (_core is { } core)
-        {
-            if (executor != null && executor != ActivityExecutor)
-            {
-                throw new NotSupportedException("On the core, the worker runs the engine's own activities; register them with RegisterActivity");
-            }
-            // The core starts a worker only for a blueprint that uses Temporal: give it the blueprints first.
-            _started = true;
-            core.SyncAll();
-            await Task.Run(core.Core.StartWorker, cancellationToken);
-            return;
-        }
-        if (AsyncDispatcher is TemporalAsyncActivityDispatcher temporalDispatcher)
-        {
-            await temporalDispatcher.StartWorkerAsync(executor ?? ActivityExecutor, cancellationToken);
-        }
+        // The core starts a worker only for a blueprint that uses Temporal: give it the blueprints first.
+        _started = true;
+        _core.SyncAll();
+        await Task.Run(_core.Core.StartWorker, cancellationToken);
     }
 
-    public async Task StopWorkerAsync()
+    public Task StopWorkerAsync()
     {
-        if (_core is { } core)
-        {
-            core.Core.StopWorker();
-            return;
-        }
-        if (AsyncDispatcher is TemporalAsyncActivityDispatcher temporalDispatcher)
-        {
-            await temporalDispatcher.StopWorkerAsync();
-        }
-    }
-
-    /// <summary>
-    /// Starts the embedded worker off the caller's thread: connecting to Temporal can
-    /// block for seconds when the server doesn't answer, and loading a blueprint
-    /// must not wait for it. Without Temporal, async steps run in-process.
-    /// </summary>
-    private void StartWorkerInBackground(TemporalAsyncActivityDispatcher dispatcher)
-    {
-        _ = Task.Run(() => dispatcher.StartWorkerAsync(ActivityExecutor));
-    }
-
-    private void ConfigureTemporalIfPresent(WorkflowBlueprint? blueprint)
-    {
-        if (blueprint == null || blueprint.Persistence == null) return;
-
-        object? tempRaw = null;
-        if (blueprint.Persistence.TryGetValue("temporal", out var tr))
-        {
-            tempRaw = tr;
-        }
-        else
-        {
-            foreach (var kvp in blueprint.Persistence)
-            {
-                if (string.Equals(kvp.Key, "temporal", StringComparison.OrdinalIgnoreCase))
-                {
-                    tempRaw = kvp.Value;
-                    break;
-                }
-            }
-        }
-
-        if (tempRaw != null)
-        {
-            var tempMap = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-            if (tempRaw is System.Collections.IDictionary dict)
-            {
-                foreach (System.Collections.DictionaryEntry entry in dict)
-                {
-                    if (entry.Key != null)
-                    {
-                        tempMap[entry.Key.ToString()!] = entry.Value!;
-                    }
-                }
-            }
-            else if (tempRaw is Dictionary<string, object> strDict)
-            {
-                foreach (var kvp in strDict) tempMap[kvp.Key] = kvp.Value;
-            }
-
-            var host = tempMap.TryGetValue("host", out var h) ? h?.ToString() ?? "127.0.0.1:7233" : "127.0.0.1:7233";
-            var ns = tempMap.TryGetValue("namespace", out var n) ? n?.ToString() ?? "default" : "default";
-            var tq = tempMap.TryGetValue("task_queue", out var q) ? q?.ToString() ?? "octopus-temporal-queue" : "octopus-temporal-queue";
-
-            if (AsyncDispatcher == null || AsyncDispatcher.GetDispatcherType() == "IN_MEMORY")
-            {
-                var temporalDispatcher = new TemporalAsyncActivityDispatcher(host, ns, tq);
-                SetAsyncDispatcher(temporalDispatcher);
-                if (_embeddedWorkerEnabled)
-                {
-                    StartWorkerInBackground(temporalDispatcher);
-                }
-            }
-            else if (AsyncDispatcher is TemporalAsyncActivityDispatcher temporalDispatcher && _embeddedWorkerEnabled && !temporalDispatcher.IsWorkerStarted)
-            {
-                StartWorkerInBackground(temporalDispatcher);
-            }
-        }
+        _core.Core.StopWorker();
+        return Task.CompletedTask;
     }
 
     public Task<ExecutionState> ExecuteSyncAsync(string workflowName, Dictionary<string, object> payload, CancellationToken cancellationToken = default)
@@ -431,9 +233,9 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// The visualizer's graph of a workflow, as <c>GET .../diagram/x6</c> answers it, on
-    /// whichever engine runs this instance; null when the core has no such workflow.
-    /// With no job, route or method named, it draws the first declared route that has steps.
+    /// The visualizer's graph of a workflow, as <c>GET .../diagram/x6</c> answers it; null
+    /// when the core has no such workflow. With no job, route or method named, it draws
+    /// the first declared route that has steps.
     /// </summary>
     public async Task<Dictionary<string, object>?> CompileX6DiagramAsync(
         string workflowName,
@@ -444,40 +246,27 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     )
     {
         _started = true;
-        if (_core != null)
-        {
-            var graph = await _core.DiagramAsync(workflowName, jobId, route, method);
-            return graph == null ? null : CoreJson.ParseObject(graph);
-        }
-        return await VisualizerService.CompileX6DiagramAsync(workflowName, jobId, route, method, cancellationToken);
+        var graph = await _core.DiagramAsync(workflowName, jobId, route, method);
+        return graph == null ? null : CoreJson.ParseObject(graph);
     }
 
     public void MountRoutes(IEndpointRouteBuilder endpoints)
     {
-        if (_core != null)
-        {
-            StartEmbeddedCoreWorker();
-        }
-        else if (_embeddedWorkerEnabled && AsyncDispatcher is TemporalAsyncActivityDispatcher temporalDispatcher && !temporalDispatcher.IsWorkerStarted)
-        {
-            _ = temporalDispatcher.StartWorkerAsync(ActivityExecutor);
-        }
-        endpoints.MapOctopusLiveEndpoints(Workflows, VisualizerService, ApiKey, this);
+        endpoints.MapLiveEndpoints(this);
     }
 
     /// <summary>
-    /// On the core, when the routes are mounted: the core's embedded Temporal worker, as the
-    /// .NET engine starts its own when a blueprint configures Temporal. The core starts one
+    /// When the routes are mounted: the core's embedded Temporal worker. The core starts one
     /// only for a blueprint that uses Temporal, and a Temporal that can't be reached leaves
     /// the async steps running in-process (as in the Python SDK), so it doesn't stop the routes.
     /// </summary>
     internal void StartEmbeddedCoreWorker()
     {
-        if (!_embeddedWorkerEnabled || _core is not { } core) return;
+        if (!_embeddedWorkerEnabled) return;
         try
         {
-            core.SyncAll();
-            core.Core.StartWorker();
+            _core.SyncAll();
+            _core.Core.StartWorker();
         }
         catch (Exception ex)
         {
@@ -485,15 +274,18 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
+    /// <summary>The core's pipeline, for the routes.</summary>
+    internal CorePipelineManager Core => _core;
+
     public void Dispose()
     {
-        StopWorkerAsync().GetAwaiter().GetResult();
-        _core?.Dispose();
+        _core.Core.StopWorker();
+        _core.Dispose();
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        await StopWorkerAsync();
-        _core?.Dispose();
+        Dispose();
+        return ValueTask.CompletedTask;
     }
 }

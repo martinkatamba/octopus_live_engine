@@ -137,7 +137,7 @@ internal sealed unsafe class CoreEngine : IDisposable
     /// <summary>
     /// Runs a workflow (as a declared endpoint when <paramref name="endpointIndex"/>
     /// is 0 or more, or a route or method is given). A failed run throws the
-    /// exception its activity threw, as the .NET engine does, or else an
+    /// exception its activity threw, or else an
     /// <see cref="OctopusWorkflowException"/>; either way the core has stored the job.
     /// </summary>
     public ExecutionState Execute(string workflow, Dictionary<string, object> payload, long endpointIndex = -1, string? route = null, string? method = null)
