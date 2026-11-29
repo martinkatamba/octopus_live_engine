@@ -841,6 +841,16 @@ pub fn compile_diagram(
                 "input_payload" => inp_masked,
                 "output_payload" => out_masked,
                 "error" => error_map.get(&raw_step_id).cloned().unwrap_or_default(),
+                "attempts" => state
+                    .and_then(|s| s.traces.iter().rev().find(|t| t.step_id == raw_step_id))
+                    .map(|t| t.attempts as i64)
+                    .unwrap_or(0),
+                "max_attempts" => step
+                    .retry_policy
+                    .as_ref()
+                    .and_then(|r| r.get("max_attempts"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0),
             };
 
             if has_branches {
@@ -2137,6 +2147,26 @@ pub fn compile_diagram(
         }));
     }
 
+    // A job that ended without completing gets an end of its own, with its
+    // error code and message, unless an exception handler's failed end
+    // already shows how it ended. The success end stays, dimmed, as the path
+    // it didn't take.
+    if let Some(st) = state {
+        let ended_badly = matches!(
+            st.status,
+            ExecutionStatus::Failed | ExecutionStatus::RolledBack | ExecutionStatus::Cancelled
+        );
+        let failed_end_shown = nodes.iter().any(|n| {
+            n.get("data").and_then(|v| v.as_object()).is_some_and(|d| {
+                d.get("type").and_then(|v| v.as_str()) == Some("end_failed")
+                    && d.get("executed").and_then(|v| v.as_bool()) == Some(true)
+            })
+        });
+        if ended_badly && !failed_end_shown {
+            push_job_failed_end(st, &mut nodes, &mut edges);
+        }
+    }
+
     let (status_str, overall_status_str) = if let Some(st) = state {
         (
             st.status.as_str().to_string(),
@@ -2211,6 +2241,133 @@ pub fn compile_diagram(
     }
 
     Ok(result)
+}
+
+/// The end a failed, rolled back or cancelled job reached: "🛑 402 · The
+/// card was declined", linked from the step that failed (or that asked for
+/// the rollback).
+fn push_job_failed_end(st: &ExecutionState, nodes: &mut Vec<Value>, edges: &mut Vec<Value>) {
+    let has_node = |id: &str| {
+        nodes
+            .iter()
+            .any(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+    };
+    let failed_step = st
+        .traces
+        .iter()
+        .rev()
+        .find(|t| t.status == "FAILED" && !t.step_id.starts_with("exc_"))
+        .map(|t| t.step_id.as_str());
+    let source = [failed_step, Some(st.current_step_id.as_str())]
+        .into_iter()
+        .flatten()
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("node__{}", id))
+        .find(|id| has_node(id))
+        .unwrap_or_else(|| "node__start".to_string());
+
+    let message = st.error.as_deref().unwrap_or("").trim();
+    let short = if message.chars().count() > 40 {
+        format!("{}…", message.chars().take(39).collect::<String>())
+    } else {
+        message.to_string()
+    };
+    let head = match (st.error_code, &st.status) {
+        (Some(code), _) => format!("🛑 {}", code),
+        (None, ExecutionStatus::RolledBack) => "↩️ ROLLED BACK".to_string(),
+        (None, ExecutionStatus::Cancelled) => "⏹ CANCELLED".to_string(),
+        (None, _) => "🛑 FAILED".to_string(),
+    };
+    let label = if short.is_empty() {
+        head
+    } else {
+        format!("{} · {}", head, short)
+    };
+    let width = (label.chars().count() * 9 + 40).max(160) as i64;
+    let error_type = st.error_type.clone().unwrap_or_default();
+
+    let mut data = vmap! {
+        "step_id" => "failed",
+        "type" => "end_failed",
+        "title" => if error_type.is_empty() {
+            format!("Ended: {}", st.status.as_str())
+        } else {
+            format!("Failed: {}", error_type)
+        },
+        "status" => st.status.as_str(),
+        "executed" => true,
+        "error" => message,
+    };
+    if let Some(code) = st.error_code {
+        data.insert("status_code".to_string(), Value::Int(code as i64));
+    }
+    nodes.push(Value::Object(vmap! {
+        "id" => "node__end_job_failed",
+        "shape" => "octopus-end-node",
+        "label" => label,
+        "width" => width,
+        "height" => 50i64,
+        "data" => Value::Object(data),
+        "attrs" => Value::Object(vmap! {
+            "body" => Value::Object(vmap! {
+                "rx" => 25i64,
+                "ry" => 25i64,
+                "fill" => "#450a0a",
+                "stroke" => "#ef4444",
+                "strokeWidth" => 3i64,
+                "filter" => "drop-shadow(0 0 14px rgba(239, 68, 68, 0.75))",
+                "opacity" => 1.0f64,
+            }),
+            "label" => Value::Object(vmap! {
+                "fill" => "#fca5a5",
+                "fontSize" => 13i64,
+                "fontWeight" => 700i64,
+            }),
+        }),
+    }));
+
+    let mut edge = vmap! {
+        "id" => format!("edge_{}_to_node__end_job_failed", source),
+        "source" => source,
+        "target" => "node__end_job_failed",
+        "attrs" => Value::Object(vmap! {
+            "line" => Value::Object(vmap! {
+                "stroke" => "#ef4444",
+                "strokeWidth" => 2.5f64,
+                "strokeDasharray" => "5 5",
+                "targetMarker" => Value::Object(vmap! {
+                    "name" => "block",
+                    "width" => 8i64,
+                    "height" => 6i64,
+                    "fill" => "#ef4444",
+                }),
+            }),
+        }),
+    };
+    if !error_type.is_empty() {
+        edge.insert(
+            "labels".to_string(),
+            Value::Array(vec![Value::Object(vmap! {
+                "position" => 0.5f64,
+                "attrs" => Value::Object(vmap! {
+                    "text" => Value::Object(vmap! {
+                        "text" => error_type,
+                        "fill" => "#f87171",
+                        "fontSize" => 10i64,
+                        "fontWeight" => "bold",
+                    }),
+                    "rect" => Value::Object(vmap! {
+                        "fill" => "#2d1215",
+                        "rx" => 4i64,
+                        "ry" => 4i64,
+                        "stroke" => "#ef4444",
+                        "strokeWidth" => 1i64,
+                    }),
+                }),
+            })]),
+        );
+    }
+    edges.push(Value::Object(edge));
 }
 
 #[cfg(test)]

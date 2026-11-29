@@ -236,11 +236,7 @@ impl PipelineManager {
                 state.status = ExecutionStatus::RolledBack;
 
                 if bp.compensation_mode == "async" {
-                    let actions_copy = saga_actions.clone();
-                    let saga_mgr = SagaManager::new(Arc::clone(&self.activity_executor));
-                    crate::workers::spawn(move || {
-                        let _ = saga_mgr.execute_compensations(&actions_copy);
-                    });
+                    self.dispatch_compensations(&saga_actions, &job_id);
                 } else {
                     let (output, _) = self.saga_manager.run_compensations(&saga_actions);
                     state.data.extend(output);
@@ -507,26 +503,7 @@ impl PipelineManager {
 
                         if !saga_actions.is_empty() {
                             if bp.compensation_mode == "async" {
-                                let disp_opt = self.async_dispatcher.read().unwrap().clone();
-                                for action in &saga_actions {
-                                    if let Some(ref disp) = disp_opt {
-                                        disp.dispatch(
-                                            &action.compensation,
-                                            action.payload.clone(),
-                                            &job_id,
-                                            &format!("saga_{}", action.step_id),
-                                            Arc::clone(&self.activity_executor),
-                                        );
-                                    } else {
-                                        let exec_clone = Arc::clone(&self.activity_executor);
-                                        let comp_name = action.compensation.clone();
-                                        let comp_payload = action.payload.clone();
-                                        crate::workers::spawn(move || {
-                                            let _ = exec_clone
-                                                .execute_activity(&comp_name, &comp_payload);
-                                        });
-                                    }
-                                }
+                                self.dispatch_compensations(&saga_actions, &job_id);
                             } else {
                                 let (output, _) =
                                     self.saga_manager.run_compensations(&saga_actions);
@@ -638,6 +615,35 @@ impl PipelineManager {
         });
 
         (state, None)
+    }
+
+    /// Runs a job's compensations under `compensation_mode: async`, for a
+    /// failed step and for a rollback a step asks for alike. With an async
+    /// dispatcher (Temporal in hybrid mode) each compensation is dispatched,
+    /// newest first; without one, a background worker runs them in that
+    /// order, as the sync mode does.
+    fn dispatch_compensations(&self, saga_actions: &[SagaAction], job_id: &str) {
+        let disp_opt = self.async_dispatcher.read().unwrap().clone();
+        if let Some(disp) = disp_opt {
+            for action in saga_actions.iter().rev() {
+                if action.compensation.is_empty() {
+                    continue;
+                }
+                disp.dispatch(
+                    &action.compensation,
+                    action.payload.clone(),
+                    job_id,
+                    &format!("saga_{}", action.step_id),
+                    Arc::clone(&self.activity_executor),
+                );
+            }
+        } else {
+            let actions = saga_actions.to_vec();
+            let saga_mgr = SagaManager::new(Arc::clone(&self.activity_executor));
+            crate::workers::spawn(move || {
+                let _ = saga_mgr.execute_compensations(&actions);
+            });
+        }
     }
 
     fn dispatch_async_activity(

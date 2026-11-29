@@ -3,6 +3,35 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-29: the visualizer shows how a job failed; both rollbacks use the dispatcher
+
+Three gaps found while making the promo videos.
+
+- **The end of a failed job.** A failed, rolled back or cancelled job used
+  to show only the dimmed success end ("✅ 200 OK"). It now also gets a red
+  end with the job's error code and message ("🛑 402 · The card was
+  declined"), linked from the step that failed (or that asked for the
+  rollback), with the exception type on the edge. The success end stays,
+  dimmed, as the path not taken. When an exception handler's failed end
+  already shows how the job ended, no second one is added.
+- **The step inspector.** A step that failed shows its error message, and
+  a step that failed, ran more than once or has a retry policy shows its
+  attempts ("3 of 3", the maximum from `retry_policy.max_attempts`). The step node carries `attempts` and
+  `max_attempts`; `error` was there but not shown.
+- **Async compensation.** With `compensation_mode: async`, a failed step
+  sent its compensations to the async dispatcher (Temporal in hybrid mode),
+  but a rollback a step asks for (`rollback`, `compensate`,
+  `trigger_compensation`) ran them on a local worker. Both now go through
+  `dispatch_compensations`: each compensation is dispatched newest first,
+  and with no dispatcher one worker runs them newest first, as the sync
+  mode does. Before, the failure path's fallback started one thread per
+  compensation, in no order.
+
+Two engine tests cover them: the dispatcher gets `Refund` then `Release`
+for both kinds of rollback, and a declined payment's graph has the 402 end
+and the step's error and attempts. The core's tests pass (58 and 16), and
+so do the 38 conformance cases on the core.
+
 ## 2026-11-29: the Python SDK is `octopus-live-wire`
 
 The SDK is published as `octopus-live-wire` from 1.3.0, next to the NuGet
