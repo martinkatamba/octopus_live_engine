@@ -101,8 +101,13 @@
   #s7 .name { position: absolute; left: 0; right: 0; top: 790px; text-align: center; font-size: 104px; font-weight: 900; letter-spacing: -2px; }
   #s7 .by { position: absolute; left: 0; right: 0; top: 925px; text-align: center; font-size: 38px; color: var(--muted); font-weight: 600; }
   #s7 .slogan { position: absolute; left: 60px; right: 60px; top: 1030px; text-align: center; font-size: 54px; font-weight: 700; line-height: 1.18; color: #e8f4ff; }
-  #s7 .pip { position: absolute; left: 110px; right: 110px; top: 1250px; height: 104px; border-radius: 52px; background: #0d1526; border: 2px solid var(--cyan); display: flex; align-items: center; justify-content: center; font-size: 40px; color: var(--cyan); box-shadow: 0 0 40px rgba(34, 211, 238, 0.25); }
-  #s7 .gh { position: absolute; left: 0; right: 0; top: 1395px; text-align: center; font-size: 30px; color: var(--muted); }
+  .inst { position: absolute; left: 80px; right: 80px; height: 96px; border-radius: 48px; background: #0d1526; border: 2px solid var(--cyan); display: flex; align-items: center; gap: 22px; padding: 0 30px; box-shadow: 0 0 40px rgba(34, 211, 238, 0.2); }
+  .inst .lang { font-size: 26px; font-weight: 800; color: var(--bg); background: var(--cyan); border-radius: 14px; padding: 6px 14px; width: 128px; text-align: center; }
+  .inst code { font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 32px; color: var(--cyan); }
+  .inst.net { border-color: var(--violet); box-shadow: 0 0 40px rgba(139, 92, 246, 0.25); }
+  .inst.net .lang { background: var(--violet); color: white; }
+  .inst.net code { color: #c4b5fd; }
+  .web { position: absolute; left: 0; right: 0; text-align: center; font-size: 48px; font-weight: 800; color: #e8f4ff; letter-spacing: -0.5px; }
 </style>
 </head>
 <body>
@@ -188,12 +193,13 @@
   <div class="name"><span class="grad">Octopus LiveWire</span></div>
   <div class="by">open source, by Octopus Workflow</div>
   <div class="slogan">Complex business workflows,<br>made simple.</div>
-  <div class="pip mono">pip install octopus-live-wire</div>
-  <div class="gh mono">github.com/martinkatamba/octopus_live_engine</div>
+  <div class="inst py" style="top:1225px"><span class="lang">Python</span><code>pip install octopus-live-wire</code></div>
+  <div class="inst net" style="top:1341px"><span class="lang">.NET</span><code>dotnet add package OctopusLiveWire</code></div>
+  <div class="web" style="top:1480px">octopusworkflow.com</div>
 </div>
 
 <script>
-const DURATION = 55;
+const DURATION = 56;
 
 // --- easing and helpers ---------------------------------------------------
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
@@ -407,7 +413,7 @@ function renderAt(t) {
   set($("s7"), ramp(t, 50.8, 51.4));
   const e = $("s7");
   set(e.querySelector(".logo"), ramp(t, 51.0, 51.6), `scale(${lerp(0.85, 1, ramp(t, 51.0, 51.7))})`);
-  [".name", ".by", ".slogan", ".pip", ".gh"].forEach((sel, i) => {
+  [".name", ".by", ".slogan", ".py", ".net", ".web"].forEach((sel, i) => {
     const a = 51.3 + i * 0.22;
     set(e.querySelector(sel), ramp(t, a, a + 0.4), `translateY(${24 * (1 - ramp(t, a, a + 0.45))}px)`);
   });

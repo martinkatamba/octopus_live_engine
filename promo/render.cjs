@@ -27,10 +27,13 @@ const [mode, out, arg] = process.argv.slice(2);
   } else {
     const fps = Number(arg || 30);
     const frames = Math.round(duration * fps);
+    // Encode to a .part file and rename it at the end, so the last finished
+    // video stays playable while a new one renders.
+    const part = out.replace(/(\.mp4)?$/, ".part.mp4");
     const enc = spawn(ffmpeg, [
       "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-i", "-",
       "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p",
-      "-movflags", "+faststart", out,
+      "-movflags", "+faststart", part,
     ], { stdio: ["pipe", "inherit", "inherit"] });
     for (let i = 0; i < frames; i++) {
       await page.evaluate(t => window.renderAt(t), i / fps);
@@ -40,6 +43,7 @@ const [mode, out, arg] = process.argv.slice(2);
     }
     enc.stdin.end();
     await new Promise((resolve, reject) => enc.on("close", c => c === 0 ? resolve() : reject(new Error("ffmpeg exited " + c))));
+    require("fs").renameSync(part, out);
   }
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

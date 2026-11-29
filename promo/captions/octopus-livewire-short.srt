@@ -1,0 +1,102 @@
+1
+00:00:00,300 --> 00:00:02,500
+Octopus Workflow.
+Complex business workflows, made simple.
+
+2
+00:00:02,700 --> 00:00:04,300
+What does this API actually do?
+
+3
+00:00:04,400 --> 00:00:06,600
+Ask your developer, your product manager,
+your new hire.
+
+4
+00:00:06,700 --> 00:00:09,000
+Usually, only the person who wrote it knows.
+
+5
+00:00:09,200 --> 00:00:11,200
+With Octopus LiveWire,
+your API is a YAML file.
+
+6
+00:00:11,300 --> 00:00:13,400
+It reads like the process it runs.
+
+7
+00:00:13,500 --> 00:00:14,900
+Each step, in plain words:
+
+8
+00:00:15,000 --> 00:00:16,500
+Check the items are in stock.
+
+9
+00:00:16,600 --> 00:00:18,100
+Charge the card, up to three tries.
+
+10
+00:00:18,200 --> 00:00:19,700
+Declined? Put the stock back
+and answer 402.
+
+11
+00:00:19,800 --> 00:00:22,000
+Then ship the order.
+
+12
+00:00:22,300 --> 00:00:25,300
+And everyone can watch it run,
+step by step.
+
+13
+00:00:25,400 --> 00:00:29,400
+Check the stock, charge the card,
+ship the order.
+
+14
+00:00:29,600 --> 00:00:33,700
+Order 1042: completed.
+
+15
+00:00:34,000 --> 00:00:36,300
+When something breaks,
+you see exactly where.
+
+16
+00:00:36,400 --> 00:00:38,600
+The card was declined: a 402.
+
+17
+00:00:38,700 --> 00:00:41,700
+And the undo steps run automatically:
+the stock goes back.
+
+18
+00:00:41,900 --> 00:00:45,100
+Order 1043 is rolled back,
+and the inspector shows what was undone.
+
+19
+00:00:45,400 --> 00:00:47,400
+Every job is kept and searchable.
+
+20
+00:00:47,500 --> 00:00:49,100
+API docs are generated for you.
+
+21
+00:00:49,200 --> 00:00:51,100
+And for long-running work,
+it works with Temporal.
+
+22
+00:00:51,300 --> 00:00:53,600
+Octopus LiveWire: open source,
+for Python and .NET.
+
+23
+00:00:53,700 --> 00:00:55,900
+Learn more at octopusworkflow.com.
