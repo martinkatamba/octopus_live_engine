@@ -1,7 +1,7 @@
 """Running octopus_live on the Rust engine core (`octopus_core`).
 
 The core is the default whenever `octopus_core` is installed
-(`pip install 'octopus-live-engine[core]'`); `OctopusLiveEngine(engine=
+(`pip install 'octopus-live-wire[core]'`); `OctopusLiveEngine(engine=
 "python")` or `OCTOPUS_LIVE_ENGINE=python` picks the pure-Python engine.
 The core runs the steps, keeps the jobs, publishes live events, makes the
 built-in middlewares' checks (D11), draws the visualizer (D12) and talks to

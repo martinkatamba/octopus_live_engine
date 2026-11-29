@@ -10,8 +10,11 @@ Runs OCTOPUS YAML workflow blueprints inside your process, behind FastAPI: no Te
 ## Install
 
 ```sh
-pip install octopus-live-engine
+pip install octopus-live-wire
 ```
+
+The package was called `octopus-live-engine` up to 1.2.0; that name now
+installs this one. The import is `octopus_live` under either name.
 
 This also installs `octopus-core`, the engine's native core, which the SDK runs on. It has wheels for macOS (x86_64, arm64), Linux (x86_64, aarch64; glibc 2.28+ or musl) and Windows (x64); on other platforms the SDK runs its own Python engine. `engine="python"` or `OCTOPUS_LIVE_ENGINE=python` picks the Python engine anywhere. Python 3.11 or later.
 

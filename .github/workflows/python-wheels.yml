@@ -1,9 +1,11 @@
 # Builds the octopus-core wheels (core/bindings/python) for every platform the
 # Python SDK supports, then installs each one and runs the SDK's tests on it.
-# It also builds the SDK, octopus-live-engine. Run by hand with `publish` set,
-# it then uploads both to PyPI by trusted publishing: PyPI lists this workflow
-# for octopus-core with the `pypi` environment, and for octopus-live-engine
-# with `pypi-sdk`. The example apps' tests and browser suites run too, on both
+# It also builds the SDK, octopus-live-wire, and octopus-live-engine, the SDK's
+# name up to 1.2.0, which now only installs octopus-live-wire. Run by hand with
+# `publish` set, it then uploads them to PyPI by trusted publishing: PyPI lists
+# this workflow for octopus-core with the `pypi` environment, for
+# octopus-live-wire with `pypi-wire`, and for octopus-live-engine with
+# `pypi-sdk`. The example apps' tests and browser suites run too, on both
 # engines, with this run's core wheel.
 name: python-wheels
 
@@ -76,23 +78,49 @@ jobs:
           path: core/bindings/python/dist/*.whl
 
   sdk:
-    # The SDK, octopus-live-engine: pure Python, one wheel and an sdist.
+    # The SDK, octopus-live-wire: pure Python, one wheel and an sdist. And the
+    # old name, octopus-live-engine (python/redirect), which only requires it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build and check the SDK
+      - name: Build and check the SDK and the old name
         working-directory: python
         run: |
-          python -m pip install --upgrade build twine
+          python -m pip install --upgrade build twine packaging
           python -m build --outdir dist
-          python -m twine check --strict dist/*
+          python -m build redirect --outdir redirect-dist
+          python -m twine check --strict dist/* redirect-dist/*
+      - name: The old name installs the SDK built here
+        # Its requirement must accept this SDK version, or installing the old
+        # name would pick an older octopus-live-wire.
+        working-directory: python
+        run: |
+          python - <<'EOF'
+          import glob, zipfile
+          from email.parser import Parser
+          from packaging.requirements import Requirement
+          def meta(pattern):
+              wheel = glob.glob(pattern)[0]
+              with zipfile.ZipFile(wheel) as z:
+                  name = next(n for n in z.namelist() if n.endswith(".dist-info/METADATA"))
+                  return Parser().parsestr(z.read(name).decode())
+          sdk, old = meta("dist/*.whl"), meta("redirect-dist/*.whl")
+          reqs = [Requirement(r) for r in old.get_all("Requires-Dist")]
+          plain = next(r for r in reqs if r.name == sdk["Name"] and not r.marker)
+          print(f"{old['Name']} {old['Version']} requires {plain}; the SDK is {sdk['Name']} {sdk['Version']}")
+          assert sdk["Version"] in plain.specifier, "the old name doesn't accept this SDK version"
+          EOF
       - uses: actions/upload-artifact@v4
         with:
           name: sdk
           path: python/dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-redirect
+          path: python/redirect-dist/*
 
   test:
     # The wheels this runner can load: install one, then run the SDK on the core.
@@ -222,14 +250,14 @@ jobs:
           skip-existing: true  # a rerun after a partial upload
 
   publish-sdk:
-    # The SDK, octopus-live-engine. Its own environment, because PyPI refuses
+    # The SDK, octopus-live-wire. Its own environment, because PyPI refuses
     # two publishers with the same repository, workflow and environment.
     # After `publish`: the SDK pins octopus-core exactly, so it goes up only
     # once that version is on PyPI.
     if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: [sdk, test, examples, publish]
     runs-on: ubuntu-latest
-    environment: pypi-sdk
+    environment: pypi-wire
     permissions:
       id-token: write
     steps:
@@ -245,7 +273,7 @@ jobs:
         # published from the commit before the release PR, pinned to the
         # old core; run the release from the merge commit.
         run: |
-          python3 - octopus-live-engine error <<'EOF'
+          python3 - octopus-live-wire error <<'EOF'
           import json, os, sys, urllib.request
           package, already = sys.argv[1], sys.argv[2]
           try:
@@ -258,6 +286,43 @@ jobs:
           print("New on PyPI:", ", ".join(new) or "nothing")
           if not new:
               print(f"::{already}::Every {package} file built from {os.environ['GITHUB_SHA'][:7]} is already on PyPI, so nothing will be uploaded. Bump the version, or check that the run is on the commit you meant.")
+              sys.exit(1 if already == "error" else 0)
+          EOF
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          skip-existing: true
+
+  publish-redirect:
+    # The old name, octopus-live-engine, after the SDK it requires is up. Its
+    # version changes rarely, so a run with nothing new for it only warns.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [sdk, publish-sdk]
+    runs-on: ubuntu-latest
+    environment: pypi-sdk
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-redirect
+          path: dist
+      - run: ls -l dist
+      - name: Is this version new on PyPI?
+        run: |
+          python3 - octopus-live-engine warning <<'EOF'
+          import json, os, sys, urllib.request
+          package, already = sys.argv[1], sys.argv[2]
+          try:
+              with urllib.request.urlopen(f"https://pypi.org/pypi/{package}/json") as r:
+                  on_pypi = {f["filename"] for files in json.load(r)["releases"].values() for f in files}
+          except urllib.error.HTTPError as e:
+              if e.code != 404: raise
+              on_pypi = set()
+          new = sorted(set(os.listdir("dist")) - on_pypi)
+          print("New on PyPI:", ", ".join(new) or "nothing")
+          if not new:
+              print(f"::{already}::Every {package} file built from {os.environ['GITHUB_SHA'][:7]} is already on PyPI, so nothing will be uploaded.")
               sys.exit(1 if already == "error" else 0)
           EOF
       - uses: pypa/gh-action-pypi-publish@release/v1

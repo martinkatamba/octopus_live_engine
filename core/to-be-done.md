@@ -231,6 +231,10 @@ done.md.
       - [x] `octopus-core` 0.1.1 and `octopus-live-engine` 1.1.1, which
             pins it, published from `852b321` (2026-11-27, see done.md);
             `uv.lock` relocked and `python/.venv` updated.
+- [ ] Publish the SDK as `octopus-live-wire` 1.3.0, and `octopus-live-engine`
+      1.3.0, which only requires it (prepared 2026-11-29, see done.md): run
+      `python-wheels` by hand on `main` with `publish` once the PR is merged,
+      and approve the `pypi-wire` deployment. PyPI has the pending publisher.
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
 - [ ] Delete the Python engine internals (phase 7).

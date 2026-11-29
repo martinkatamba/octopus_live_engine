@@ -5,7 +5,7 @@ The native core of the [OCTOPUS Live Engine](https://github.com/martinkatamba/oc
 You don't normally use this package directly. The SDK depends on it and runs on it:
 
 ```sh
-pip install octopus-live-engine
+pip install octopus-live-wire
 ```
 
 One wheel per platform serves Python 3.10 and later (abi3). The SDK itself needs Python 3.11 or later.
