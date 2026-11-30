@@ -206,6 +206,28 @@ fn postgres_store_round_trip() {
     exercise_shared(|| relational("postgres", &dsn));
 }
 
+/// Each connection gets a 30 s `statement_timeout` unless the DSN sets its
+/// own, and a statement past it is cancelled without losing the connection.
+#[test]
+fn postgres_statement_timeout() {
+    let Some(dsn) = env("OCTOPUS_TEST_POSTGRES_DSN") else {
+        return;
+    };
+    let timeout = |db: &Arc<dyn sql_backend::SqlBackend>| {
+        db.query("SHOW statement_timeout", &[]).unwrap()[0][0].as_string()
+    };
+    let db = sql_backend::connect("postgres", &dsn, 1).unwrap();
+    assert_eq!(timeout(&db), "30s");
+
+    let sep = if dsn.contains('?') { '&' } else { '?' };
+    let own = format!("{dsn}{sep}options=-c%20statement_timeout%3D500");
+    let db = sql_backend::connect("postgres", &own, 1).unwrap();
+    assert_eq!(timeout(&db), "500ms");
+    let err = db.query("SELECT pg_sleep(2)", &[]).unwrap_err();
+    assert!(err.contains("SQLSTATE 57014"), "{err}");
+    assert_eq!(timeout(&db), "500ms");
+}
+
 #[test]
 fn mysql_store_round_trip() {
     let Some(dsn) = env("OCTOPUS_TEST_MYSQL_DSN") else {

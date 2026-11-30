@@ -17,7 +17,7 @@ name = "octopus_core"
 [features]
 default = ["redis", "postgres", "mysql", "sqlite", "mssql"]
 redis = ["dep:redis"]
-postgres = ["dep:postgres", "dep:tokio-postgres-rustls", "tls"]
+postgres = ["dep:tokio-postgres", "dep:tokio-postgres-rustls", "dep:tokio", "tls"]
 mysql = ["dep:mysql", "tls"]
 sqlite = ["dep:rusqlite"]
 # Not a default: it builds DuckDB itself (C++), which takes minutes.
@@ -40,7 +40,7 @@ temporal = [
 [dependencies]
 regex = "1"
 redis = { version = "0.27", optional = true }
-postgres = { version = "0.19", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
 tokio-postgres-rustls = { version = "0.14", default-features = false, features = ["ring"], optional = true }
 mysql = { version = "28", default-features = false, features = ["minimal-rust", "rustls-tls-ring"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }

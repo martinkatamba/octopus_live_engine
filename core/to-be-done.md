@@ -18,9 +18,11 @@ to [done.md](done.md) when it is finished.
 - [ ] Parity gap with Python: there is no equivalent of
       `temporal_replicator.py`. Decide whether the core needs one. (The
       DuckDB store was added on 2026-10-30.)
-- [ ] Postgres queries have no client-side timeout (the sync `postgres`
-      crate has none). Consider `statement_timeout` in the session, so a
-      stalled server fails a save instead of blocking it.
+- [x] Postgres queries have no client-side timeout (2026-11-30, see
+      done.md): the store runs on the async driver, and gives up on a round
+      trip after 35 s; the server also cancels a statement after 30 s.
+- [ ] SQL Server queries have no timeout either: the store's tiberius calls
+      are awaited without one. Bound them as the Postgres store's are.
 - [ ] The conformance runner contract can't express declared routes, so the
       D5 route rule is only covered by each engine's own test. Add it once
       the runner contract covers HTTP.
