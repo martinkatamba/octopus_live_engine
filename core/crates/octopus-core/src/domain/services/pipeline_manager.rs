@@ -1437,9 +1437,11 @@ impl PipelineManager {
     }
 }
 
+/// What the replay cache keeps of a completed run (D6): everything a repeat
+/// answers with, the data (which `/execute` returns) and the output (which a
+/// declared route returns), but not the traces, which no answer uses.
 fn replay_copy(state: &ExecutionState) -> ExecutionState {
     let mut cp = state.clone();
-    cp.data = vmap! { "job_id" => state.job_id.clone() };
     cp.output_data = state.output_data.as_ref().map(copy_map_recursive);
     cp.traces = Vec::new();
     cp

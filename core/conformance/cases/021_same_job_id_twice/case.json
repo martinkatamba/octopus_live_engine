@@ -1,5 +1,5 @@
 {
-  "description": "Running the same job_id twice on one engine replays the first run's result without running the steps again. (Decision D6.)",
+  "description": "Running the same job_id twice on one engine replays the first run's result without running the steps again: the second run returns the first run's data. (Decision D6.)",
   "workflow": "conf_same_job_id_twice",
   "shared_engine": true,
   "activities": {
@@ -25,6 +25,9 @@
         "status": "COMPLETED",
         "calls": {
           "Charge": 1
+        },
+        "data": {
+          "receipt": "R-1"
         }
       }
     },
@@ -36,6 +39,9 @@
         "status": "COMPLETED",
         "calls": {
           "Charge": 1
+        },
+        "data": {
+          "receipt": "R-1"
         }
       }
     }

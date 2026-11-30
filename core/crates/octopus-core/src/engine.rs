@@ -905,4 +905,48 @@ steps:
         assert_eq!(data["attempts"].as_i64(), Some(trace.attempts as i64));
         assert_eq!(data["max_attempts"].as_i64(), Some(3));
     }
+
+    #[test]
+    fn a_repeated_job_id_answers_the_first_runs_data_masked() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                "workflow_name: pay\nversion: \"1.0.0\"\nmasking:\n  fields: [card_number]\n\
+                 steps:\n  - id: charge\n    activity: Charge\n",
+            )
+            .unwrap();
+        let calls = Arc::new(Mutex::new(0));
+        let counted = Arc::clone(&calls);
+        engine.register_activity_func(
+            "Charge",
+            Arc::new(move |_: &ValueMap| {
+                *counted.lock().unwrap() += 1;
+                let mut out = ValueMap::new();
+                out.insert("receipt".into(), Value::String("R-1".into()));
+                Ok(out)
+            }),
+        );
+        let input = || {
+            let mut m = ValueMap::new();
+            m.insert("job_id".into(), Value::String("pay-1".into()));
+            m.insert(
+                "card_number".into(),
+                Value::String("4111111111111111".into()),
+            );
+            m
+        };
+        let first = engine.execute_sync("pay", input()).unwrap();
+        let again = engine.execute_sync("pay", input()).unwrap();
+
+        assert_eq!(*calls.lock().unwrap(), 1);
+        assert_eq!(again.data, first.data);
+        assert_eq!(
+            again.data.get("receipt").and_then(|v| v.as_str()),
+            Some("R-1")
+        );
+        assert_ne!(
+            again.data.get("card_number").and_then(|v| v.as_str()),
+            Some("4111111111111111")
+        );
+    }
 }

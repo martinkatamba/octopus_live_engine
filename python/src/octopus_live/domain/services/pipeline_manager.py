@@ -290,7 +290,9 @@ class PipelineManager:
                 await self._publish_state(state, blueprint, "workflow_failed")
 
         if state.status == ExecutionStatus.COMPLETED:
-            self._replays.put(replay_key, dataclasses.replace(state, data={"job_id": job_id}, output_data=dict(state.output_data) if state.output_data is not None else None, traces=[]))
+            # What a repeat answers with: the data (/execute) and the output
+            # (declared routes); not the traces.
+            self._replays.put(replay_key, dataclasses.replace(state, data=dict(state.data), output_data=dict(state.output_data) if state.output_data is not None else None, traces=[]))
         await self._save(state, blueprint)
 
         # Trigger non-blocking asynchronous durable replication (Temporal, DuckDB, Redis, SQLite)

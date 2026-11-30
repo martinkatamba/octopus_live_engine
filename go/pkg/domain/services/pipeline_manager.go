@@ -1076,11 +1076,12 @@ func NewJobID() string {
 	return fmt.Sprintf("job_%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// replayCopy keeps what an idempotent retry needs: the outcome and output,
-// deep-copied, without the working data.
+// replayCopy keeps what an idempotent retry answers with (D6): the outcome,
+// the data (which /execute returns) and the output (which a declared route
+// returns), deep-copied, without the traces.
 func replayCopy(state *models.ExecutionState) *models.ExecutionState {
 	cp := *state
-	cp.Data = map[string]interface{}{"job_id": state.JobID}
+	cp.Data = copyMapRecursive(state.Data)
 	cp.OutputData = copyMapRecursive(state.OutputData)
 	cp.Traces = nil
 	return &cp
