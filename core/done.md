@@ -3,6 +3,33 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: the docs' SDK table, for the core
+
+The SDK-differences table in `octopus_workflow_docs` predated the core: its
+.NET column described .NET's own engine (dropped in 2.0.0), its Python
+column the Python engine, and it had no Rust column. It now has Python,
+.NET, Rust, Go and Java, and says that the first three run on the core, so
+they differ only in their HTTP layers. Each cell for the three was checked
+against the code, the conformance decisions, or a run on the Python SDK:
+
+- the same for all three, as the core decides: retries and timeouts, a
+  false condition, loops, condition traces, masking (D5), and `exceptions`
+  matching base types (D14; Rust activities write `[Type,Base:0] message`);
+- the HTTP layers differ: signals (Rust only), `input_model` (Python's
+  Pydantic only), client job IDs (Rust only with `allow_client_job_ids`),
+  a failed `/execute` (Python 200, .NET and Rust the mapped code),
+  `allowed_initiator_roles` (Python checks `X-User-Roles` on `/execute`;
+  .NET and Rust refuse it at load, as the core does), Temporal (Python
+  through `mode: hybrid`), and DuckDB (Python only, on its own engine).
+
+The page's other SDK lines changed with it: the SDK list, the diagram,
+`retry_policy` and `await_signal` in the step table, job IDs (Python's and
+.NET's routes make `job_<ms>_<hex>`), live events, the conformance
+sentence, and Python's `mode: hybrid`, which on the core sends async steps
+to Temporal instead of replicating runs. The run on the Python SDK found
+that a repeated `job_id` makes `/execute` answer only the `job_id`; it is
+in to-be-done.
+
 ## 2026-11-30: Postgres calls time out
 
 The Postgres store had a connect timeout but nothing after it: the sync

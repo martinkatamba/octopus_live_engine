@@ -13,8 +13,16 @@ to [done.md](done.md) when it is finished.
       one.
 - [x] CI doesn't run `octopus-core`'s own tests (2026-11-30, see done.md):
       the `ffi` workflow's `check` runs them on Linux, macOS and Windows.
-- [ ] Add a Rust column to the SDK-differences table in
-      `octopus_workflow_docs/docs/09-live-engine/overview.md`.
+- [x] Add a Rust column to the SDK-differences table in
+      `octopus_workflow_docs/docs/09-live-engine/overview.md` (2026-11-30,
+      see done.md): the table has a Rust column, and the .NET and Python
+      columns describe the core they now run on.
+- [ ] Sending a completed job's `job_id` again doesn't run it again (D6),
+      but `/execute` then answers only `{"job_id": ...}` in Python, .NET and
+      Rust: the core's replay copy (`replay_copy` in `pipeline_manager.rs`)
+      keeps the output and drops the data, which `/execute` answers with.
+      Declared routes, which answer the output, are fine. Conformance case
+      021 checks the stored job, not the answer.
 - [ ] Parity gap with Python: there is no equivalent of
       `temporal_replicator.py`. Decide whether the core needs one. (The
       DuckDB store was added on 2026-10-30.)
