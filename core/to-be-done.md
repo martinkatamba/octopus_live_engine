@@ -17,12 +17,9 @@ to [done.md](done.md) when it is finished.
       `octopus_workflow_docs/docs/09-live-engine/overview.md` (2026-11-30,
       see done.md): the table has a Rust column, and the .NET and Python
       columns describe the core they now run on.
-- [ ] Sending a completed job's `job_id` again doesn't run it again (D6),
-      but `/execute` then answers only `{"job_id": ...}` in Python, .NET and
-      Rust: the core's replay copy (`replay_copy` in `pipeline_manager.rs`)
-      keeps the output and drops the data, which `/execute` answers with.
-      Declared routes, which answer the output, are fine. Conformance case
-      021 checks the stored job, not the answer.
+- [x] Sending a completed job's `job_id` again made `/execute` answer only
+      `{"job_id": ...}` (2026-11-30, see done.md): the replay keeps the
+      job's data now, in the core, Go and the Python engine.
 - [ ] Parity gap with Python: there is no equivalent of
       `temporal_replicator.py`. Decide whether the core needs one. (The
       DuckDB store was added on 2026-10-30.)

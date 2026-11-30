@@ -3,6 +3,33 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: a repeated `job_id` answers the first run's data
+
+Sending a completed job's `job_id` again replays the first run (D6): the
+steps don't run again. But the replay cache kept only the job's output and
+replaced its data with `{"job_id": ...}`, and `/execute` answers with the
+data, so a client retrying a request got 200 and an empty result. Declared
+routes, which answer the output, were fine, and the stored job was never
+touched. The core, Go and the Python engine all did this (Rust and .NET run
+on the core); it dates from the Rust engine.
+
+The replay copy now keeps the data and drops only the traces, in the core
+(`replay_copy`), Go (`replayCopy`) and the Python engine. The answer is
+masked as before (D5): the cache holds the real values, and the engine
+masks what it returns.
+
+- **Conformance:** case 021 checked only the status and that the activity
+  ran once. Both runs must now return the first run's `receipt`. It failed
+  on the core, Go and Python before the fix; all five runners pass 38/38
+  after it.
+- **Core test:** `a_repeated_job_id_answers_the_first_runs_data_masked`
+  (the second answer equals the first, the masked field stays masked, the
+  activity runs once).
+- **By hand:** the Python SDK on a binding built from this core, the same
+  `X-Job-ID` twice on `/execute`: both answers are identical.
+- Core 60 and C ABI 16 tests, clippy, Go's tests, and the Python SDK's 97
+  (3 skipped) on both engines pass.
+
 ## 2026-11-30: the docs' SDK table, for the core
 
 The SDK-differences table in `octopus_workflow_docs` predated the core: its
