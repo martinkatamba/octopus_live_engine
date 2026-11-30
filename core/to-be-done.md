@@ -46,9 +46,19 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [x] Python's `relational_store.py` and the core's relational store add
       the columns a database created before them lacks (2026-11-26, see
       done.md).
-- [ ] The Go, .NET and Java stores have no column migrations either: a
-      database created before `client_host`, `duration_ms`, `error_code`
-      and `error_type` fails their saves.
+- [x] The Go, .NET and Java stores have no column migrations either
+      (2026-11-30, see done.md): each adds the missing columns when it opens
+      a database. Testing them found that Go's and .NET's SQL Server stores
+      had never worked; they do now.
+- [ ] Go on SQL Server's default self-signed certificate: Go 1.23 and later
+      refuse it ("x509: negative serial number"), even with
+      `TrustServerCertificate=True`. An app has to set
+      `GODEBUG=x509negativeserial=1` (or `//go:debug` in its main package),
+      or give the server a proper certificate. Document it, or find a
+      driver setting that avoids it.
+- [ ] Java's `createDataSource` doesn't read SQL Server's ADO strings
+      (`Server=host,1433;Database=...`), which the other SDKs accept; it
+      takes `sqlserver://` URLs and JDBC URLs only.
 - [ ] Python runs plain (non-async) activities on the event-loop thread, so a
       slow one blocks every other request. Consider `asyncio.to_thread`.
 - [ ] Open detail of D4: with `compensation_mode: async`, compensations run

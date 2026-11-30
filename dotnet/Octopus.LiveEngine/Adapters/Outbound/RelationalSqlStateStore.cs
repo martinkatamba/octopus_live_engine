@@ -221,7 +221,7 @@ public class MySqlDialect : ISqlDialect
 public class SqlServerDialect : ISqlDialect
 {
     public string Name => "sqlserver";
-    public string Placeholder(int index) => "?";
+    public string Placeholder(int index) => $"@p{index}";
 
     public string DdlExecutionStates => """
         IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='execution_states' and xtype='U')
@@ -272,10 +272,10 @@ public class SqlServerDialect : ISqlDialect
     public string UpsertExecutionStateSql => """
         MERGE INTO execution_states AS target
         USING (
-            SELECT ? AS job_id, ? AS workflow_name, ? AS status, ? AS route, ? AS method,
-                   ? AS current_step_id, ? AS current_index, ? AS total_steps,
-                   ? AS data, ? AS output_data, ? AS error, ? AS started_at, ? AS finished_at,
-                   ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type
+            SELECT @p1 AS job_id, @p2 AS workflow_name, @p3 AS status, @p4 AS route, @p5 AS method,
+                   @p6 AS current_step_id, @p7 AS current_index, @p8 AS total_steps,
+                   @p9 AS data, @p10 AS output_data, @p11 AS error, @p12 AS started_at, @p13 AS finished_at,
+                   @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type
         ) AS source
         ON target.job_id = source.job_id
         WHEN MATCHED THEN
@@ -313,7 +313,7 @@ public class SqlServerDialect : ISqlDialect
             job_id, step_id, activity_name, status,
             input_payload, output_payload, error_message,
             started_at, finished_at, duration_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)
     """;
 
     public string SelectStateSql => """
@@ -321,20 +321,21 @@ public class SqlServerDialect : ISqlDialect
                current_step_id, current_index, total_steps,
                data, output_data, error, started_at, finished_at,
                client_host, duration_ms, error_code, error_type
-        FROM execution_states WHERE job_id = ?
+        FROM execution_states WHERE job_id = @p1
     """;
 
     public string SelectTracesSql => """
         SELECT step_id, activity_name, status, input_payload,
                output_payload, error_message, started_at, finished_at, duration_ms
-        FROM step_traces WHERE job_id = ? ORDER BY id ASC
+        FROM step_traces WHERE job_id = @p1 ORDER BY id ASC
     """;
 
     public string ListStatesSql(bool hasWorkflow) => hasWorkflow
-        ? "SELECT TOP (?) job_id FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC"
-        : "SELECT TOP (?) job_id FROM execution_states ORDER BY started_at DESC";
+        // The store passes the workflow, then the limit.
+        ? "SELECT TOP (@p2) job_id FROM execution_states WHERE workflow_name = @p1 ORDER BY started_at DESC"
+        : "SELECT TOP (@p1) job_id FROM execution_states ORDER BY started_at DESC";
 
-    public string DeleteTracesSql => "DELETE FROM step_traces WHERE job_id = ?";
+    public string DeleteTracesSql => "DELETE FROM step_traces WHERE job_id = @p1";
 }
 
 public class SqliteDialect : ISqlDialect
@@ -627,6 +628,12 @@ public class RelationalSqlStateStore : IStateStore
     {
         var p = cmd.CreateParameter();
         p.Value = value ?? DBNull.Value;
+        // SqlClient binds by name (the dialect's @p1, @p2, ...); Npgsql's $1
+        // and MySqlConnector's ? bind unnamed parameters by position.
+        if (cmd is Microsoft.Data.SqlClient.SqlCommand)
+        {
+            p.ParameterName = $"@p{cmd.Parameters.Count + 1}";
+        }
         cmd.Parameters.Add(p);
     }
 
@@ -638,7 +645,12 @@ public class RelationalSqlStateStore : IStateStore
             using var conn = _dataSource.OpenConnection();
             foreach (var ddl in new[] { _dialect.DdlExecutionStates, _dialect.DdlStepTraces })
             {
-                foreach (var stmt in ddl.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                // SQL Server's DDL is one IF NOT EXISTS ... BEGIN ... END batch,
+                // which splitting at its semicolons would break.
+                var statements = _dialect.Name == "sqlserver"
+                    ? new[] { ddl }
+                    : ddl.Split(';', StringSplitOptions.RemoveEmptyEntries);
+                foreach (var stmt in statements)
                 {
                     var sql = stmt.Trim();
                     if (!string.IsNullOrWhiteSpace(sql))
@@ -653,6 +665,72 @@ public class RelationalSqlStateStore : IStateStore
         catch (Exception ex)
         {
             Console.WriteLine($"⚠️ [{_dialect.Name.ToUpperInvariant()} DDL] Init failed: {ex.Message}");
+        }
+        AddMissingColumns();
+    }
+
+    /// <summary>Columns added after the first schema, as (table, column, kind). A
+    /// database created before them gets them when a store opens it, so its
+    /// saves don't fail.</summary>
+    private static readonly (string Table, string Column, string Kind)[] AddedColumns =
+    {
+        ("execution_states", "client_host", "text"),
+        ("execution_states", "duration_ms", "real"),
+        ("execution_states", "error_code", "int"),
+        ("execution_states", "error_type", "text"),
+        ("step_traces", "duration_ms", "real"),
+    };
+
+    /// <summary>The ALTER TABLE that adds a column, in the SQL of the dialect named <paramref name="dialect"/>.</summary>
+    internal static string AddColumnSql(string dialect, string table, string column, string kind)
+    {
+        var type = (dialect, kind) switch
+        {
+            ("postgres", "text") => "VARCHAR(255)",
+            ("postgres", "real") => "DOUBLE PRECISION",
+            ("mysql", "text") => "VARCHAR(255)",
+            ("mysql", "real") => "DOUBLE",
+            ("sqlserver", "text") => "NVARCHAR(255)",
+            ("sqlserver", "real") => "FLOAT",
+            ("postgres" or "mysql" or "sqlserver", "int") => "INT",
+            (_, "text") => "TEXT",
+            (_, "real") => "REAL",
+            _ => "INTEGER",
+        };
+        return dialect == "sqlserver"
+            ? $"ALTER TABLE {table} ADD {column} {type}"
+            : $"ALTER TABLE {table} ADD COLUMN {column} {type}";
+    }
+
+    /// <summary>Adds each of <see cref="AddedColumns"/> the tables lack. A probe
+    /// that fails names a column the table lacks.</summary>
+    private void AddMissingColumns()
+    {
+        if (_dataSource == null) return;
+        foreach (var (table, column, kind) in AddedColumns)
+        {
+            try
+            {
+                using var conn = _dataSource.OpenConnection();
+                try
+                {
+                    using var probe = conn.CreateCommand();
+                    probe.CommandText = $"SELECT {column} FROM {table} WHERE 1 = 0";
+                    probe.ExecuteNonQuery();
+                    continue;
+                }
+                catch (DbException)
+                {
+                }
+                using var alter = conn.CreateCommand();
+                alter.CommandText = AddColumnSql(_dialect.Name, table, column, kind);
+                alter.CommandTimeout = 30;
+                alter.ExecuteNonQuery();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"⚠️ [{_dialect.Name.ToUpperInvariant()} DDL] Adding {table}.{column} failed: {ex.Message}");
+            }
         }
     }
 

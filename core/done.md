@@ -3,6 +3,47 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: the Go, .NET and Java stores add missing columns
+
+A database created before `client_host`, `duration_ms`, `error_code` and
+`error_type` failed every save in the Go, .NET and Java relational stores
+(the core's and Python's have added them since 2026-11-26). Each store now
+does what the core does when it opens a database: for each added column it
+runs `SELECT <column> FROM <table> WHERE 1 = 0`, and when that fails, an
+`ALTER TABLE` in the dialect's SQL. The dialect interfaces are unchanged,
+so a dialect someone wrote still compiles. Each column gets its own 30 s
+limit: in Go the whole setup shared one 5 s deadline, and under load MySQL's
+`ALTER`s ran past it.
+
+Each SDK has a new test that runs when `OCTOPUS_TEST_POSTGRES_DSN`,
+`OCTOPUS_TEST_MYSQL_DSN` or `OCTOPUS_TEST_SQLSERVER_DSN` is set: it creates
+a database, builds the old tables, saves a job with the added fields
+through the store, reads it back and lists it through a second store, and
+drops the database. They pass in all three SDKs against Postgres 17,
+MySQL 8.4 and SQL Server 2022, and fail on all nine without the change.
+
+The tests found that SQL Server didn't work in these stores at all:
+
+- **Go and .NET sent `?` placeholders**, which `go-mssqldb`'s `sqlserver`
+  driver and Microsoft's SqlClient don't accept, so every save and read
+  failed ("Incorrect syntax near '?'"). Their SQL Server dialects now use
+  `@p1`, `@p2`, ...; .NET names the parameters only on a SqlClient command.
+- **.NET and Java split the table setup at its semicolons**, which breaks
+  SQL Server's `IF NOT EXISTS ... BEGIN ... END` block, so its tables were
+  never created. It now runs as one batch.
+- **Listing bound the workflow name to `TOP (?)`**, which comes first in
+  SQL Server's query but second in the store's arguments. Go and .NET now
+  name `@p2` for the limit; Java ends the query with
+  `OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`.
+
+Two SQL Server gaps stay open, in to-be-done: Go refuses SQL Server's
+default self-signed certificate (Go 1.23 rejects its negative serial
+number; the tests ran with `GODEBUG=x509negativeserial=1`), and Java's
+`createDataSource` can't read ADO strings.
+
+Other suites: Go's tests pass, .NET 51/51 (the new test included), Java
+15/15.
+
 ## 2026-11-30: SQL Server calls time out
 
 The SQL Server store's tiberius calls were awaited without a limit, so a
