@@ -2014,7 +2014,6 @@ dependencies = [
  "anyhow",
  "duckdb",
  "mysql",
- "postgres",
  "rcgen",
  "redis",
  "regex",
@@ -2028,6 +2027,7 @@ dependencies = [
  "temporalio-workflow",
  "tiberius",
  "tokio",
+ "tokio-postgres",
  "tokio-postgres-rustls",
  "tokio-util",
  "webpki-roots",
@@ -2219,20 +2219,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "postgres"
-version = "0.19.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33ad20e0aa0b24f5a394eab4f78c781d248982b22b25cecc7e3aa46a681605bd"
-dependencies = [
- "bytes",
- "fallible-iterator 0.2.0",
- "futures-util",
- "log",
- "tokio",
- "tokio-postgres",
 ]
 
 [[package]]

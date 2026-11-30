@@ -3,6 +3,46 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: Postgres calls time out
+
+The Postgres store had a connect timeout but nothing after it: the sync
+`postgres` crate has no query timeout, and its TCP keepalives start after
+two hours idle, so a slow statement, a lock wait, a dead network or a hung
+server could block a save for as long as it lasted. MySQL already had 30 s
+read and write timeouts.
+
+The store now runs on `tokio-postgres`, the async driver the sync crate
+wraps, on its own two-thread runtime, as the SQL Server store does:
+
+- **The client gives up after 35 s.** Each round trip (prepare, query,
+  `BEGIN`/`COMMIT`) is awaited with a timeout. When it fires, the save fails
+  with "the Postgres server didn't answer within 35s", and the connection's
+  driver is stopped, which closes its socket; the pool opens a new
+  connection for the next call. This holds whatever the DSN says, and
+  covers a server process that hangs while its host still answers TCP.
+- **The server cancels after 30 s.** Each new connection runs
+  `SET statement_timeout = 30000` (`QUERY_TIMEOUT`), so a statement that
+  runs, or waits for a lock, longer than that fails with SQLSTATE 57014 and
+  the connection stays usable. It is a `SET`, not the startup `options`,
+  which PgBouncer refuses by default. A DSN whose `options` set
+  `statement_timeout` keeps its value.
+- **TCP notices a dead peer sooner.** Unless the DSN sets them, keepalive
+  probes start after 15 s idle, 5 s apart, 3 of them, and on Linux
+  `tcp_user_timeout` is 30 s.
+
+A connection that failed for any other reason still sends `ROLLBACK` and
+ends its session normally; only a timed-out one is cut off. Tested:
+
+- a unit test with a fake server that logs in and then never answers: the
+  call fails at the limit (300 ms in the test), the socket is closed, and
+  the next call reconnects;
+- `postgres_statement_timeout` against Postgres 17: a connection reports
+  `30s`, a DSN's own 500 ms is kept, and a longer statement is cancelled
+  with 57014 without losing the connection; the round-trip test passes too;
+- by hand, Postgres 17 frozen with `docker pause` in the middle of a call:
+  it failed after 35.0 s, and the next call, after `docker unpause`,
+  reconnected.
+
 ## 2026-11-30: CI runs the core's own tests
 
 The core's 58 unit tests ran only on a developer's machine: CI reached the

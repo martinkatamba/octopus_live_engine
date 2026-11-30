@@ -208,31 +208,105 @@ pub fn connect(dialect: &str, dsn: &str, pool_size: usize) -> Result<Arc<dyn Sql
 mod postgres_backend {
     use super::super::db_tls::{pg_client_config, split_pg_tls, PgSslMode};
     use super::*;
-    use postgres::config::SslMode;
-    use postgres::types::{ToSql, Type};
-    use postgres::{Client, NoTls, Statement};
     use std::collections::HashMap;
+    use std::future::Future;
+    use tokio::task::JoinHandle;
+    use tokio_postgres::config::SslMode;
+    use tokio_postgres::types::{ToSql, Type};
+    use tokio_postgres::{Client, Config, NoTls, Row, Statement};
     use tokio_postgres_rustls::MakeRustlsConnect;
+
+    /// libpq's keepalive idle time, which the driver uses when the DSN sets none.
+    const DRIVER_KEEPALIVES_IDLE: Duration = Duration::from_secs(2 * 60 * 60);
+
+    /// How long one round trip may take before the client gives up on the
+    /// connection: the server's `statement_timeout` and a margin, so that the
+    /// server's own cancel, which keeps the session usable, comes first.
+    const CLIENT_TIMEOUT: Duration = Duration::from_secs(QUERY_TIMEOUT.as_secs() + 5);
 
     struct Conn {
         client: Client,
+        /// Reads and writes the socket for `client`.
+        driver: JoinHandle<()>,
         statements: HashMap<String, Statement>,
+        /// How long a round trip may take (`CLIENT_TIMEOUT`).
+        limit: Duration,
+        /// Set when a round trip got no answer in time (and while opening).
+        timed_out: bool,
+    }
+
+    impl Drop for Conn {
+        /// A connection that timed out may be waiting on a server that won't
+        /// answer: stopping its driver closes the socket now. Any other
+        /// connection ends its session normally when `client` is dropped.
+        fn drop(&mut self) {
+            if self.timed_out {
+                self.driver.abort();
+            }
+        }
+    }
+
+    enum Fail {
+        Db(String),
+        Timeout,
+    }
+
+    /// One round trip, or `Fail::Timeout` after `limit`.
+    async fn bounded<T>(
+        limit: Duration,
+        round_trip: impl Future<Output = Result<T, tokio_postgres::Error>>,
+    ) -> Result<T, Fail> {
+        match tokio::time::timeout(limit, round_trip).await {
+            Ok(res) => res.map_err(|e| Fail::Db(pg_err(e))),
+            Err(_) => Err(Fail::Timeout),
+        }
     }
 
     impl Conn {
-        fn prepare(&mut self, sql: &str) -> Result<Statement, String> {
+        /// The result of a round trip on this connection; a timeout marks it
+        /// to be closed (the pool drops a connection whose call failed).
+        fn note<T>(&mut self, res: Result<T, Fail>) -> Result<T, String> {
+            res.map_err(|f| match f {
+                Fail::Db(msg) => msg,
+                Fail::Timeout => {
+                    self.timed_out = true;
+                    format!("the Postgres server didn't answer within {:?}", self.limit)
+                }
+            })
+        }
+
+        async fn prepare(&mut self, sql: &str) -> Result<Statement, String> {
             if let Some(st) = self.statements.get(sql) {
                 return Ok(st.clone());
             }
-            let st = self.client.prepare(sql).map_err(pg_err)?;
+            let res = bounded(self.limit, self.client.prepare(sql)).await;
+            let st = self.note(res)?;
             self.statements.insert(sql.to_string(), st.clone());
             Ok(st)
+        }
+
+        async fn batch(&mut self, sql: &str) -> Result<(), String> {
+            let res = bounded(self.limit, self.client.batch_execute(sql)).await;
+            self.note(res)
+        }
+
+        async fn run(&mut self, sql: &str, params: &[SqlValue]) -> Result<Vec<Row>, String> {
+            let st = self.prepare(sql).await?;
+            let bound: Vec<Box<dyn ToSql + Sync>> = st
+                .params()
+                .iter()
+                .zip(params)
+                .map(|(ty, v)| bind(ty, v))
+                .collect();
+            let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|b| b.as_ref()).collect();
+            let res = bounded(self.limit, self.client.query(&st, &refs)).await;
+            self.note(res)
         }
     }
 
     /// The server's message (`to_string` says only "db error"), or the
     /// error and its causes.
-    fn pg_err(e: postgres::Error) -> String {
+    fn pg_err(e: tokio_postgres::Error) -> String {
         if let Some(db) = e.as_db_error() {
             return format!(
                 "{}: {} (SQLSTATE {})",
@@ -253,16 +327,104 @@ mod postgres_backend {
 
     struct PostgresBackend {
         pool: Pool<Conn>,
+        rt: Arc<tokio::runtime::Runtime>,
+    }
+
+    /// Connects, starts the driver and, unless the DSN sets its own, the
+    /// session's `statement_timeout`, all within `CONNECT_TIMEOUT`.
+    async fn open(
+        config: Config,
+        tls: Option<MakeRustlsConnect>,
+        set_statement_timeout: bool,
+        limit: Duration,
+    ) -> Result<Conn, String> {
+        let open = async {
+            let (client, driver) = match tls {
+                Some(tls) => {
+                    let (client, conn) = config.connect(tls).await.map_err(pg_err)?;
+                    (
+                        client,
+                        tokio::spawn(async move {
+                            let _ = conn.await;
+                        }),
+                    )
+                }
+                None => {
+                    let (client, conn) = config.connect(NoTls).await.map_err(pg_err)?;
+                    (
+                        client,
+                        tokio::spawn(async move {
+                            let _ = conn.await;
+                        }),
+                    )
+                }
+            };
+            let mut conn = Conn {
+                client,
+                driver,
+                statements: HashMap::new(),
+                limit,
+                timed_out: true,
+            };
+            if set_statement_timeout {
+                conn.client
+                    .batch_execute(&format!(
+                        "SET statement_timeout = {}",
+                        QUERY_TIMEOUT.as_millis()
+                    ))
+                    .await
+                    .map_err(pg_err)?;
+            }
+            conn.timed_out = false;
+            Ok(conn)
+        };
+        tokio::time::timeout(CONNECT_TIMEOUT, open)
+            .await
+            .map_err(|_| format!("connect timeout after {:?}", CONNECT_TIMEOUT))?
     }
 
     /// TLS as libpq's `sslmode` says (see `db_tls`); without one, TLS when
     /// the server offers it.
+    ///
+    /// No save waits on the server for long. Unless the DSN says otherwise:
+    /// - each new connection runs `SET statement_timeout` to `QUERY_TIMEOUT`,
+    ///   so the server cancels a statement that runs, or waits for a lock,
+    ///   longer than that. It is a `SET`, not the startup `options`, which
+    ///   PgBouncer refuses by default;
+    /// - a dead server or network is noticed by TCP: keepalive probes after
+    ///   15 s idle, 5 s apart, 3 of them, and on Linux `tcp_user_timeout`;
+    /// - and whatever the DSN says, the client gives up on a round trip after
+    ///   `CLIENT_TIMEOUT` and closes that connection, which also covers a
+    ///   server process that hangs while its host still answers TCP.
     pub fn connect(dsn: &str, pool_size: usize) -> Result<Arc<dyn SqlBackend>, String> {
+        connect_with(dsn, pool_size, CLIENT_TIMEOUT)
+    }
+
+    /// `connect`, with the client's round-trip limit as a parameter.
+    pub(super) fn connect_with(
+        dsn: &str,
+        pool_size: usize,
+        limit: Duration,
+    ) -> Result<Arc<dyn SqlBackend>, String> {
         let (dsn, tls) = split_pg_tls(dsn)?;
-        let mut config: postgres::Config =
-            dsn.parse().map_err(|e| format!("invalid DSN: {}", e))?;
+        let mut config: Config = dsn.parse().map_err(|e| format!("invalid DSN: {}", e))?;
         if config.get_connect_timeout().is_none() {
             config.connect_timeout(CONNECT_TIMEOUT);
+        }
+        let set_statement_timeout = !config
+            .get_options()
+            .is_some_and(|o| o.contains("statement_timeout"));
+        if config.get_tcp_user_timeout().is_none() {
+            config.tcp_user_timeout(QUERY_TIMEOUT);
+        }
+        if config.get_keepalives_idle() == DRIVER_KEEPALIVES_IDLE
+            && config.get_keepalives_interval().is_none()
+            && config.get_keepalives_retries().is_none()
+        {
+            config
+                .keepalives_idle(Duration::from_secs(15))
+                .keepalives_interval(Duration::from_secs(5))
+                .keepalives_retries(3);
         }
         config.ssl_mode(match tls.mode {
             PgSslMode::Disable => SslMode::Disable,
@@ -273,24 +435,26 @@ mod postgres_backend {
             PgSslMode::Disable => None,
             _ => Some(MakeRustlsConnect::new(pg_client_config(&tls)?)),
         };
+        let rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("octopus-postgres")
+                .enable_all()
+                .build()
+                .map_err(|e| e.to_string())?,
+        );
+        let rt_connect = Arc::clone(&rt);
         let connect = Box::new(move || {
-            let config = config.clone();
-            let connector = connector.clone();
-            within(CONNECT_TIMEOUT, move || {
-                let client = match connector {
-                    Some(tls) => config.connect(tls),
-                    None => config.connect(NoTls),
-                };
-                client
-                    .map(|client| Conn {
-                        client,
-                        statements: HashMap::new(),
-                    })
-                    .map_err(pg_err)
-            })
+            rt_connect.block_on(open(
+                config.clone(),
+                connector.clone(),
+                set_statement_timeout,
+                limit,
+            ))
         });
         let backend = PostgresBackend {
             pool: Pool::new(pool_size, connect),
+            rt,
         };
         backend.pool.with(|_| Ok(()))?;
         Ok(Arc::new(backend))
@@ -307,7 +471,7 @@ mod postgres_backend {
         }
     }
 
-    fn read(row: &postgres::Row, idx: usize) -> SqlValue {
+    fn read(row: &Row, idx: usize) -> SqlValue {
         let ty = row.columns()[idx].type_();
         let v = match *ty {
             Type::INT2 => row
@@ -330,45 +494,121 @@ mod postgres_backend {
         v.unwrap_or(SqlValue::Null)
     }
 
-    fn run(conn: &mut Conn, sql: &str, params: &[SqlValue]) -> Result<Vec<postgres::Row>, String> {
-        let st = conn.prepare(sql)?;
-        let bound: Vec<Box<dyn ToSql + Sync>> = st
-            .params()
-            .iter()
-            .zip(params)
-            .map(|(ty, v)| bind(ty, v))
-            .collect();
-        let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|b| b.as_ref()).collect();
-        conn.client.query(&st, &refs).map_err(pg_err)
-    }
-
     impl SqlBackend for PostgresBackend {
         fn exec_batch(&self, sql: &str) -> Result<(), String> {
-            self.pool
-                .with(|c| c.client.batch_execute(sql).map_err(pg_err))
+            self.pool.with(|c| self.rt.block_on(c.batch(sql)))
         }
 
         fn transaction(&self, statements: &[SqlStatement]) -> Result<(), String> {
             self.pool.with(|c| {
-                c.client.batch_execute("BEGIN").map_err(pg_err)?;
-                for (sql, params) in statements {
-                    if let Err(e) = run(c, sql, params) {
-                        let _ = c.client.batch_execute("ROLLBACK");
-                        return Err(e);
+                self.rt.block_on(async {
+                    c.batch("BEGIN").await?;
+                    for (sql, params) in statements {
+                        if let Err(e) = c.run(sql, params).await {
+                            // A connection that timed out is closed instead,
+                            // which rolls the transaction back on the server.
+                            if !c.timed_out {
+                                let _ = c.batch("ROLLBACK").await;
+                            }
+                            return Err(e);
+                        }
                     }
-                }
-                c.client.batch_execute("COMMIT").map_err(pg_err)
+                    c.batch("COMMIT").await
+                })
             })
         }
 
         fn query(&self, sql: &str, params: &[SqlValue]) -> Result<Vec<SqlRow>, String> {
             self.pool.with(|c| {
-                let rows = run(c, sql, params)?;
-                Ok(rows
-                    .iter()
-                    .map(|r| (0..r.len()).map(|i| read(r, i)).collect())
-                    .collect())
+                self.rt.block_on(async {
+                    let rows = c.run(sql, params).await?;
+                    Ok(rows
+                        .iter()
+                        .map(|r| (0..r.len()).map(|i| read(r, i)).collect())
+                        .collect())
+                })
             })
+        }
+    }
+
+    /// A server that logs in, answers `SET`, and then never answers
+    /// `SELECT hang`: the client gives up after its limit, closes that
+    /// socket, and the next call opens a new connection.
+    #[cfg(test)]
+    mod hung_server_tests {
+        use super::*;
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::mpsc;
+        use std::time::Instant;
+
+        fn send(s: &mut TcpStream, kind: u8, body: &[u8]) {
+            let mut msg = vec![kind];
+            msg.extend_from_slice(&((body.len() + 4) as i32).to_be_bytes());
+            msg.extend_from_slice(body);
+            s.write_all(&msg).unwrap();
+        }
+
+        /// One message: its type and body; `None` when the client closed.
+        fn recv(s: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+            let mut head = [0u8; 5];
+            s.read_exact(&mut head).ok()?;
+            let len = i32::from_be_bytes(head[1..5].try_into().unwrap()) as usize;
+            let mut body = vec![0u8; len - 4];
+            s.read_exact(&mut body).ok()?;
+            Some((head[0], body))
+        }
+
+        fn serve(mut s: TcpStream, closed: mpsc::Sender<()>) {
+            // The startup message has no type byte.
+            let mut len = [0u8; 4];
+            s.read_exact(&mut len).unwrap();
+            let mut rest = vec![0u8; i32::from_be_bytes(len) as usize - 4];
+            s.read_exact(&mut rest).unwrap();
+            send(&mut s, b'R', &0i32.to_be_bytes());
+            send(&mut s, b'Z', b"I");
+            while let Some((kind, body)) = recv(&mut s) {
+                let sql = String::from_utf8_lossy(&body);
+                if kind == b'X' {
+                    return;
+                }
+                if kind == b'Q' && sql.contains("hang") {
+                    continue;
+                }
+                let tag: &[u8] = if sql.contains("SET") {
+                    b"SET\0"
+                } else {
+                    b"SELECT 0\0"
+                };
+                send(&mut s, b'C', tag);
+                send(&mut s, b'Z', b"I");
+            }
+            let _ = closed.send(());
+        }
+
+        #[test]
+        fn a_server_that_stops_answering_is_given_up_on() {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (closed_tx, closed) = mpsc::channel();
+            std::thread::spawn(move || {
+                for s in listener.incoming() {
+                    let tx = closed_tx.clone();
+                    std::thread::spawn(move || serve(s.unwrap(), tx));
+                }
+            });
+            let dsn = format!("postgres://u@127.0.0.1:{}/d?sslmode=disable", port);
+            let db = connect_with(&dsn, 1, Duration::from_millis(300)).unwrap();
+
+            let started = Instant::now();
+            let err = db.exec_batch("SELECT hang").unwrap_err();
+            assert!(err.contains("didn't answer within 300ms"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(3));
+            closed
+                .recv_timeout(Duration::from_secs(3))
+                .expect("the hung connection's socket is closed");
+
+            db.exec_batch("SELECT 1").unwrap();
         }
     }
 }
