@@ -10,20 +10,41 @@ dotnet add package OctopusLiveWire
 
 The namespace is `Octopus.LiveEngine`.
 
-## A route in a few lines
+## Hello world
 
-`hello.yaml`:
+A route whose steps are declared in YAML, and run as C# functions in your
+process. The full example is in
+[examples/dotnet/hello_world](https://github.com/martinkatamba/octopus_live_engine/tree/main/examples/dotnet/hello_world).
+
+`hello_world.yaml` (copied to the output folder):
 
 ```yaml
-workflow_name: hello
+workflow_name: hello_world
 version: "1.0.0"
 api:
   - route: /api/v1/hello
     method: POST
     steps:
-      - id: step_greet
-        activity: Greet
-        is_output: true
+      - id: step_check_name
+        activity: CheckName
+        exceptions:                      # this error becomes a 400
+          - exception: name is required
+            code: 400
+            message: 'Tell us your name: send {"name": "..."}'
+      - id: step_pick_greeting           # a branch
+        condition:
+          field: vip
+          operator: equals
+          value: true
+          then_steps:
+            - id: step_vip_greeting
+              activity: VipGreeting
+          else_steps:
+            - id: step_greeting
+              activity: Greeting
+      - id: step_reply
+        activity: Reply
+        is_output: true                  # its output is the response
 ```
 
 `Program.cs`:
@@ -35,17 +56,52 @@ using Octopus.LiveEngine.Adapters.Inbound;
 var app = WebApplication.CreateBuilder(args).Build();
 var engine = new OctopusLiveEngine();
 
-engine.RegisterActivity("Greet", input =>
-    new Dictionary<string, object> { ["greeting"] = $"hello {input["name"]}" });
+// An activity takes the job's data so far and returns a dictionary, which is
+// merged into it for the steps after it.
+engine.RegisterActivity("CheckName", input =>
+{
+    var name = input.GetValueOrDefault("name")?.ToString()?.Trim();
+    if (string.IsNullOrEmpty(name))
+        throw new ArgumentException("name is required");
+    return new Dictionary<string, object> { ["name"] = name };
+});
 
-engine.LoadBlueprintFile("hello.yaml");
+engine.RegisterActivity("Greeting", input =>
+    new Dictionary<string, object> { ["greeting"] = $"Hello, {input["name"]}!" });
+
+engine.RegisterActivity("VipGreeting", input =>
+    new Dictionary<string, object> { ["greeting"] = $"Welcome back, {input["name"]}! Your usual table is ready." });
+
+engine.RegisterActivity("Reply", input =>
+    new Dictionary<string, object> { ["message"] = input["greeting"] });
+
+engine.LoadBlueprintFile(Path.Combine(AppContext.BaseDirectory, "hello_world.yaml"));
 app.MapLiveEndpoints(engine);
-app.Run();
+app.Run("http://127.0.0.1:8001");
 ```
 
-`POST /api/v1/hello` with `{"name": "ada"}` answers `{"greeting": "hello ada"}`.
-The visualizer is at `/visualizer?domain=hello`; it and the other tooling routes
-answer this machine only, unless `EngineOptions` says otherwise.
+```sh
+dotnet run
+curl -X POST localhost:8001/api/v1/hello -H 'Content-Type: application/json' -d '{"name": "Ada", "vip": true}'
+# {"message":"Welcome back, Ada! Your usual table is ready."}
+```
+
+### The visualizer
+
+Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route
+and, for any job (its ID is in the `X-Job-ID` response header), the path it
+took: here a VIP request took the `then` branch.
+
+![A job's path through the hello_world route](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/dotnet/hello_world/screenshots/02_vip_job.png)
+
+Click a step to inspect its input, output and errors. Here a request with no
+name failed in `step_check_name`:
+
+![A failed job with the step inspector open](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/dotnet/hello_world/screenshots/03_failed_job.png)
+
+*Jobs* lists recent jobs, with their status and duration, and `/docs` has the
+API docs. The visualizer and the other tooling routes answer this machine
+only, unless `EngineOptions` says otherwise.
 
 ## The core
 

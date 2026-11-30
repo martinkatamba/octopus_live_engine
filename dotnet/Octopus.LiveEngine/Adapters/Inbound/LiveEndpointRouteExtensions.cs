@@ -11,6 +11,13 @@ namespace Octopus.LiveEngine.Adapters.Inbound;
 
 public static class LiveEndpointRouteExtensions
 {
+    /// <summary>D8: an <c>exceptions</c> entry matches an error by its type name, or by a
+    /// case-insensitive substring of its message.</summary>
+    internal static bool MatchesError(MiddlewareExceptionConfig entry, string errorName, string? message) =>
+        !string.IsNullOrEmpty(entry.Exception)
+        && (string.Equals(entry.Exception, errorName, StringComparison.OrdinalIgnoreCase)
+            || (message?.Contains(entry.Exception, StringComparison.OrdinalIgnoreCase) ?? false));
+
     private static IEndpointRouteBuilder MapOctopusLiveEndpoints(
         IEndpointRouteBuilder endpoints,
         OctopusLiveEngine engine
@@ -912,9 +919,9 @@ public static class LiveEndpointRouteExtensions
                         var errorDetail = !string.IsNullOrWhiteSpace(omEx.Detail) ? omEx.Detail : omEx.Message;
 
                         var matchedCfg = ep.Steps?.SelectMany(s => s.Exceptions ?? new List<MiddlewareExceptionConfig>())
-                            .FirstOrDefault(e => string.Equals(e.Exception, errorName, StringComparison.OrdinalIgnoreCase))
+                            .FirstOrDefault(e => MatchesError(e, errorName, errorDetail))
                             ?? bp.Middlewares?.SelectMany(m => m.Exceptions ?? new List<MiddlewareExceptionConfig>())
-                            .FirstOrDefault(e => string.Equals(e.Exception, errorName, StringComparison.OrdinalIgnoreCase));
+                            .FirstOrDefault(e => MatchesError(e, errorName, errorDetail));
 
                         if (matchedCfg != null)
                         {
@@ -992,7 +999,7 @@ public static class LiveEndpointRouteExtensions
                         var statusCode = 500;
 
                         var matchedCfg = ep.Steps?.SelectMany(s => s.Exceptions ?? new List<MiddlewareExceptionConfig>())
-                            .FirstOrDefault(e => string.Equals(e.Exception, errorName, StringComparison.OrdinalIgnoreCase));
+                            .FirstOrDefault(e => MatchesError(e, errorName, errorDetail));
                         if (matchedCfg != null)
                         {
                             if (matchedCfg.Code > 0) statusCode = matchedCfg.Code;

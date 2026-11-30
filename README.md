@@ -59,6 +59,24 @@
 
 ---
 
+## Hello world
+
+Each SDK has the same hello-world example: one route, a branch, an error mapped
+to a 400, and the visualizer. Each folder's README walks through it, with
+screenshots.
+
+| Language | Example | Run it (port 8001) |
+|---|---|---|
+| Python | [examples/python/hello_world](examples/python/hello_world) | `pip install octopus-live-wire && python server.py` |
+| .NET | [examples/dotnet/hello_world](examples/dotnet/hello_world) | `dotnet run` |
+| Rust | [examples/rust/hello_world](examples/rust/hello_world) | `cargo run` |
+| Go | [examples/go/hello_world](examples/go/hello_world) | `go run .` |
+| Java | [examples/java/hello_world](examples/java/hello_world) | `mvn -q compile exec:java` (after installing the SDK; see its README) |
+
+![A job's path through the hello_world route, in the visualizer](examples/python/hello_world/screenshots/02_vip_job.png)
+
+---
+
 ## Start a service
 
 The [OCTOPUS CLI](../octopus_workflow_cli_go) scaffolds a complete live service in any of the supported languages. Create it at the root of the OCTOPUS checkout so it finds this engine:

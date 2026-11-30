@@ -1,0 +1,40 @@
+# Hello world: one route, three steps and a branch.
+#
+#   POST /api/v1/hello  {"name": "Ada"}               -> {"message": "Hello, Ada!"}
+#   POST /api/v1/hello  {"name": "Ada", "vip": true}  -> {"message": "Welcome back, Ada! Your usual table is ready."}
+#   POST /api/v1/hello  {}                            -> 400, "Tell us your name"
+workflow_name: hello_world
+version: "1.0.0"
+description: "Says hello, a little more warmly to VIPs."
+
+api:
+  - route: /api/v1/hello
+    method: POST
+    summary: "Say hello"
+    steps:
+      # 1. Every request starts here. A missing name fails the step, and the
+      #    exceptions entry turns that failure into a 400.
+      - id: step_check_name
+        activity: CheckName
+        exceptions:
+          - exception: name is required
+            code: 400
+            message: 'Tell us your name: send {"name": "..."}'
+
+      # 2. A branch: VIPs get one greeting, everyone else another.
+      - id: step_pick_greeting
+        condition:
+          field: vip
+          operator: equals
+          value: true
+          then_steps:
+            - id: step_vip_greeting
+              activity: VipGreeting
+          else_steps:
+            - id: step_greeting
+              activity: Greeting
+
+      # 3. is_output: this step's output is the route's response.
+      - id: step_reply
+        activity: Reply
+        is_output: true
