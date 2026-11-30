@@ -20,14 +20,15 @@ to [done.md](done.md) when it is finished.
 - [x] Sending a completed job's `job_id` again made `/execute` answer only
       `{"job_id": ...}` (2026-11-30, see done.md): the replay keeps the
       job's data now, in the core, Go and the Python engine.
-- [ ] Parity gap with Python: there is no equivalent of
-      `temporal_replicator.py`. Decide whether the core needs one. (The
-      DuckDB store was added on 2026-10-30.)
+- [x] Parity gap with Python: there is no equivalent of
+      `temporal_replicator.py` (2026-11-30, see done.md): D13 already
+      decided it isn't needed. (The DuckDB store was added on 2026-10-30.)
 - [x] Postgres queries have no client-side timeout (2026-11-30, see
       done.md): the store runs on the async driver, and gives up on a round
       trip after 35 s; the server also cancels a statement after 30 s.
-- [ ] SQL Server queries have no timeout either: the store's tiberius calls
-      are awaited without one. Bound them as the Postgres store's are.
+- [x] SQL Server queries have no timeout either (2026-11-30, see done.md):
+      the client gives up on a round trip after 35 s, and lock waits fail
+      on the server after 30 s.
 - [ ] The conformance runner contract can't express declared routes, so the
       D5 route rule is only covered by each engine's own test. Add it once
       the runner contract covers HTTP.

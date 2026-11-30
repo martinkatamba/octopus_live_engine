@@ -3,6 +3,52 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: SQL Server calls time out
+
+The SQL Server store's tiberius calls were awaited without a limit, so a
+long lock wait or a hung server could block a save for as long as it lasted.
+Only the connect had a timeout. The store now works as the Postgres store
+does, with SQL Server's own tools:
+
+- **The client gives up after 35 s.** Each round trip (`BEGIN`, each
+  statement, `COMMIT`, each query) is awaited with a timeout. When it
+  fires, the call fails with "the SQL Server didn't answer within 35s" and
+  the pool drops the connection, which closes its socket; the next call
+  opens a new one. A timed-out transaction isn't sent `ROLLBACK`: closing
+  the connection rolls it back on the server.
+- **Lock waits fail after 30 s on the server.** SQL Server has no session
+  limit on a statement's run time, but each new connection runs
+  `SET LOCK_TIMEOUT 30000` (`QUERY_TIMEOUT`), so a statement that waits
+  that long for a lock fails with error 1222 and the connection stays
+  usable. A lock wait is the usual reason a save stalls.
+
+A statement that is still running when the client gives up may run until
+the server notices the closed socket. Tested:
+
+- `a_round_trip_past_the_limit_is_given_up_on` (a core test that runs when
+  `OCTOPUS_TEST_SQLSERVER_DSN` is set), against SQL Server 2022 with a 1 s
+  limit: a connection reports `@@LOCK_TIMEOUT` 30000, a 3 s `WAITFOR` fails
+  within the limit, the next call reconnects, and a transaction that times
+  out leaves nothing behind; the round-trip test passes too;
+- by hand, SQL Server frozen with `docker pause` in the middle of a call: it
+  failed after 35.0 s, and the next call, after `docker unpause`,
+  reconnected.
+
+## 2026-11-30: Python's after-the-run Temporal replication stays dropped
+
+The to-be-done item asked whether the core needs an equivalent of the
+Python engine's `temporal_replicator.py`. D13 decided it on 2026-10-29
+(confirmed 2026-10-31): it doesn't. With `mode: hybrid` the core sends async
+steps to Temporal while the job runs, and the `persistence:` store keeps the
+job. The Python SDK on the core never creates the replicator; only
+`engine="python"` still uses it, until that engine is deleted (phase 7).
+
+The replicator would also be wrong to copy: it starts a Temporal workflow
+for a finished job that runs its async activities again, so their side
+effects happen twice. One difference stays, for the Python engine only: a
+blueprint middleware's audit activity went to Temporal there; on the core
+it runs in-process.
+
 ## 2026-11-30: a repeated `job_id` answers the first run's data
 
 Sending a completed job's `job_id` again replays the first run (D6): the
