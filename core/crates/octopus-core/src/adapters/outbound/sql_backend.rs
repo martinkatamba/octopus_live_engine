@@ -904,15 +904,65 @@ mod sqlite_backend {
 #[cfg(feature = "mssql")]
 mod mssql_backend {
     use super::*;
-    use tiberius::{AuthMethod, Client, ColumnData, Config, Query};
+    use std::future::Future;
+    use tiberius::{AuthMethod, Client, ColumnData, Config, Query, Row};
     use tokio::net::TcpStream;
     use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
     type Conn = Client<Compat<TcpStream>>;
 
+    /// How long one round trip may take before the client gives up on the
+    /// connection: the server's `LOCK_TIMEOUT` and a margin, so that the
+    /// server's own error, which keeps the session usable, comes first.
+    const CLIENT_TIMEOUT: Duration = Duration::from_secs(QUERY_TIMEOUT.as_secs() + 5);
+
     struct MsSqlBackend {
         pool: Pool<Conn>,
         rt: Arc<tokio::runtime::Runtime>,
+        /// How long a round trip may take (`CLIENT_TIMEOUT`).
+        limit: Duration,
+    }
+
+    enum Fail {
+        Db(String),
+        Timeout(Duration),
+    }
+
+    impl From<Fail> for String {
+        fn from(f: Fail) -> String {
+            match f {
+                Fail::Db(msg) => msg,
+                Fail::Timeout(limit) => {
+                    format!("the SQL Server didn't answer within {:?}", limit)
+                }
+            }
+        }
+    }
+
+    /// One round trip, or `Fail::Timeout` after `limit`. A connection that
+    /// timed out is left in the middle of a reply and must not be used again;
+    /// the pool drops a connection whose call failed, and dropping it closes
+    /// the socket, which ends the session on the server.
+    async fn bounded<T>(
+        limit: Duration,
+        round_trip: impl Future<Output = tiberius::Result<T>>,
+    ) -> Result<T, Fail> {
+        match tokio::time::timeout(limit, round_trip).await {
+            Ok(res) => res.map_err(|e| Fail::Db(e.to_string())),
+            Err(_) => Err(Fail::Timeout(limit)),
+        }
+    }
+
+    async fn batch(c: &mut Conn, sql: &str) -> tiberius::Result<()> {
+        c.simple_query(sql).await?.into_results().await.map(|_| ())
+    }
+
+    async fn execute(c: &mut Conn, sql: &str, params: &[SqlValue]) -> tiberius::Result<()> {
+        build(sql, params).execute(c).await.map(|_| ())
+    }
+
+    async fn rows(c: &mut Conn, sql: &str, params: &[SqlValue]) -> tiberius::Result<Vec<Row>> {
+        build(sql, params).query(c).await?.into_first_result().await
     }
 
     /// Builds a tiberius config from an ADO string
@@ -964,24 +1014,45 @@ mod mssql_backend {
         Ok(cfg)
     }
 
-    /// The timeout covers the whole connect, TLS and login included: a
-    /// server that accepts TCP and then stalls must not hang the caller.
+    /// Connects, logs in and sets the session's `LOCK_TIMEOUT`, all within
+    /// `CONNECT_TIMEOUT`: a server that accepts TCP and then stalls must not
+    /// hang the caller.
     async fn open(cfg: Config) -> Result<Conn, String> {
         let connect = async {
             let tcp = TcpStream::connect(cfg.get_addr())
                 .await
                 .map_err(|e| e.to_string())?;
             tcp.set_nodelay(true).map_err(|e| e.to_string())?;
-            Client::connect(cfg, tcp.compat_write())
+            let mut client = Client::connect(cfg, tcp.compat_write())
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            let set = format!("SET LOCK_TIMEOUT {}", QUERY_TIMEOUT.as_millis());
+            batch(&mut client, &set).await.map_err(|e| e.to_string())?;
+            Ok(client)
         };
         tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| format!("connect timeout after {:?}", CONNECT_TIMEOUT))?
     }
 
+    /// Opens the SQL Server store's connections. SQL Server has no session
+    /// limit on a statement's time, so:
+    /// - each new connection runs `SET LOCK_TIMEOUT` to `QUERY_TIMEOUT`: a
+    ///   statement that waits that long for a lock fails (error 1222) and
+    ///   the session stays usable;
+    /// - the client gives up on any round trip after `CLIENT_TIMEOUT` and
+    ///   closes that connection, which also covers a server that stops
+    ///   answering. The server ends the session when it sees the socket
+    ///   close; a statement already running may finish first.
     pub fn connect(dsn: &str, pool_size: usize) -> Result<Arc<dyn SqlBackend>, String> {
+        connect_with(dsn, pool_size, CLIENT_TIMEOUT)
+    }
+
+    fn connect_with(
+        dsn: &str,
+        pool_size: usize,
+        limit: Duration,
+    ) -> Result<Arc<dyn SqlBackend>, String> {
         let cfg = parse_config(dsn)?;
         let rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
@@ -996,6 +1067,7 @@ mod mssql_backend {
         let backend = MsSqlBackend {
             pool: Pool::new(pool_size, connect),
             rt,
+            limit,
         };
         backend.pool.with(|_| Ok(()))?;
         Ok(Arc::new(backend))
@@ -1032,62 +1104,100 @@ mod mssql_backend {
     impl SqlBackend for MsSqlBackend {
         fn exec_batch(&self, sql: &str) -> Result<(), String> {
             self.pool.with(|c| {
-                self.rt.block_on(async {
-                    c.simple_query(sql)
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .into_results()
-                        .await
-                        .map_err(|e| e.to_string())
-                        .map(|_| ())
-                })
+                self.rt
+                    .block_on(bounded(self.limit, batch(c, sql)))
+                    .map_err(String::from)
             })
         }
 
         fn transaction(&self, statements: &[SqlStatement]) -> Result<(), String> {
+            let limit = self.limit;
             self.pool.with(|c| {
-                self.rt.block_on(async {
-                    c.simple_query("BEGIN TRANSACTION")
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .into_results()
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    for (sql, params) in statements {
-                        if let Err(e) = build(sql, params).execute(c).await {
-                            if let Ok(s) = c.simple_query("ROLLBACK TRANSACTION").await {
-                                let _ = s.into_results().await;
+                self.rt
+                    .block_on(async {
+                        bounded(limit, batch(c, "BEGIN TRANSACTION")).await?;
+                        for (sql, params) in statements {
+                            match bounded(limit, execute(c, sql, params)).await {
+                                Ok(()) => {}
+                                // A connection that timed out is closed instead,
+                                // which rolls the transaction back on the server.
+                                Err(f @ Fail::Timeout(_)) => return Err(f),
+                                Err(f) => {
+                                    let _ = bounded(limit, batch(c, "ROLLBACK TRANSACTION")).await;
+                                    return Err(f);
+                                }
                             }
-                            return Err(e.to_string());
                         }
-                    }
-                    c.simple_query("COMMIT TRANSACTION")
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .into_results()
-                        .await
-                        .map_err(|e| e.to_string())
-                        .map(|_| ())
-                })
+                        bounded(limit, batch(c, "COMMIT TRANSACTION")).await
+                    })
+                    .map_err(String::from)
             })
         }
 
         fn query(&self, sql: &str, params: &[SqlValue]) -> Result<Vec<SqlRow>, String> {
             self.pool.with(|c| {
-                self.rt.block_on(async {
-                    let rows = build(sql, params)
-                        .query(c)
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .into_first_result()
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    Ok(rows
-                        .into_iter()
-                        .map(|r| r.into_iter().map(from_column).collect())
-                        .collect())
-                })
+                let rows = self
+                    .rt
+                    .block_on(bounded(self.limit, rows(c, sql, params)))
+                    .map_err(String::from)?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| r.into_iter().map(from_column).collect())
+                    .collect())
             })
+        }
+    }
+
+    /// Needs a live server: set `OCTOPUS_TEST_SQLSERVER_DSN` (see
+    /// `rust/tests/state_store_integration_test.rs`).
+    #[cfg(test)]
+    mod live_tests {
+        use super::*;
+        use std::time::Instant;
+
+        #[test]
+        fn a_round_trip_past_the_limit_is_given_up_on() {
+            let Some(dsn) = std::env::var("OCTOPUS_TEST_SQLSERVER_DSN")
+                .ok()
+                .filter(|v| !v.is_empty())
+            else {
+                return;
+            };
+            let db = connect_with(&dsn, 1, Duration::from_secs(1)).unwrap();
+            let lock_timeout = || db.query("SELECT @@LOCK_TIMEOUT", &[]).unwrap()[0][0].as_i64();
+            assert_eq!(lock_timeout(), Some(QUERY_TIMEOUT.as_millis() as i64));
+
+            let started = Instant::now();
+            let err = db.query("WAITFOR DELAY '00:00:03'", &[]).unwrap_err();
+            assert!(err.contains("didn't answer within 1s"), "{err}");
+            assert!(started.elapsed() < Duration::from_secs(2));
+
+            // The timed-out connection was dropped; the next call opens a new one.
+            assert_eq!(lock_timeout(), Some(QUERY_TIMEOUT.as_millis() as i64));
+
+            // A transaction that times out isn't committed.
+            let table = format!("octopus_timeout_{}", std::process::id());
+            db.exec_batch(&format!("CREATE TABLE {table} (n INT)"))
+                .unwrap();
+            let err = db
+                .transaction(&[
+                    (
+                        format!("INSERT INTO {table} (n) VALUES (?)"),
+                        vec![SqlValue::Int(1)],
+                    ),
+                    ("WAITFOR DELAY '00:00:03'".to_string(), vec![]),
+                ])
+                .unwrap_err();
+            assert!(err.contains("didn't answer"), "{err}");
+            // The abandoned session holds its row lock until the server sees
+            // the socket closed, after its WAITFOR.
+            std::thread::sleep(Duration::from_secs(3));
+            let count = db
+                .query(&format!("SELECT COUNT(*) FROM {table}"), &[])
+                .unwrap()[0][0]
+                .as_i64();
+            db.exec_batch(&format!("DROP TABLE {table}")).unwrap();
+            assert_eq!(count, Some(0));
         }
     }
 }
