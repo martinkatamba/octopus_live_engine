@@ -3,6 +3,15 @@
 What is finished, newest first. The plan is in [plan.md](plan.md); open work is
 in [to-be-done.md](to-be-done.md).
 
+## 2026-11-30: CI runs the core's own tests
+
+The core's 58 unit tests ran only on a developer's machine: CI reached the
+core through the C ABI's tests, the SDKs' and the conformance suite. The
+`ffi` workflow's `check` job now runs `cargo test -p octopus-live-core -p
+octopus-live-ffi`, so the core's tests run on Linux, macOS and Windows with
+default features, before the C ABI's 16. Tests behind features that are not
+defaults (`duckdb`, `temporal`) don't run in this step.
+
 ## 2026-11-29: the visualizer shows how a job failed; both rollbacks use the dispatcher
 
 Three gaps found while making the promo videos.
