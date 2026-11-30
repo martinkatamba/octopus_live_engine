@@ -34,6 +34,12 @@ engine.start_server(8001).unwrap();
 
 Every workflow is then served under `/api/v1.0.0/<workflow>`: `POST /execute` runs it in the request, and `POST /initiate` returns a job ID and runs it in the background.
 
+For a complete service, with a branch, an error mapped to a 400 and the
+visualizer, start from the hello-world example:
+[examples/rust/hello_world](https://github.com/martinkatamba/octopus_live_engine/tree/main/examples/rust/hello_world).
+
+![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
+
 ## Features
 
 | Feature | Default | Adds |

@@ -18,29 +18,114 @@ installs this one. The import is `octopus_live` under either name.
 
 This also installs `octopus-core`, the engine's native core, which the SDK runs on. It has wheels for macOS (x86_64, arm64), Linux (x86_64, aarch64; glibc 2.28+ or musl) and Windows (x64); on other platforms the SDK runs its own Python engine. `engine="python"` or `OCTOPUS_LIVE_ENGINE=python` picks the Python engine anywhere. Python 3.11 or later.
 
-## Use
+## Hello world
+
+A route whose steps are declared in YAML, and run as Python functions in your
+process. The full example, with its tests, is in
+[examples/python/hello_world](https://github.com/martinkatamba/octopus_live_engine/tree/main/examples/python/hello_world).
+
+`hello_world.yaml`:
+
+```yaml
+workflow_name: hello_world
+version: "1.0.0"
+api:
+  - route: /api/v1/hello
+    method: POST
+    steps:
+      - id: step_check_name
+        activity: CheckName
+        exceptions:                      # this error becomes a 400
+          - exception: name is required
+            code: 400
+            message: 'Tell us your name: send {"name": "..."}'
+      - id: step_pick_greeting           # a branch
+        condition:
+          field: vip
+          operator: equals
+          value: true
+          then_steps:
+            - id: step_vip_greeting
+              activity: VipGreeting
+          else_steps:
+            - id: step_greeting
+              activity: Greeting
+      - id: step_reply
+        activity: Reply
+        is_output: true                  # its output is the response
+```
+
+`server.py`:
 
 ```python
 from octopus_live import OctopusLiveEngine
 
 engine = OctopusLiveEngine()
 
-@engine.activity("CalculateTax")
-def calculate_tax(payload):
-    amount = payload.get("amount", 0.0)
-    return {"tax": amount * 0.15, "total": amount * 1.15}
+# An activity takes the job's data so far and returns a dict, which is merged
+# into it for the steps after it.
+@engine.activity("CheckName")
+def check_name(payload):
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise ValueError("name is required")
+    return {"name": name.title()}
 
-engine.load_blueprints_from_directory("./config")
+@engine.activity("Greeting")
+def greeting(payload):
+    return {"greeting": f"Hello, {payload['name']}!"}
 
-# Run a workflow in the request...
+@engine.activity("VipGreeting")
+def vip_greeting(payload):
+    return {"greeting": f"Welcome back, {payload['name']}! Your usual table is ready."}
+
+@engine.activity("Reply")
+def reply(payload):
+    return {"message": payload["greeting"]}
+
+engine.load_blueprint_file("hello_world.yaml")
+app = engine.get_fastapi_app(title="Hello world")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, port=8001)
+```
+
+```sh
+python server.py
+curl -X POST localhost:8001/api/v1/hello -H 'Content-Type: application/json' -d '{"name": "ada", "vip": true}'
+# {"message": "Welcome back, Ada! Your usual table is ready."}
+```
+
+### The visualizer
+
+Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route
+and, for any job (its ID is in the `X-Job-ID` response header), the path it
+took: here a VIP request took the `then` branch.
+
+![A job's path through the hello_world route](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/python/hello_world/screenshots/02_vip_job.png)
+
+Click a step to inspect its input, output and errors. Here a request with no
+name failed in `step_check_name`:
+
+![A failed job with the step inspector open](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/python/hello_world/screenshots/03_failed_job.png)
+
+*Jobs* lists recent jobs, with their status and duration, and `/docs` has the
+API docs.
+
+### Without HTTP
+
+`execute_sync` runs a workflow's top-level `steps` in the request, and
+`start_server` serves every workflow, each under `/api/v1.0.0/<workflow>`:
+`POST /execute` runs it in the request, and `POST /initiate` returns a job ID
+and runs it in the background.
+
+```python
 result = await engine.execute_sync("order_tax_pipeline", {"amount": 200.0})
 print(result.data)
 
-# ...or serve every workflow over HTTP, with the visualizer.
 engine.start_server(port=8001)
 ```
-
-Every workflow is then served under `/api/v1.0.0/<workflow>`: `POST /execute` runs it in the request, and `POST /initiate` returns a job ID and runs it in the background.
 
 ## Who can see the visualizer
 
