@@ -16,6 +16,7 @@ name: ffi
 
 on:
   push:
+    branches: [main]
     paths: ["core/**", "dotnet/Octopus.LiveEngine/**", "dotnet/PackageCheck/**", ".github/workflows/ffi.yml"]
   pull_request:
     paths: ["core/**", "dotnet/Octopus.LiveEngine/**", "dotnet/PackageCheck/**", ".github/workflows/ffi.yml"]

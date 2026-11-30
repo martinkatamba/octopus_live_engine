@@ -4,6 +4,7 @@ name: dotnet
 
 on:
   push:
+    branches: [main]
     paths: ["dotnet/**", "core/**", "examples/dotnet/**", ".github/workflows/dotnet.yml"]
   pull_request:
     paths: ["dotnet/**", "core/**", "examples/dotnet/**", ".github/workflows/dotnet.yml"]

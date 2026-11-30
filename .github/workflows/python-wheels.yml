@@ -11,6 +11,7 @@ name: python-wheels
 
 on:
   push:
+    branches: [main]
     paths: ["core/**", "python/**", "examples/python/**", ".github/workflows/python-wheels.yml"]
   pull_request:
     paths: ["core/**", "python/**", "examples/python/**", ".github/workflows/python-wheels.yml"]

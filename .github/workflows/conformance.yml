@@ -6,6 +6,7 @@ name: conformance
 
 on:
   push:
+    branches: [main]
     paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", ".github/workflows/conformance.yml"]
   pull_request:
     paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", ".github/workflows/conformance.yml"]
