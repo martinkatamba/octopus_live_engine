@@ -296,9 +296,11 @@ public class RelationalSqlStateStore implements IStateStore {
             return "SELECT step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms FROM step_traces WHERE job_id = ? ORDER BY id ASC";
         }
         @Override public String getListStatesSql(boolean hasWorkflow) {
+            // The limit comes last, as in the other dialects: the store binds
+            // the workflow, then the limit.
             return hasWorkflow
-                ? "SELECT TOP (?) job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC"
-                : "SELECT TOP (?) job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC";
+                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY";
         }
         @Override public String getDeleteTracesSql() { return "DELETE FROM step_traces WHERE job_id = ?"; }
     }
@@ -520,7 +522,10 @@ public class RelationalSqlStateStore implements IStateStore {
         if (dataSource == null) return;
         try (Connection conn = dataSource.getConnection()) {
             for (String ddl : new String[]{dialect.getDdlExecutionStates(), dialect.getDdlStepTraces()}) {
-                for (String stmt : ddl.split(";")) {
+                // SQL Server's DDL is one IF NOT EXISTS ... BEGIN ... END batch,
+                // which splitting at its semicolons would break.
+                String[] statements = "sqlserver".equals(dialect.getName()) ? new String[]{ddl} : ddl.split(";");
+                for (String stmt : statements) {
                     String sql = stmt.trim();
                     if (!sql.isBlank()) {
                         try (Statement st = conn.createStatement()) {
@@ -531,6 +536,60 @@ public class RelationalSqlStateStore implements IStateStore {
             }
         } catch (Exception ex) {
             System.err.println("⚠️ [SQL STATE STORE] DDL Init Warning: " + ex.getMessage());
+        }
+        addMissingColumns();
+    }
+
+    /** Columns added after the first schema, as {table, column, kind}. A
+     *  database created before them gets them when a store opens it, so its
+     *  saves don't fail. */
+    private static final String[][] ADDED_COLUMNS = {
+        {"execution_states", "client_host", "text"},
+        {"execution_states", "duration_ms", "real"},
+        {"execution_states", "error_code", "int"},
+        {"execution_states", "error_type", "text"},
+        {"step_traces", "duration_ms", "real"},
+    };
+
+    /** The ALTER TABLE that adds a column, in the SQL of the dialect named {@code dialect}. */
+    static String addColumnSql(String dialect, String table, String column, String kind) {
+        String type;
+        switch (dialect + "/" + kind) {
+            case "postgres/text", "mysql/text" -> type = "VARCHAR(255)";
+            case "postgres/real" -> type = "DOUBLE PRECISION";
+            case "mysql/real" -> type = "DOUBLE";
+            case "sqlserver/text" -> type = "NVARCHAR(255)";
+            case "sqlserver/real" -> type = "FLOAT";
+            case "postgres/int", "mysql/int", "sqlserver/int" -> type = "INT";
+            default -> type = switch (kind) {
+                case "text" -> "TEXT";
+                case "real" -> "REAL";
+                default -> "INTEGER";
+            };
+        }
+        return "sqlserver".equals(dialect)
+            ? "ALTER TABLE " + table + " ADD " + column + " " + type
+            : "ALTER TABLE " + table + " ADD COLUMN " + column + " " + type;
+    }
+
+    /** Adds each of {@link #ADDED_COLUMNS} the tables lack. A probe that fails
+     *  names a column the table lacks. */
+    private void addMissingColumns() {
+        for (String[] c : ADDED_COLUMNS) {
+            try (Connection conn = dataSource.getConnection()) {
+                try (Statement probe = conn.createStatement()) {
+                    probe.executeQuery("SELECT " + c[1] + " FROM " + c[0] + " WHERE 1 = 0").close();
+                    continue;
+                } catch (SQLException missing) {
+                    // the column is missing: add it
+                }
+                try (Statement alter = conn.createStatement()) {
+                    alter.setQueryTimeout(30);
+                    alter.execute(addColumnSql(dialect.getName(), c[0], c[1], c[2]));
+                }
+            } catch (Exception ex) {
+                System.err.println("⚠️ [SQL STATE STORE] Adding " + c[0] + "." + c[1] + " failed: " + ex.getMessage());
+            }
         }
     }
 

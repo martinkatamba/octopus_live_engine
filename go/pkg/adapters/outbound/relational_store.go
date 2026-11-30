@@ -272,7 +272,7 @@ func (d *MySqlDialect) DeleteTracesSQL() string {
 type SqlServerDialect struct{}
 
 func (d *SqlServerDialect) Name() string                 { return "sqlserver" }
-func (d *SqlServerDialect) Placeholder(index int) string { return "?" }
+func (d *SqlServerDialect) Placeholder(index int) string { return fmt.Sprintf("@p%d", index) }
 
 func (d *SqlServerDialect) DDLExecutionStates() string {
 	return `
@@ -328,10 +328,10 @@ func (d *SqlServerDialect) UpsertExecutionStateSQL() string {
 	return `
 		MERGE INTO execution_states AS target
 		USING (
-			SELECT ? AS job_id, ? AS workflow_name, ? AS status, ? AS route, ? AS method,
-			       ? AS current_step_id, ? AS current_index, ? AS total_steps,
-			       ? AS data, ? AS output_data, ? AS error, ? AS started_at, ? AS finished_at,
-			       ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type
+			SELECT @p1 AS job_id, @p2 AS workflow_name, @p3 AS status, @p4 AS route, @p5 AS method,
+			       @p6 AS current_step_id, @p7 AS current_index, @p8 AS total_steps,
+			       @p9 AS data, @p10 AS output_data, @p11 AS error, @p12 AS started_at, @p13 AS finished_at,
+			       @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type
 		) AS source
 		ON target.job_id = source.job_id
 		WHEN MATCHED THEN
@@ -371,7 +371,7 @@ func (d *SqlServerDialect) InsertStepTraceSQL() string {
 			job_id, step_id, activity_name, status,
 			input_payload, output_payload, error_message,
 			started_at, finished_at, duration_ms
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (@p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)
 	`
 }
 
@@ -381,7 +381,7 @@ func (d *SqlServerDialect) SelectStateSQL() string {
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
 		       client_host, duration_ms, error_code, error_type
-		FROM execution_states WHERE job_id = ?
+		FROM execution_states WHERE job_id = @p1
 	`
 }
 
@@ -389,19 +389,20 @@ func (d *SqlServerDialect) SelectTracesSQL() string {
 	return `
 		SELECT step_id, activity_name, status, input_payload,
 		       output_payload, error_message, started_at, finished_at, duration_ms
-		FROM step_traces WHERE job_id = ? ORDER BY id ASC
+		FROM step_traces WHERE job_id = @p1 ORDER BY id ASC
 	`
 }
 
 func (d *SqlServerDialect) ListStatesSQL(hasWorkflow bool) string {
 	if hasWorkflow {
-		return "SELECT TOP (?) job_id FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC"
+		// The store passes the workflow, then the limit.
+		return "SELECT TOP (@p2) job_id FROM execution_states WHERE workflow_name = @p1 ORDER BY started_at DESC"
 	}
-	return "SELECT TOP (?) job_id FROM execution_states ORDER BY started_at DESC"
+	return "SELECT TOP (@p1) job_id FROM execution_states ORDER BY started_at DESC"
 }
 
 func (d *SqlServerDialect) DeleteTracesSQL() string {
-	return "DELETE FROM step_traces WHERE job_id = ?"
+	return "DELETE FROM step_traces WHERE job_id = @p1"
 }
 
 // ============================================================================
@@ -563,6 +564,65 @@ func (s *RelationalStateStore) initDB() {
 	// Execute tables creation DDL
 	_ = s.execDDL(ctx, s.dialect.DDLExecutionStates())
 	_ = s.execDDL(ctx, s.dialect.DDLStepTraces())
+	s.addMissingColumns()
+}
+
+// addedColumn is a column added after the first schema; kind is "text",
+// "real" or "int".
+type addedColumn struct{ table, column, kind string }
+
+// addedColumns lists the columns a database created before them lacks. A
+// store that opens such a database adds them, so its saves don't fail.
+var addedColumns = []addedColumn{
+	{"execution_states", "client_host", "text"},
+	{"execution_states", "duration_ms", "real"},
+	{"execution_states", "error_code", "int"},
+	{"execution_states", "error_type", "text"},
+	{"step_traces", "duration_ms", "real"},
+}
+
+// addColumnSQL is the ALTER TABLE that adds c, in the SQL of the dialect
+// named name.
+func addColumnSQL(name string, c addedColumn) string {
+	types := map[string]map[string]string{
+		"postgres":  {"text": "VARCHAR(255)", "real": "DOUBLE PRECISION", "int": "INT"},
+		"mysql":     {"text": "VARCHAR(255)", "real": "DOUBLE", "int": "INT"},
+		"sqlserver": {"text": "NVARCHAR(255)", "real": "FLOAT", "int": "INT"},
+	}
+	ty, ok := types[name][c.kind]
+	if !ok {
+		ty = map[string]string{"text": "TEXT", "real": "REAL", "int": "INTEGER"}[c.kind]
+	}
+	if name == "sqlserver" {
+		return fmt.Sprintf("ALTER TABLE %s ADD %s %s", c.table, c.column, ty)
+	}
+	return fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", c.table, c.column, ty)
+}
+
+// addColumnTimeout bounds the probe and ALTER TABLE for one added column:
+// an ALTER on a large or busy table can take longer than creating tables.
+const addColumnTimeout = 30 * time.Second
+
+// addMissingColumns adds each of addedColumns the tables lack. A probe that
+// fails names a column the table lacks.
+func (s *RelationalStateStore) addMissingColumns() {
+	for _, c := range addedColumns {
+		s.addMissingColumn(c)
+	}
+}
+
+func (s *RelationalStateStore) addMissingColumn(c addedColumn) {
+	ctx, cancel := context.WithTimeout(context.Background(), addColumnTimeout)
+	defer cancel()
+	probe := fmt.Sprintf("SELECT %s FROM %s WHERE 1 = 0", c.column, c.table)
+	rows, err := s.db.QueryContext(ctx, probe)
+	if err == nil {
+		rows.Close()
+		return
+	}
+	if _, err := s.db.ExecContext(ctx, addColumnSQL(s.dialect.Name(), c)); err != nil {
+		fmt.Printf("⚠️ [RELATIONAL STORE ERROR] adding %s.%s: %v\n", c.table, c.column, err)
+	}
 }
 
 func (s *RelationalStateStore) execDDL(ctx context.Context, ddl string) error {
