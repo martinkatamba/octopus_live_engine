@@ -59,20 +59,34 @@ jobs:
           version: "29.3"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build the wheel
+        id: build
+        # Downloads from GitHub's release pages fail now and then (an error
+        # page instead of the file). The action fetches maturin itself, with
+        # no retry, so a failed build runs once more below.
+        continue-on-error: true
         uses: PyO3/maturin-action@v1
-        with:
+        with: &build-wheel
           working-directory: core/bindings/python
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux || 'auto' }}
           args: --release --out dist
           # Runs in the build container, an x86_64 host for every target.
+          # The image's curl is too old for --retry-all-errors, hence the loop.
           before-script-linux: |
             set -e
-            curl -sSfL -o /tmp/protoc.zip \
-              https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip
+            for i in 1 2 3 4 5; do
+              curl -sSfL -o /tmp/protoc.zip \
+                https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip && break
+              [ "$i" = 5 ] && exit 1
+              echo "protoc download failed, retrying ($i)"; sleep $((i * 5))
+            done
             (unzip -o -q /tmp/protoc.zip -d /usr/local || python3 -m zipfile -e /tmp/protoc.zip /usr/local)
             chmod +x /usr/local/bin/protoc
             protoc --version
+      - name: Build the wheel (second try)
+        if: steps.build.outcome == 'failure'
+        uses: PyO3/maturin-action@v1
+        with: *build-wheel
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}-${{ matrix.manylinux || 'native' }}
