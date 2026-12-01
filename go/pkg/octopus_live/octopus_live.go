@@ -1,3 +1,21 @@
+// Package octopus_live runs OCTOPUS YAML workflow blueprints inside your
+// process, behind a Gin router: no Temporal server, worker or queue.
+//
+// A blueprint declares routes and their steps; each step names an activity,
+// a Go function registered with RegisterActivity that takes the job's data
+// so far and returns a map, which is merged into it:
+//
+//	engine := octopus_live.NewLiveEngine()
+//	engine.RegisterActivity("Greeting", func(ctx context.Context, in map[string]interface{}) (map[string]interface{}, error) {
+//		return map[string]interface{}{"message": fmt.Sprintf("Hello, %v!", in["name"])}, nil
+//	})
+//	if err := engine.LoadBlueprintFile("hello_world.yaml"); err != nil {
+//		log.Fatal(err)
+//	}
+//	log.Fatal(engine.GetGinEngine().Run("127.0.0.1:8001")) // your routes, the visualizer and the job history
+//
+// The visualizer is at /visualizer. The README and a complete hello-world
+// example are at https://github.com/martinkatamba/octopus_live_engine/tree/main/go.
 package octopus_live
 
 import (

@@ -14,7 +14,21 @@
 - 📡 **Server-Sent Events (SSE) Streaming**: Real-time event streaming per job at `GET /stream/{job_id}`.
 - 🔄 **In-Memory Saga Rollbacks**: Automatic reverse compensation execution on step failure.
 - 🛡️ **Declarative middlewares**: API key, HS256 JWT, IP allow-list, rate limit, payload validation, caching and audit, declared in the blueprint.
-- 🌍 **Five SDKs**: **Python**, **Go**, **Rust**, **.NET 8** and **Java 17+** share the blueprint format, routes and visualizer. The [Live Engine overview](../octopus_workflow_docs/docs/09-live-engine/overview.md#differences-between-the-sdks) lists where they differ.
+- 🌍 **Five SDKs**: **Python**, **Go**, **Rust**, **.NET 8** and **Java 17+** share the blueprint format, routes and visualizer. [Differences between the SDKs](#differences-between-the-sdks) lists where they differ.
+
+---
+
+## The SDKs
+
+Each SDK's README covers installing it, the hello world, the visualizer and who can see it.
+
+| Language | Install | README |
+|---|---|---|
+| Python 3.11+ | `pip install octopus-live-wire` | [python/README.md](python/README.md) |
+| .NET 8+ | `dotnet add package OctopusLiveWire` | [dotnet/Octopus.LiveEngine/README.md](dotnet/Octopus.LiveEngine/README.md) |
+| Rust | `cargo add octopus_live_engine` | [rust/README.md](rust/README.md) |
+| Go 1.26+ | `go get github.com/martinkatamba/octopus_live_engine/go@latest` | [go/README.md](go/README.md) |
+| Java 17+ | from a checkout: `(cd java && mvn -q -DskipTests install)` | [java/README.md](java/README.md) |
 
 ---
 
@@ -77,42 +91,36 @@ screenshots.
 
 ---
 
-## Start a service
+## Calling a workflow
 
-The [OCTOPUS CLI](../octopus_workflow_cli_go) scaffolds a complete live service in any of the supported languages. Create it at the root of the OCTOPUS checkout so it finds this engine:
-
-```bash
-(cd octopus_workflow_cli_go && go install ./cmd/octopus)   # once
-octopus init --name payments --lang go --engine live      # or --lang python | dotnet | java
-```
-
-| Language | Run it (port 8001) |
-|---|---|
-| Go | `cd payments && make run` |
-| Rust | `cd octopus_live_engine/examples/rust/todo_api && cargo run` |
-| Python | `cd payments && uv sync && uv run python main.py` |
-| .NET | `cd payments && make run` |
-| Java | `(cd octopus_live_engine/java && mvn -q -DskipTests install)` once, then `cd payments && make run` |
-
-Every workflow can then be called two ways under `/api/v1.0.0/<workflow>`:
+Besides the routes a blueprint declares in its `api:` block, every workflow can be called two ways under `/api/v1.0.0/<workflow>`:
 
 - **Sync**: `POST /execute` runs every step inside the request and returns the job data.
 - **Async**: `POST /initiate` returns the job ID at once and runs the steps in the background of the same process; follow it with `GET /status/<job_id>`, `GET /timeline/<job_id>` or `GET /stream/<job_id>`. Async jobs live in memory unless you configure a state store.
 
 ```bash
 curl -s -X POST http://localhost:8001/api/v1.0.0/payments/execute \
-  -H "Content-Type: application/json" -H "X-API-Key: secret-api-key-12345" \
+  -H "Content-Type: application/json" \
   -d '{"amount": 1000, "customer_id": "CUST-1"}'
 ```
 
-Differences between the SDKs worth knowing:
+### Differences between the SDKs
 
 - **Job IDs**: Python, .NET and Java use the `job_id` you send. Go and Rust generate their own unless the service enables `AllowClientJobIDs` / `allow_client_job_ids`, so use the `job_id` they return.
 - **Failed sync jobs**: Go, Rust, .NET and Java answer `/execute` with HTTP 500; Python answers 200 with the data collected so far (`?raw=true` shows `"status": "FAILED"` and the traces).
 - **Blueprints**: the Go and Rust engines refuse `allowed_initiator_roles`; authorize callers with a middleware instead.
-- **Visualizer**: Go, Rust and .NET serve it to local callers only, or with the engine API key when one is set (the browser then sends `X-API-Key`); Python and Java serve it to anyone.
+- **Visualizer**: Python, Go, Rust and .NET serve it to local callers only, or with the engine API key when one is set (the browser then sends `X-API-Key`). Java serves it to anyone who can reach the port, and doesn't check the engine API key.
+- **Live stream**: Java has no `/stream/<job_id>`.
+- **State stores**: Python and Rust (and .NET, on the same core) keep jobs in Redis, Postgres, MySQL, SQL Server or SQLite. Go and Java have no SQLite store yet: `store: sqlite` keeps jobs in memory.
 
-Step-by-step guides per language are in the docs: *Getting Started → Live Engine Quick Guides* (`octopus_workflow_docs/docs/01-getting-started/live/`).
+### Scaffolding a service with the OCTOPUS CLI
+
+The OCTOPUS CLI, which isn't public yet, scaffolds a complete live service in Python, .NET, Go or Java. Run it at the root of an OCTOPUS checkout, next to this engine:
+
+```bash
+octopus init --name payments --lang go --engine live      # or --lang python | dotnet | java
+cd payments && make run                                   # Python: uv sync && uv run python main.py
+```
 
 ---
 
@@ -222,7 +230,7 @@ ExecutionState state = engine.executeSync("order_tax_pipeline", Map.of("amount",
 | `GET` | `/api/visualizer/jobs`, `/api/visualizer/resolve-job` | Jobs across workflows; the workflow of a job ID |
 | `GET` | `/docs`, `/openapi.json` | Swagger UI and the OpenAPI document |
 
-Routes declared in a blueprint's `api:` block are served next to these. In Go, Rust and .NET, `/visualizer`, the history routes (jobs, status, timeline, stream), the diagrams and the API docs need the engine API key (local callers only when it has none); see `EngineOptions.Tooling` / `EngineOptions::tooling`. In .NET, `new OctopusLiveEngine(options: new EngineOptions { Tooling = ToolingAccess.Open })` opens them again, and `TrustedProxies` names the proxies whose `X-Forwarded-For` counts.
+Routes declared in a blueprint's `api:` block are served next to these. In Python, Go, Rust and .NET, `/visualizer`, the history routes (jobs, status, timeline, stream), the diagrams and the API docs need the engine API key (local callers only when it has none); see `tooling=` in Python and `EngineOptions.Tooling` / `EngineOptions::tooling` in the others. Java serves them to anyone. In .NET, `new OctopusLiveEngine(options: new EngineOptions { Tooling = ToolingAccess.Open })` opens them again, and `TrustedProxies` names the proxies whose `X-Forwarded-For` counts.
 
 ---
 

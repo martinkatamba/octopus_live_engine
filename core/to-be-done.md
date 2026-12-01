@@ -59,6 +59,17 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Java's `createDataSource` doesn't read SQL Server's ADO strings
       (`Server=host,1433;Database=...`), which the other SDKs accept; it
       takes `sqlserver://` URLs and JDBC URLs only.
+- [ ] Go and Java have no SQLite store: `persistence: {store: sqlite}`
+      quietly keeps jobs in memory. Go's factory builds the store with no
+      database (`NewRelationalStateStore(nil, ...)`, and go.mod has no SQLite
+      driver); Java's `createDataSource` has no SQLite branch and returns
+      null. Add the stores, or refuse `store: sqlite` loudly. Their READMEs
+      say so for now (2026-12-01).
+- [ ] Java serves the tooling routes (visualizer, job history, status,
+      timeline, diagrams, docs) to anyone, and doesn't check the key given to
+      `new LiveEngine(apiKey)` on any route. The other SDKs serve tooling to
+      local callers only, or with the engine key. Its README says so for now
+      (2026-12-01).
 - [ ] Python runs plain (non-async) activities on the event-loop thread, so a
       slow one blocks every other request. Consider `asyncio.to_thread`.
 - [ ] Open detail of D4: with `compensation_mode: async`, compensations run

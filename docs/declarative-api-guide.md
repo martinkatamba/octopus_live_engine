@@ -207,7 +207,7 @@ app.Run("http://0.0.0.0:8000");
 
 ---
 
-### Java 21+ (`LiveEngine` / Virtual Threads)
+### Java 17+ (`LiveEngine`; virtual threads on Java 21+)
 
 ```java
 import io.octopus.live.LiveEngine;
