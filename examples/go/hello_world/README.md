@@ -12,8 +12,10 @@ POST /api/v1/hello  {}                            → 400 {"detail": "Tell us yo
 
 ## Run it
 
-Go 1.26 or later (as `go.mod` says). The Go SDK isn't a published module yet: `go.mod` points at
-this repository's copy (`replace ... => ../../../go`), so run it from a checkout.
+Go 1.26 or later (as `go.mod` says). This example's `go.mod` builds against
+this repository's copy of the SDK (`replace ... => ../../../go`), so run it
+from a checkout. In your own module, use the published one:
+`go get github.com/martinkatamba/octopus_live_engine/go@latest`.
 
 ```sh
 go run .
