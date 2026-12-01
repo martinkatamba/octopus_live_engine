@@ -16,7 +16,7 @@
         <!-- Not on Maven Central yet: install it from this repository first,
              (cd ../../../java && mvn -q -DskipTests install) -->
         <dependency>
-            <groupId>io.octopus</groupId>
+            <groupId>io.github.martinkatamba</groupId>
             <artifactId>octopus-live-engine</artifactId>
             <version>1.0.0</version>
         </dependency>

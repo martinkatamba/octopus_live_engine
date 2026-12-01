@@ -9,22 +9,22 @@ Runs OCTOPUS YAML workflow blueprints inside your process, behind the JDK's own 
 
 ## Install
 
-Java 17 or later, and Maven. The SDK isn't on Maven Central yet, so install it
-from a checkout of this repository, once:
+Java 17 or later. Add the dependency:
+
+```xml
+<dependency>
+    <groupId>io.github.martinkatamba</groupId>
+    <artifactId>octopus-live-engine</artifactId>
+    <version>1.0.0</version>
+</dependency>
+```
+
+Until 1.0.0 is on Maven Central, install it from a checkout of this
+repository first, once:
 
 ```sh
 git clone https://github.com/martinkatamba/octopus_live_engine.git
 (cd octopus_live_engine/java && mvn -q -DskipTests install)
-```
-
-Then depend on it:
-
-```xml
-<dependency>
-    <groupId>io.octopus</groupId>
-    <artifactId>octopus-live-engine</artifactId>
-    <version>1.0.0</version>
-</dependency>
 ```
 
 ## Hello world

@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>io.octopus</groupId>
+    <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-engine</artifactId>
     <version>1.0.0</version>
     <packaging>jar</packaging>
@@ -22,14 +22,22 @@
 
     <developers>
         <developer>
+            <id>martinkatamba</id>
             <name>Katamba Martin</name>
+            <url>https://github.com/martinkatamba</url>
         </developer>
     </developers>
 
     <scm>
         <url>https://github.com/martinkatamba/octopus_live_engine</url>
         <connection>scm:git:https://github.com/martinkatamba/octopus_live_engine.git</connection>
+        <developerConnection>scm:git:git@github.com:martinkatamba/octopus_live_engine.git</developerConnection>
     </scm>
+
+    <issueManagement>
+        <system>GitHub</system>
+        <url>https://github.com/martinkatamba/octopus_live_engine/issues</url>
+    </issueManagement>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>
@@ -90,4 +98,84 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          What Maven Central requires on top of the jar: a sources jar, a Javadoc
+          jar, and a GPG signature on every file. Used by .github/workflows/java.yml:
+          its tests run `mvn -P release -Dgpg.skip verify` to check that the jars
+          build, and its publish job runs `mvn -P release deploy`. Signing reads
+          the key from MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE; the upload uses the
+          `central` server's Central Portal user token.
+        -->
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.3.1</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <version>3.12.0</version>
+                        <configuration>
+                            <!-- Errors fail the build; a missing comment doesn't. -->
+                            <doclint>all,-missing</doclint>
+                            <quiet>true</quiet>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <configuration>
+                            <!-- Bouncy Castle: signs in-process, so CI needs no gpg agent. -->
+                            <signer>bc</signer>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <!-- The upload is validated, then waits in the Central Portal
+                                 until someone presses Publish there. -->
+                            <autoPublish>false</autoPublish>
+                            <waitUntil>validated</waitUntil>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
