@@ -89,8 +89,9 @@ output, status and errors. Here the request had no name, so
 
 ![The job history](screenshots/04_jobs.png)
 
-Unlike the other SDKs, Java serves the visualizer and job history to anyone who
-can reach the port, so don't expose it beyond your machine as it is.
+The visualizer, job history and API docs answer only requests from the same
+machine by default, or require the engine's API key when it has one
+(`new LiveEngine(apiKey)`).
 
 ## Next
 
