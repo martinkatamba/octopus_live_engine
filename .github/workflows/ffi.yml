@@ -95,10 +95,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           docker run --rm -v "$PWD:/src" -w /src/core -e PROTOC_PLAT=${{ matrix.protoc }} -e CARGO_PROFILE_RELEASE_STRIP ${{ matrix.image }} bash -euxc '
-            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            # Downloads fail now and then; the image curl is too old for --retry-all-errors.
+            retry() { for i in 1 2 3 4 5; do "$@" && return 0; echo "failed, retrying ($i): $*"; sleep $((i * 5)); done; return 1; }
+            retry curl -sSf -o /tmp/rustup.sh https://sh.rustup.rs
+            sh /tmp/rustup.sh -y --profile minimal
             . "$HOME/.cargo/env"
             # The Temporal SDK needs a newer protoc than the distribution has.
-            curl -sSfL -o /tmp/protoc.zip \
+            retry curl -sSfL -o /tmp/protoc.zip \
               "https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-$PROTOC_PLAT.zip"
             (unzip -o -q /tmp/protoc.zip -d /usr/local || python3 -m zipfile -e /tmp/protoc.zip /usr/local)
             chmod +x /usr/local/bin/protoc
