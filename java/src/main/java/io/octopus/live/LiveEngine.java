@@ -33,6 +33,7 @@ public class LiveEngine {
     private final java.util.concurrent.ConcurrentHashMap<String, Class<?>> modelRegistry = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.List<io.octopus.live.domain.services.middleware.LiveMiddleware> customMiddlewares = new java.util.concurrent.CopyOnWriteArrayList<>();
     private String apiKey;
+    private EngineOptions options = new EngineOptions();
     private LiveHttpServer httpServer;
 
     public LiveEngine() {
@@ -221,6 +222,16 @@ public class LiveEngine {
 
     public void setApiKey(String apiKey) {
         this.apiKey = apiKey;
+    }
+
+    /** How the server guards its routes; see {@link EngineOptions}. */
+    public EngineOptions getOptions() {
+        return options;
+    }
+
+    /** Set before {@link #startServer(int)}. */
+    public void setOptions(EngineOptions options) {
+        this.options = options != null ? options : new EngineOptions();
     }
 
     private boolean embeddedWorkerEnabled = true;

@@ -154,12 +154,32 @@ yet: `store: sqlite` keeps jobs in memory.
 ## Who can see the visualizer
 
 The visualizer, the job history, each job's status, timeline and diagram, and
-the API docs show your requests' data. Unlike the other SDKs, Java serves them
-to anyone who can reach the port, and `new LiveEngine(apiKey)` doesn't change
-that: the server doesn't check the key. Keep the port private, or put the
-service behind a proxy that controls access.
+the API docs show your requests' data. By default they answer only requests
+from the same machine; others get 403. With an API key
+(`new LiveEngine("<key>")`), they require it in the `X-API-Key` header instead,
+from anywhere. The key then guards `/execute`, `/initiate` and your declared
+routes too: a request without it gets 401. `/health` stays open.
 
-To require a key on your own routes, declare the `ApiKeyAuthMiddleware` in the
+```java
+import io.octopus.live.EngineOptions;
+
+EngineOptions options = new EngineOptions();
+options.setTooling(EngineOptions.ToolingAccess.API_KEY); // LOCAL_ONLY (default), API_KEY, OPEN or DISABLED
+options.getTrustedProxies().add("10.0.0.0/8");          // proxies whose X-Forwarded-For names the client
+engine.setOptions(options);                              // before startServer
+```
+
+`options.setToolingAuthorizer(exchange -> ...)` decides instead, per request.
+
+Behind a reverse proxy, list it in the trusted proxies. Otherwise every request
+comes from the proxy's address: with the proxy on the same machine, everyone
+counts as local. The same client address is what the `IpWhitelistMiddleware`
+and `RateLimitMiddleware` see.
+
+In the browser, the visualizer sends the key you store with
+`localStorage.setItem('octopus_api_key', '<key>')` in its console.
+
+To require different keys per route, declare the `ApiKeyAuthMiddleware` in the
 blueprint:
 
 ```yaml

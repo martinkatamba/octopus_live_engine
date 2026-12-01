@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import io.octopus.live.EngineOptions;
 import io.octopus.live.LiveEngine;
 import io.octopus.live.adapters.inbound.VisualizerHtmlRenderer;
 import io.octopus.live.domain.models.*;
@@ -12,9 +13,11 @@ import io.octopus.live.domain.services.middleware.*;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -74,6 +77,7 @@ public class LiveHttpServer {
 
                 // 2. OpenAPI Spec & Swagger Docs
                 if ("/openapi.json".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     List<WorkflowBlueprint> blueprints = engine.getVisualizerUseCase().listBlueprints();
                     Map<String, Object> paths = new LinkedHashMap<>();
                     Map<String, Object> schemas = new LinkedHashMap<>();
@@ -295,6 +299,7 @@ public class LiveHttpServer {
                 }
 
                 if ("/docs".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     String html = """
                     <!DOCTYPE html>
                     <html>
@@ -326,9 +331,17 @@ public class LiveHttpServer {
 
                 // 3. Visualizer UI
                 if ("/visualizer".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     Map<String, String> queryParams = parseQueryParams(uri.getQuery());
                     List<WorkflowBlueprint> blueprints = engine.getVisualizerUseCase().listBlueprints();
-                    String domain = queryParams.getOrDefault("domain", blueprints.isEmpty() ? "default" : blueprints.get(0).getWorkflowName());
+                    // Only a registered workflow's name goes into the page, never the raw query.
+                    String requested = queryParams.get("domain");
+                    String domain = blueprints.isEmpty() ? "default" : blueprints.get(0).getWorkflowName();
+                    for (WorkflowBlueprint bp : blueprints) {
+                        if (bp.getWorkflowName() != null && bp.getWorkflowName().equals(requested)) {
+                            domain = requested;
+                        }
+                    }
                     String prefix = "/api/v1.0.0/" + domain;
                     String html = VisualizerHtmlRenderer.renderHtml(domain, prefix);
                     sendHtml(exchange, 200, html);
@@ -337,6 +350,7 @@ public class LiveHttpServer {
 
                 // 4. Domains Registry
                 if ("/api/visualizer/domains".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     List<WorkflowBlueprint> blueprints = engine.getVisualizerUseCase().listBlueprints();
                     List<Map<String, Object>> result = new ArrayList<>();
                     for (WorkflowBlueprint bp : blueprints) {
@@ -373,6 +387,7 @@ public class LiveHttpServer {
 
                 // 5. Resolve Job
                 if ("/api/visualizer/resolve-job".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     Map<String, String> queryParams = parseQueryParams(uri.getQuery());
                     String jobId = queryParams.get("job_id");
                     if (jobId == null || jobId.isBlank()) {
@@ -401,6 +416,7 @@ public class LiveHttpServer {
 
                 // 5b. Visualizer / Global Jobs List
                 if ("/api/visualizer/jobs".equals(path) || "/api/jobs".equals(path)) {
+                    if (!toolingAllowed(exchange, path)) return;
                     Map<String, String> queryParams = parseQueryParams(uri.getQuery());
                     String wf = queryParams.get("workflow");
                     if (wf == null) wf = queryParams.get("workflow_name");
@@ -482,6 +498,169 @@ public class LiveHttpServer {
             }
         }
 
+        // ---- Access rules ---------------------------------------------------------
+
+        /**
+         * Who may use the tooling routes (the visualizer, history, diagrams and docs).
+         * Returns false when it has already answered the request.
+         */
+        private boolean toolingAllowed(HttpExchange exchange, String path) throws IOException {
+            EngineOptions options = engine.getOptions();
+            if (options.getTooling() == EngineOptions.ToolingAccess.DISABLED) {
+                sendJson(exchange, 404, Map.of("error", "Not Found: " + path));
+                return false;
+            }
+            if (options.getToolingAuthorizer() != null) {
+                if (options.getToolingAuthorizer().allow(exchange)) {
+                    return true;
+                }
+                return denyTooling(exchange, "Not allowed to use the engine tooling.");
+            }
+            if (options.getTooling() == EngineOptions.ToolingAccess.OPEN) {
+                return true;
+            }
+            if (options.getTooling() == EngineOptions.ToolingAccess.API_KEY || hasApiKey()) {
+                if (!hasApiKey()) {
+                    return denyTooling(exchange, "Tooling requires an API key, but none is configured.");
+                }
+                return apiKeyAllowed(exchange);
+            }
+            if (isLoopback(clientIp(exchange))) {
+                return true;
+            }
+            return denyTooling(exchange, "The visualizer and execution history are only available from this machine. "
+                + "Configure an API key, a ToolingAuthorizer or EngineOptions.setTooling to allow remote access.");
+        }
+
+        private boolean denyTooling(HttpExchange exchange, String detail) throws IOException {
+            sendJson(exchange, 403, Map.of("error", "ToolingAccessDenied", "detail", detail));
+            return false;
+        }
+
+        private boolean hasApiKey() {
+            return engine.getApiKey() != null && !engine.getApiKey().isEmpty();
+        }
+
+        /**
+         * With an engine API key, the request must carry it in X-API-Key. Returns false
+         * when it has already answered the request with 401.
+         */
+        private boolean apiKeyAllowed(HttpExchange exchange) throws IOException {
+            if (!hasApiKey()) {
+                return true;
+            }
+            String given = exchange.getRequestHeaders().getFirst("X-API-Key");
+            byte[] expected = engine.getApiKey().getBytes(StandardCharsets.UTF_8);
+            if (given != null && MessageDigest.isEqual(given.getBytes(StandardCharsets.UTF_8), expected)) {
+                return true;
+            }
+            sendJson(exchange, 401, Map.of("error", "Unauthorized API Key"));
+            return false;
+        }
+
+        /**
+         * The client's address: the TCP peer, or, when the peer is a trusted proxy, the
+         * nearest untrusted address in X-Forwarded-For (else X-Real-IP).
+         */
+        private String clientIp(HttpExchange exchange) {
+            InetAddress peer = exchange.getRemoteAddress() != null ? exchange.getRemoteAddress().getAddress() : null;
+            if (peer == null) {
+                return "unknown";
+            }
+            if (!isTrustedProxy(peer)) {
+                return peer.getHostAddress();
+            }
+            String forwarded = exchange.getRequestHeaders().getFirst("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String[] hops = forwarded.split(",");
+                for (int i = hops.length - 1; i >= 0; i--) {
+                    String hop = hops[i].trim();
+                    InetAddress addr = parseIpLiteral(hop);
+                    if (addr == null) {
+                        return hop.isEmpty() ? peer.getHostAddress() : hop;
+                    }
+                    if (i == 0 || !isTrustedProxy(addr)) {
+                        return addr.getHostAddress();
+                    }
+                }
+            }
+            String realIp = exchange.getRequestHeaders().getFirst("X-Real-IP");
+            if (realIp != null && !realIp.isBlank()) {
+                return realIp.trim();
+            }
+            return peer.getHostAddress();
+        }
+
+        private boolean isTrustedProxy(InetAddress addr) {
+            for (String entry : engine.getOptions().getTrustedProxies()) {
+                if (entry != null && matchesAddressOrRange(addr, entry.trim())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean matchesAddressOrRange(InetAddress addr, String entry) {
+            int slash = entry.indexOf('/');
+            InetAddress base = parseIpLiteral(slash < 0 ? entry : entry.substring(0, slash));
+            if (base == null) {
+                return false;
+            }
+            byte[] a = addr.getAddress();
+            byte[] b = base.getAddress();
+            if (a.length != b.length) {
+                return false;
+            }
+            int bits = a.length * 8;
+            if (slash >= 0) {
+                try {
+                    bits = Integer.parseInt(entry.substring(slash + 1));
+                } catch (NumberFormatException e) {
+                    return false;
+                }
+                if (bits < 0 || bits > a.length * 8) {
+                    return false;
+                }
+            }
+            for (int i = 0; i < bits; i++) {
+                int mask = 0x80 >> (i % 8);
+                if ((a[i / 8] & mask) != (b[i / 8] & mask)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean isLoopback(String ip) {
+            InetAddress addr = parseIpLiteral(ip);
+            return addr != null && addr.isLoopbackAddress();
+        }
+
+        /** An IPv4 or IPv6 literal, or null; never a DNS lookup. */
+        private InetAddress parseIpLiteral(String s) {
+            if (s == null) {
+                return null;
+            }
+            String v = s.startsWith("[") && s.endsWith("]") ? s.substring(1, s.length() - 1) : s;
+            boolean ipv4 = v.matches("\\d{1,3}(\\.\\d{1,3}){3}");
+            boolean ipv6 = v.contains(":") && v.matches("[0-9A-Fa-f:.]+");
+            if (!ipv4 && !ipv6) {
+                return null;
+            }
+            if (ipv4) {
+                for (String octet : v.split("\\.")) {
+                    if (Integer.parseInt(octet) > 255) {
+                        return null;
+                    }
+                }
+            }
+            try {
+                return InetAddress.getByName(v);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
         private LiveRequestContext buildRequestContext(HttpExchange exchange, String path, String method, Map<String, Object> payload) {
             LiveRequestContext ctx = new LiveRequestContext();
             ctx.setPath(path);
@@ -497,17 +676,7 @@ public class LiveHttpServer {
             }
             ctx.setHeaders(headers);
 
-            String clientIp = headers.get("x-forwarded-for");
-            if (clientIp != null && !clientIp.isBlank()) {
-                clientIp = clientIp.split(",")[0].trim();
-            } else if (headers.get("x-real-ip") != null && !headers.get("x-real-ip").isBlank()) {
-                clientIp = headers.get("x-real-ip").trim();
-            } else if (exchange.getRemoteAddress() != null && exchange.getRemoteAddress().getAddress() != null) {
-                clientIp = exchange.getRemoteAddress().getAddress().getHostAddress();
-            } else {
-                clientIp = "127.0.0.1";
-            }
-            ctx.setClientIp(clientIp);
+            ctx.setClientIp(clientIp(exchange));
 
             return ctx;
         }
@@ -614,6 +783,7 @@ public class LiveHttpServer {
             URI uri,
             Map<String, String> pathParams
         ) throws IOException {
+            if (!apiKeyAllowed(exchange)) return;
             if (!checkRole(exchange, bp)) {
                 String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
                 if (reqJobId != null && !reqJobId.isBlank()) {
@@ -626,7 +796,7 @@ public class LiveHttpServer {
                     failedState.setErrorCode(403);
                     failedState.setRoute(path);
                     failedState.setMethod(method);
-                    failedState.setClientHost(exchange.getRemoteAddress() != null && exchange.getRemoteAddress().getAddress() != null ? exchange.getRemoteAddress().getAddress().getHostAddress() : "127.0.0.1");
+                    failedState.setClientHost(clientIp(exchange));
                     failedState.setStartedAt(java.time.Instant.now().toString());
                     failedState.setFinishedAt(java.time.Instant.now().toString());
                     if (engine.getStateStore() != null) {
@@ -728,6 +898,7 @@ public class LiveHttpServer {
 
             // Execute POST
             if ("/execute".equals(subPath) && "POST".equalsIgnoreCase(method)) {
+                if (!apiKeyAllowed(exchange)) return;
                 if (!checkRole(exchange, bp)) {
                     String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
                     if (reqJobId != null && !reqJobId.isBlank()) {
@@ -740,7 +911,7 @@ public class LiveHttpServer {
                         failedState.setErrorCode(403);
                         failedState.setRoute(uri.getPath());
                         failedState.setMethod(method);
-                        failedState.setClientHost(exchange.getRemoteAddress() != null && exchange.getRemoteAddress().getAddress() != null ? exchange.getRemoteAddress().getAddress().getHostAddress() : "127.0.0.1");
+                        failedState.setClientHost(clientIp(exchange));
                         failedState.setStartedAt(java.time.Instant.now().toString());
                         failedState.setFinishedAt(java.time.Instant.now().toString());
                         if (engine.getStateStore() != null) {
@@ -815,6 +986,7 @@ public class LiveHttpServer {
 
             // Initiate POST
             if ("/initiate".equals(subPath) && "POST".equalsIgnoreCase(method)) {
+                if (!apiKeyAllowed(exchange)) return;
                 if (!checkRole(exchange, bp)) {
                     String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
                     if (reqJobId != null && !reqJobId.isBlank()) {
@@ -827,7 +999,7 @@ public class LiveHttpServer {
                         failedState.setErrorCode(403);
                         failedState.setRoute(uri.getPath());
                         failedState.setMethod(method);
-                        failedState.setClientHost(exchange.getRemoteAddress() != null && exchange.getRemoteAddress().getAddress() != null ? exchange.getRemoteAddress().getAddress().getHostAddress() : "127.0.0.1");
+                        failedState.setClientHost(clientIp(exchange));
                         failedState.setStartedAt(java.time.Instant.now().toString());
                         failedState.setFinishedAt(java.time.Instant.now().toString());
                         if (engine.getStateStore() != null) {
@@ -877,6 +1049,7 @@ public class LiveHttpServer {
 
             // Per-workflow Jobs GET
             if ("/jobs".equals(subPath) && "GET".equalsIgnoreCase(method)) {
+                if (!toolingAllowed(exchange, uri.getPath())) return;
                 if (!checkRole(exchange, bp)) {
                     sendJson(exchange, 403, Map.of("detail", "INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'"));
                     return;
@@ -925,6 +1098,7 @@ public class LiveHttpServer {
 
             // Diagram X6 GET
             if ("/diagram/x6".equals(subPath) && "GET".equalsIgnoreCase(method)) {
+                if (!toolingAllowed(exchange, uri.getPath())) return;
                 Map<String, String> qp = parseQueryParams(uri.getQuery());
                 String jobId = qp.get("job_id");
                 String route = qp.get("route");
@@ -936,6 +1110,7 @@ public class LiveHttpServer {
 
             // Status GET: /status/{job_id}
             if (subPath.startsWith("/status/") && "GET".equalsIgnoreCase(method)) {
+                if (!toolingAllowed(exchange, uri.getPath())) return;
                 String jobId = subPath.substring("/status/".length());
                 ExecutionState state = engine.getWorkflowUseCase().getExecutionState(jobId);
                 if (state == null) {
@@ -960,6 +1135,7 @@ public class LiveHttpServer {
 
             // Timeline GET: /timeline/{job_id}
             if (subPath.startsWith("/timeline/") && "GET".equalsIgnoreCase(method)) {
+                if (!toolingAllowed(exchange, uri.getPath())) return;
                 String jobId = subPath.substring("/timeline/".length());
                 ExecutionState state = engine.getWorkflowUseCase().getExecutionState(jobId);
                 if (state == null) {

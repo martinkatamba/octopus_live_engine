@@ -1228,7 +1228,9 @@
 
         function getApiHeaders(extraHeaders = {}) {
             const urlParams = new URLSearchParams(window.location.search);
-            const key = localStorage.getItem('octopus_api_key') || urlParams.get('api_key') || '';
+            // The API key is never read from the URL or defaulted: set it with
+            // localStorage.setItem('octopus_api_key', '<key>') when the engine has one.
+            const key = localStorage.getItem('octopus_api_key') || '';
             const headers = { ...extraHeaders };
             if (key) {
                 headers['X-API-Key'] = key;
