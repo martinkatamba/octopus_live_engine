@@ -1,0 +1,87 @@
+# The Java SDK's tests on JDK 17 and 21, a check that the jars Maven Central
+# needs (sources and Javadoc) build, and the hello_world example compiled
+# against this SDK. Run by hand with `publish` set, it then signs the jars and
+# uploads them to the Central Portal as io.github.martinkatamba, where the
+# deployment waits until someone presses Publish. The `maven` environment
+# holds the secrets: CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal
+# user token), and MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE (an ASCII-armored
+# signing key whose public half is on a keyserver).
+name: java
+
+on:
+  push:
+    branches: [main]
+    paths: ["java/**", "examples/java/**", ".github/workflows/java.yml"]
+  pull_request:
+    paths: ["java/**", "examples/java/**", ".github/workflows/java.yml"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload to Maven Central after the tests pass"
+        type: boolean
+        default: false
+
+jobs:
+  test:
+    name: test (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["17", "21"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Tests
+        working-directory: java
+        run: mvn -B test
+      - name: Sources and Javadoc jars
+        # The release profile without signing: a Javadoc error fails here, not at release time.
+        working-directory: java
+        run: mvn -B -P release -Dgpg.skip -DskipTests install
+      - name: hello_world compiles against this SDK
+        working-directory: examples/java/hello_world
+        run: mvn -B compile
+
+  publish:
+    # Only when run by hand with `publish`, and only if every test passed.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: test
+    runs-on: ubuntu-latest
+    environment: maven
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          # Writes a settings.xml whose `central` server reads these variables.
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+      - name: Is this version new on Maven Central?
+        # A version can't be replaced on Maven Central.
+        working-directory: java
+        run: |
+          g=$(mvn -B -q help:evaluate -Dexpression=project.groupId -DforceStdout)
+          a=$(mvn -B -q help:evaluate -Dexpression=project.artifactId -DforceStdout)
+          v=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://repo1.maven.org/maven2/${g//.//}/$a/$v/$a-$v.pom")
+          if [ "$code" = 200 ]; then
+            echo "::error::$g:$a:$v is already on Maven Central. Bump <version> in java/pom.xml."
+            exit 1
+          fi
+          echo "$g:$a:$v is new on Maven Central"
+      - name: Sign and upload
+        working-directory: java
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn -B -P release -DskipTests deploy

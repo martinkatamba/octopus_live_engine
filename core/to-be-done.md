@@ -348,6 +348,28 @@ Done so far is in done.md.
 - [ ] Attach core threads to the JVM for callbacks.
 - [ ] Ship Maven classifier jars for each platform.
 - [ ] Make the Java examples pass.
+- [ ] Publish today's Java SDK (its own engine) to Maven Central as
+      `io.github.martinkatamba:octopus-live-engine` 1.0.0. The POM's
+      `release` profile builds the sources and Javadoc jars and signs them,
+      and `.github/workflows/java.yml` tests and uploads (2026-12-01). Once,
+      by hand:
+      - [ ] A Central Portal account (central.sonatype.com, signed in with
+            GitHub, which verifies the `io.github.martinkatamba` namespace),
+            and a user token from *View Account → Generate User Token*.
+      - [ ] A signing key: `gpg --quick-gen-key "Katamba Martin" ed25519
+            sign 2y`, then `gpg --keyserver keyserver.ubuntu.com
+            --send-keys <id>` so Central can check the signatures.
+      - [ ] A `maven` environment in the repository's settings, with the
+            secrets `CENTRAL_USERNAME` and `CENTRAL_PASSWORD` (the token),
+            `MAVEN_GPG_KEY` (`gpg --armor --export-secret-keys <id>`) and
+            `MAVEN_GPG_PASSPHRASE`.
+      To release: run `java` by hand on `main` with `publish`, approve the
+      `maven` deployment, then press *Publish* on the deployment at
+      central.sonatype.com. Then drop "Until 1.0.0 is on Maven Central"
+      from java/README.md.
+- [ ] The Java SDK's Temporal SDK and database drivers are compile-scope,
+      so every user downloads all of them. Mark them `optional` once the
+      classes that use them load only when configured.
 
 ## Phase 6: Go, decide
 

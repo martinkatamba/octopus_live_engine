@@ -21,7 +21,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * Temporal-backed durable async activity dispatcher & embedded worker for Java.
+ * Temporal-backed durable async activity dispatcher &amp; embedded worker for Java.
  * 
  * Supports both:
  * 1. Embedded Worker Mode (automatically started alongside the HTTP server)

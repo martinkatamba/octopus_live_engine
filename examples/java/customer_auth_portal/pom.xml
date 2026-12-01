@@ -18,7 +18,7 @@
 
     <dependencies>
         <dependency>
-            <groupId>io.octopus</groupId>
+            <groupId>io.github.martinkatamba</groupId>
             <artifactId>octopus-live-engine</artifactId>
             <version>1.0.0</version>
         </dependency>
