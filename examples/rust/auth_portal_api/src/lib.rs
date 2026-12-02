@@ -233,7 +233,11 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
             let user = USER_DATABASE.iter().find(|u| u.username == username);
             match user {
                 Some(u) if u.password == password => {
-                    let roles = u.roles.iter().map(|r| Value::String(r.to_string())).collect();
+                    let roles = u
+                        .roles
+                        .iter()
+                        .map(|r| Value::String(r.to_string()))
+                        .collect();
                     Ok(vmap! {
                         "authenticated" => true,
                         "user_id" => u.user_id,
@@ -243,7 +247,10 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
                         "roles" => Value::Array(roles),
                     })
                 }
-                _ => Err("InvalidCredentials: Invalid username or password. Please try again.".to_string()),
+                _ => Err(
+                    "InvalidCredentials: Invalid username or password. Please try again."
+                        .to_string(),
+                ),
             }
         },
     );
@@ -252,10 +259,22 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
     engine.register_activity(
         "IssueBearerToken",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let user_id = input.get("user_id").and_then(|v| v.as_str()).unwrap_or("usr_anon");
-            let tier = input.get("customer_tier").and_then(|v| v.as_str()).unwrap_or("STANDARD");
-            let username = input.get("verified_username").and_then(|v| v.as_str()).unwrap_or("guest");
-            let email = input.get("email").and_then(|v| v.as_str()).unwrap_or("guest@example.com");
+            let user_id = input
+                .get("user_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("usr_anon");
+            let tier = input
+                .get("customer_tier")
+                .and_then(|v| v.as_str())
+                .unwrap_or("STANDARD");
+            let username = input
+                .get("verified_username")
+                .and_then(|v| v.as_str())
+                .unwrap_or("guest");
+            let email = input
+                .get("email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("guest@example.com");
 
             let roles = match input.get("roles") {
                 Some(Value::Array(r)) => Value::Array(r.clone()),
@@ -287,12 +306,19 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
     engine.register_activity(
         "FetchUserProfile",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let user_id = input.get("user_id").and_then(|v| v.as_str()).unwrap_or("usr_unknown");
+            let user_id = input
+                .get("user_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("usr_unknown");
             let user = USER_DATABASE.iter().find(|u| u.user_id == user_id);
 
             match user {
                 Some(u) => {
-                    let roles = u.roles.iter().map(|r| Value::String(r.to_string())).collect();
+                    let roles = u
+                        .roles
+                        .iter()
+                        .map(|r| Value::String(r.to_string()))
+                        .collect();
                     Ok(vmap! {
                         "user_id" => u.user_id,
                         "username" => u.username,
@@ -304,9 +330,18 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
                     })
                 }
                 None => {
-                    let username = input.get("username").and_then(|v| v.as_str()).unwrap_or("guest");
-                    let email = input.get("email").and_then(|v| v.as_str()).unwrap_or("guest@example.com");
-                    let tier = input.get("customer_tier").and_then(|v| v.as_str()).unwrap_or("STANDARD");
+                    let username = input
+                        .get("username")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("guest");
+                    let email = input
+                        .get("email")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("guest@example.com");
+                    let tier = input
+                        .get("customer_tier")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("STANDARD");
                     let roles = match input.get("roles") {
                         Some(Value::Array(r)) => Value::Array(r.clone()),
                         _ => Value::Array(vec![Value::String("customer".to_string())]),
@@ -354,7 +389,10 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
                 })];
             }
 
-            let cart_id = input.get("cart_id").and_then(|v| v.as_str()).unwrap_or("cart_default");
+            let cart_id = input
+                .get("cart_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("cart_default");
 
             Ok(vmap! {
                 "subtotal" => round_two_decimals(subtotal),
@@ -443,10 +481,16 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
     engine.register_activity(
         "LogSecurityAuditViolation",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let exception = input.get("exception").and_then(|v| v.as_str()).unwrap_or("SecurityViolation");
+            let exception = input
+                .get("exception")
+                .and_then(|v| v.as_str())
+                .unwrap_or("SecurityViolation");
             let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let method = input.get("method").and_then(|v| v.as_str()).unwrap_or("");
-            let client_host = input.get("client_host").and_then(|v| v.as_str()).unwrap_or("unknown");
+            let client_host = input
+                .get("client_host")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
 
             println!(
                 "🚨 [SECURITY AUDIT] Unauthorized access attempt blocked: {} {} from {} ({})",

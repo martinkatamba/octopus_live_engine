@@ -2009,7 +2009,7 @@ dependencies = [
 
 [[package]]
 name = "octopus-live-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "duckdb",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "octopus-live-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "octopus-live-core",
 ]

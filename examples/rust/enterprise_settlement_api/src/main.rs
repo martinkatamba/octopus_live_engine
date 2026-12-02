@@ -218,10 +218,22 @@ fn main() {
     engine.register_activity(
         "IssueJwtToken",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let user_id = input.get("user_id").and_then(|v| v.as_str()).unwrap_or("usr_anon");
-            let customer_tier = input.get("customer_tier").and_then(|v| v.as_str()).unwrap_or("STANDARD");
-            let email = input.get("email").and_then(|v| v.as_str()).unwrap_or("customer@enterprise.com");
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+            let user_id = input
+                .get("user_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("usr_anon");
+            let customer_tier = input
+                .get("customer_tier")
+                .and_then(|v| v.as_str())
+                .unwrap_or("STANDARD");
+            let email = input
+                .get("email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("customer@enterprise.com");
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64();
 
             let claims = vmap! {
                 "sub" => user_id,
@@ -263,7 +275,10 @@ fn main() {
                 }
             }
 
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
 
             Ok(vmap! {
                 "order_validated" => true,
@@ -283,7 +298,10 @@ fn main() {
                 _ => return Err("Missing current_item in loop iteration".to_string()),
             };
 
-            let sku = item_obj.get("sku").and_then(|v| v.as_str()).unwrap_or("SKU-GENERIC");
+            let sku = item_obj
+                .get("sku")
+                .and_then(|v| v.as_str())
+                .unwrap_or("SKU-GENERIC");
             let qty = to_i64(item_obj.get("quantity"), 1);
             let bin = format!("BIN-WH-{}", hash_sku(sku) % 100);
 
@@ -301,8 +319,14 @@ fn main() {
     engine.register_activity(
         "ReleaseInventoryBatch",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
-            println!("↩️ [SAGA ROLLBACK] Executing compensation: ReleaseInventoryBatch for order {}", order_id);
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
+            println!(
+                "↩️ [SAGA ROLLBACK] Executing compensation: ReleaseInventoryBatch for order {}",
+                order_id
+            );
             Ok(vmap! {
                 "inventory_released" => true,
                 "rollback_order_id" => order_id,
@@ -351,7 +375,10 @@ fn main() {
     engine.register_activity(
         "RecordPendingLedger",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
             Ok(vmap! {
                 "ledger_recorded" => true,
                 "ledger_id" => format!("LDG-{}", now_millis()),
@@ -364,8 +391,14 @@ fn main() {
     engine.register_activity(
         "ReversePendingLedger",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
-            println!("↩️ [SAGA ROLLBACK] Executing compensation: ReversePendingLedger for order {}", order_id);
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
+            println!(
+                "↩️ [SAGA ROLLBACK] Executing compensation: ReversePendingLedger for order {}",
+                order_id
+            );
             Ok(vmap! {
                 "ledger_reversed" => true,
                 "rollback_order_id" => order_id,
@@ -378,11 +411,20 @@ fn main() {
     engine.register_activity(
         "AuthorizePayment",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let card = input.get("card_number").and_then(|v| v.as_str()).unwrap_or("");
-            let simulate_decline = input.get("simulate_decline").and_then(|v| v.as_bool()).unwrap_or(false);
+            let card = input
+                .get("card_number")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let simulate_decline = input
+                .get("simulate_decline")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
             if simulate_decline || card.ends_with("0002") || card.contains("declined") {
-                return Err("Card authorization declined by issuing bank (insufficient funds / stolen)".to_string());
+                return Err(
+                    "Card authorization declined by issuing bank (insufficient funds / stolen)"
+                        .to_string(),
+                );
             }
 
             let auth_code = format!("AUTH-BANK-{:06}", hash_sku(card) % 1000000);
@@ -413,9 +455,18 @@ fn main() {
     engine.register_activity(
         "SendAsyncDispatchNotification",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
-            let email = input.get("email").and_then(|v| v.as_str()).unwrap_or("customer@enterprise.com");
-            println!("⚡ [ASYNC DISPATCH] Sent dispatch notification email for {} to {}", order_id, email);
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
+            let email = input
+                .get("email")
+                .and_then(|v| v.as_str())
+                .unwrap_or("customer@enterprise.com");
+            println!(
+                "⚡ [ASYNC DISPATCH] Sent dispatch notification email for {} to {}",
+                order_id, email
+            );
             Ok(vmap! {
                 "notification_sent" => true,
                 "recipient_email" => email,
@@ -428,12 +479,21 @@ fn main() {
     engine.register_activity(
         "FinalizeSettlementResponse",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let order_id = input.get("order_id").and_then(|v| v.as_str()).unwrap_or("ord_unknown");
-            let tier = input.get("customer_tier").and_then(|v| v.as_str()).unwrap_or("STANDARD");
+            let order_id = input
+                .get("order_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("ord_unknown");
+            let tier = input
+                .get("customer_tier")
+                .and_then(|v| v.as_str())
+                .unwrap_or("STANDARD");
             let subtotal = to_f64(input.get("subtotal"), 0.0);
             let discount = to_f64(input.get("discount_applied"), 0.0);
             let final_amt = to_f64(input.get("final_amount"), subtotal);
-            let shipping = input.get("shipping_method").and_then(|v| v.as_str()).unwrap_or("STANDARD_GROUND_FREIGHT");
+            let shipping = input
+                .get("shipping_method")
+                .and_then(|v| v.as_str())
+                .unwrap_or("STANDARD_GROUND_FREIGHT");
             let items_count = to_i64(input.get("items_count"), 1);
 
             Ok(vmap! {
@@ -454,7 +514,10 @@ fn main() {
     engine.register_activity(
         "HoldInventory",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let hold_id = input.get("hold_id").and_then(|v| v.as_str()).unwrap_or("hold_001");
+            let hold_id = input
+                .get("hold_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("hold_001");
             Ok(vmap! {
                 "inventory_held" => true,
                 "hold_id" => hold_id,
@@ -508,7 +571,10 @@ fn main() {
     engine.register_activity(
         "ConfirmClearedSettlement",
         |input: &ValueMap| -> Result<ValueMap, String> {
-            let hold_id = input.get("hold_id").and_then(|v| v.as_str()).unwrap_or("hold_001");
+            let hold_id = input
+                .get("hold_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("hold_001");
             Ok(vmap! {
                 "settlement_confirmed" => true,
                 "hold_id" => hold_id,

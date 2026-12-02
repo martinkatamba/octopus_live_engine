@@ -431,6 +431,34 @@ Done so far is in done.md.
       other way round.
 - [ ] A release process: core version, `CONTRACT_VERSION` bumps, and binding
       version pins.
+- [ ] Publish the Rust crates (prepared 2026-12-02). crates.io has
+      `octopus-live-core` and `octopus-live-ffi` 0.1.0 and
+      `octopus_live_engine` 1.0.0, all from `7aeeaf4` (2026-11-05):
+      - `octopus-live-core` 0.2.0 and `octopus-live-ffi` 0.2.0. The C
+        contract is version 1: states cross without trace payloads. In
+        Rust, only additions: `set_host_state_store`,
+        `use_in_memory_state_store`, `to_value_with`, `EventSubscription`.
+        Since 0.1.0:
+        - A repeated `job_id` answers with the first run's data.
+        - Postgres and SQL Server calls time out even when the server
+          hangs.
+        - Old SQL databases get the newer job columns.
+        - A failed job says how it failed, and both rollbacks reach the
+          dispatcher.
+        - `\u` surrogate pairs are joined, and JSON parses and writes
+          faster.
+        - Clippy-clean.
+      - `octopus_live_engine` 1.1.0: the same API, on core 0.2.0.
+      - READMEs and keywords for the core and FFI crates' pages.
+      - `.github/workflows/rust.yml` checks rustfmt and clippy and runs
+        the SDK's tests and every Rust example's tests.
+
+      By hand, on `main`, with `cargo login` done. Each step needs the one
+      before it on crates.io:
+      ```sh
+      cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+      cd ../rust && cargo publish
+      ```
 
 ## The core: visualizer and saga gaps
 

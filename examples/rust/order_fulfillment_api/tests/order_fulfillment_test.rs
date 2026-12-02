@@ -15,7 +15,10 @@ fn setup_test_engine() -> octopus_live_engine::engine::OctopusLiveEngine {
                 for item_val in items {
                     if let Some(item) = item_val.as_object() {
                         let qty = item.get("quantity").and_then(|v| v.as_f64()).unwrap_or(1.0);
-                        let price = item.get("unit_price").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let price = item
+                            .get("unit_price")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
                         total += qty * price;
                     }
                 }
@@ -95,7 +98,10 @@ fn setup_test_engine() -> octopus_live_engine::engine::OctopusLiveEngine {
                 Some(Value::Array(arr)) => arr.len() as i64,
                 _ => 0i64,
             };
-            let total = input.get("order_total").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let total = input
+                .get("order_total")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
             let shipping_method = input
                 .get("shipping_method")
                 .and_then(|v| v.as_str())
@@ -224,7 +230,10 @@ fn test_order_fulfillment_visualizer_diagram() {
     for node in nodes {
         if let Some(m) = node.as_object() {
             let id = m.get("id").and_then(|v: &Value| v.as_str()).unwrap_or("");
-            let label = m.get("label").and_then(|v: &Value| v.as_str()).unwrap_or("");
+            let label = m
+                .get("label")
+                .and_then(|v: &Value| v.as_str())
+                .unwrap_or("");
             if id == "node__end" {
                 if label == "COMPLETED" || label.contains("200") || label.contains("OK") {
                     found_end_completed = true;

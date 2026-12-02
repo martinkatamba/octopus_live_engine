@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme = "README.md"
+keywords = ["workflow", "ffi", "yaml", "saga", "engine"]
+categories = ["development-tools::ffi"]
 
 [lib]
 name = "octopus_ffi"
@@ -19,4 +22,4 @@ temporal = ["octopus-core/temporal"]
 duckdb = ["octopus-core/duckdb"]
 
 [dependencies]
-octopus-core = { package = "octopus-live-core", path = "../octopus-core", version = "0.1.0" }
+octopus-core = { package = "octopus-live-core", path = "../octopus-core", version = "0.2.0" }
