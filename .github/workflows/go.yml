@@ -1,0 +1,67 @@
+# The Go SDK's own tests, and every Go example's tests against this checkout
+# (each example's go.mod points at ../../../go). The conformance workflow runs
+# the shared cases through the Go engine; this covers the rest: go vet, gofmt,
+# the SDK's unit and HTTP tests, and the examples. Releases are tags, not this
+# workflow: `go/vX.Y.Z` on main, since the module lives in go/.
+name: go
+
+on:
+  push:
+    branches: [main]
+    paths: ["go/**", "examples/go/**", ".github/workflows/go.yml"]
+  pull_request:
+    paths: ["go/**", "examples/go/**", ".github/workflows/go.yml"]
+  workflow_dispatch:
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l . ../examples/go)
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on: $unformatted"
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        run: go test ./...
+
+  examples:
+    name: example (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - auth_portal_api
+          - durable_temporal_saga_api
+          - hello_world
+          - hybrid_payment_api
+          - order_fulfillment_api
+          - todo_api
+    defaults:
+      run:
+        working-directory: examples/go/${{ matrix.example }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: |
+            go/go.sum
+            examples/go/${{ matrix.example }}/go.sum
+      - name: go vet
+        run: go vet ./...
+      - name: Tests
+        run: go test ./...
