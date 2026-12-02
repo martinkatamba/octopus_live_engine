@@ -368,15 +368,16 @@ Done so far is in done.md.
       snippets), run `java` by hand on `main` with `publish`, approve the
       `maven` deployment, then press *Publish* on the deployment at
       central.sonatype.com. A published version can't be replaced.
-- [ ] Rename the Java SDK on Maven Central to
+- [x] Rename the Java SDK on Maven Central to
       `io.github.martinkatamba:octopus-live-wire`, PyPI's name (2026-12-02).
-      The POMs and docs already use it. By hand, once this is on `main`:
-      - [ ] Run `java` with `publish` and module `java`: octopus-live-wire
-            1.0.0, the same code as octopus-live-engine 1.0.0. Press
-            *Publish* on Central.
-      - [ ] Then with module `java/redirect`: octopus-live-engine 1.0.1, a
-            POM that relocates the old name to octopus-live-wire 1.0.0.
-            Press *Publish* on Central.
+      - [x] octopus-live-wire 1.0.0, the same code as octopus-live-engine
+            1.0.0, published from module `java`. hello_world, built with
+            an empty local Maven repository, answers all three README
+            requests with it.
+      - [x] octopus-live-engine 1.0.1, published from module
+            `java/redirect`: a POM that relocates the old name to
+            octopus-live-wire 1.0.0. Maven resolves it to the new artifact
+            and warns where it went. Don't publish the old name again.
 - [ ] The Java SDK's Temporal SDK and database drivers are compile-scope,
       so every user downloads all of them. Mark them `optional` once the
       classes that use them load only when configured.
