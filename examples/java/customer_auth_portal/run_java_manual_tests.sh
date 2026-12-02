@@ -30,7 +30,7 @@ check_server() {
     echo -e "${RED}❌ Error: Java Auth Portal server is not running on http://127.0.0.1:${PORT}${NC}"
     echo -e "Please start the server first:"
     echo -e "  export JAVA_HOME=\"/Library/Java/JavaVirtualMachines/jdk-22.jdk/Contents/Home\""
-    echo -e "  java -cp \"classes:../../java/target/octopus-live-engine-1.0.0.jar:...\" io.octopus.examples.authportal.CustomerAuthPortalApplication --port ${PORT}"
+    echo -e "  java -cp \"classes:../../java/target/octopus-live-wire-1.0.0.jar:...\" io.octopus.examples.authportal.CustomerAuthPortalApplication --port ${PORT}"
     exit 1
   fi
 }

@@ -28,7 +28,7 @@ Each SDK's README covers installing it, the hello world, the visualizer and who 
 | .NET 8+ | `dotnet add package OctopusLiveWire` | [dotnet/Octopus.LiveEngine/README.md](dotnet/Octopus.LiveEngine/README.md) |
 | Rust | `cargo add octopus_live_engine` | [rust/README.md](rust/README.md) |
 | Go 1.26+ | `go get github.com/martinkatamba/octopus_live_engine/go@latest` | [go/README.md](go/README.md) |
-| Java 17+ | Maven `io.github.martinkatamba:octopus-live-engine:1.0.0` | [java/README.md](java/README.md) |
+| Java 17+ | Maven `io.github.martinkatamba:octopus-live-wire:1.0.0` | [java/README.md](java/README.md) |
 
 ---
 

@@ -1,0 +1,91 @@
+<!--
+  The old name, io.github.martinkatamba:octopus-live-engine (1.0.0 on Maven
+  Central). It holds no code: this POM relocates it to octopus-live-wire, the
+  SDK's name, so Maven prints a warning that says where it went and resolves
+  the new artifact. Released once, by running the java workflow by hand with
+  `publish` and module `java/redirect`, after octopus-live-wire 1.0.0 is out.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.martinkatamba</groupId>
+    <artifactId>octopus-live-engine</artifactId>
+    <version>1.0.1</version>
+    <packaging>pom</packaging>
+
+    <name>OCTOPUS Live Engine (renamed to octopus-live-wire)</name>
+    <description>Renamed to io.github.martinkatamba:octopus-live-wire. This POM only points there.</description>
+    <url>https://github.com/martinkatamba/octopus_live_engine</url>
+
+    <licenses>
+        <license>
+            <name>MIT License</name>
+            <url>https://opensource.org/license/mit</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
+    <developers>
+        <developer>
+            <id>martinkatamba</id>
+            <name>Katamba Martin</name>
+            <url>https://github.com/martinkatamba</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <url>https://github.com/martinkatamba/octopus_live_engine</url>
+        <connection>scm:git:https://github.com/martinkatamba/octopus_live_engine.git</connection>
+        <developerConnection>scm:git:git@github.com:martinkatamba/octopus_live_engine.git</developerConnection>
+    </scm>
+
+    <distributionManagement>
+        <relocation>
+            <artifactId>octopus-live-wire</artifactId>
+            <version>1.0.0</version>
+            <message>octopus-live-engine is now io.github.martinkatamba:octopus-live-wire.</message>
+        </relocation>
+    </distributionManagement>
+
+    <profiles>
+        <!-- Signing and upload, as in ../pom.xml. A POM-only artifact needs no
+             sources or Javadoc jar. -->
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <configuration>
+                            <signer>bc</signer>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>false</autoPublish>
+                            <waitUntil>validated</waitUntil>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

@@ -19,7 +19,7 @@
     <dependencies>
         <dependency>
             <groupId>io.github.martinkatamba</groupId>
-            <artifactId>octopus-live-engine</artifactId>
+            <artifactId>octopus-live-wire</artifactId>
             <version>1.0.0</version>
         </dependency>
         <dependency>

@@ -14,12 +14,15 @@ Java 17 or later. Add the dependency:
 ```xml
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
-    <artifactId>octopus-live-engine</artifactId>
+    <artifactId>octopus-live-wire</artifactId>
     <version>1.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-engine:1.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:1.0.0")`.
+
+The same 1.0.0 was first published as `octopus-live-engine`; that name now
+points Maven to this one. The package is `io.octopus.live` under either name.
 
 ## Hello world
 
