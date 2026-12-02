@@ -386,7 +386,8 @@ Done so far is in done.md.
 
 - [ ] Benchmark native Go against a `purego` binding.
 - [ ] Record the decision. If Go stays native, gate it on the conformance suite.
-- [ ] Release the Go SDK as `go/v1.0.1` (prepared 2026-12-02). Fixes since
+- [x] Release the Go SDK as `go/v1.0.1` (released 2026-12-02, on
+      `8149e70`; the proxy serves it as `@latest`). Fixes since
       `go/v1.0.0` (2026-11-05), with no API change:
       - A repeated `job_id` answers with the first run's data, not just
         `{"job_id": ...}`.
@@ -396,13 +397,16 @@ Done so far is in done.md.
         as a parameter.
       - Package documentation for pkg.go.dev.
       `.github/workflows/go.yml` runs gofmt, go vet, the SDK's tests and
-      every example's tests. The module is in `go/`, so the tag carries
-      that prefix. By hand, on `main`:
+      every example's tests. The module is in `go/`, so a release tag
+      carries that prefix. To release, by hand, on `main` (with the new
+      version):
       ```sh
       git fetch origin && git tag go/v1.0.1 origin/main && git push origin go/v1.0.1
       GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.0.1
       ```
       The second line makes the proxy fetch it, so pkg.go.dev lists it.
+      Checked after the release: hello_world, outside the repo, gets
+      v1.0.1 from `go get …/go@latest` and answers as its README says.
 
 ## Phase 7: retire the duplicates
 
