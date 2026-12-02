@@ -223,7 +223,7 @@ func main() {
 
 		return map[string]interface{}{
 			"order_id":                orderID,
-			"fulfillment_id":         fmt.Sprintf("ful_%d", time.Now().UnixMilli()),
+			"fulfillment_id":          fmt.Sprintf("ful_%d", time.Now().UnixMilli()),
 			"status":                  "FULFILLED",
 			"order_total":             total,
 			"items_reserved_count":    itemsCount,

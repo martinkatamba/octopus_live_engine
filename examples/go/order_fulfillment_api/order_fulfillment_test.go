@@ -88,7 +88,7 @@ func setupTestEngine(t *testing.T) *octopus_live.OctopusLiveEngine {
 
 		return map[string]interface{}{
 			"order_id":                orderID,
-			"fulfillment_id":         "ful_test_123",
+			"fulfillment_id":          "ful_test_123",
 			"status":                  "FULFILLED",
 			"order_total":             total,
 			"items_reserved_count":    itemsCount,

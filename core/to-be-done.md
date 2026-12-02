@@ -386,6 +386,23 @@ Done so far is in done.md.
 
 - [ ] Benchmark native Go against a `purego` binding.
 - [ ] Record the decision. If Go stays native, gate it on the conformance suite.
+- [ ] Release the Go SDK as `go/v1.0.1` (prepared 2026-12-02). Fixes since
+      `go/v1.0.0` (2026-11-05), with no API change:
+      - A repeated `job_id` answers with the first run's data, not just
+        `{"job_id": ...}`.
+      - The Postgres, MySQL and SQL Server stores add the columns an older
+        database lacks, instead of failing every save.
+      - SQL Server works: `@pN` placeholders, and the list limit is bound
+        as a parameter.
+      - Package documentation for pkg.go.dev.
+      `.github/workflows/go.yml` runs gofmt, go vet, the SDK's tests and
+      every example's tests. The module is in `go/`, so the tag carries
+      that prefix. By hand, on `main`:
+      ```sh
+      git fetch origin && git tag go/v1.0.1 origin/main && git push origin go/v1.0.1
+      GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.0.1
+      ```
+      The second line makes the proxy fetch it, so pkg.go.dev lists it.
 
 ## Phase 7: retire the duplicates
 
