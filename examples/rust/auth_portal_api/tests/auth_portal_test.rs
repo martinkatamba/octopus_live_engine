@@ -32,7 +32,10 @@ fn test_visualizer_diagram_compilation_and_routes() {
         .iter()
         .filter_map(|r| match r {
             Value::String(s) => Some(s.clone()),
-            Value::Object(m) => m.get("route").and_then(|v: &Value| v.as_str()).map(|s| s.to_string()),
+            Value::Object(m) => m
+                .get("route")
+                .and_then(|v: &Value| v.as_str())
+                .map(|s| s.to_string()),
             _ => None,
         })
         .collect();
@@ -66,11 +69,15 @@ fn test_auth_and_discount_activities() {
         .expect("VerifyUserCredentials should succeed");
 
     assert_eq!(
-        login_res.get("authenticated").and_then(|v: &Value| v.as_bool()),
+        login_res
+            .get("authenticated")
+            .and_then(|v: &Value| v.as_bool()),
         Some(true)
     );
     assert_eq!(
-        login_res.get("customer_tier").and_then(|v: &Value| v.as_str()),
+        login_res
+            .get("customer_tier")
+            .and_then(|v: &Value| v.as_str()),
         Some("VIP")
     );
 
@@ -93,7 +100,10 @@ fn test_auth_and_discount_activities() {
         .activity_executor
         .execute_activity("IssueBearerToken", &login_res)
         .expect("IssueBearerToken should succeed");
-    let token = token_res.get("access_token").and_then(|v: &Value| v.as_str()).unwrap();
+    let token = token_res
+        .get("access_token")
+        .and_then(|v: &Value| v.as_str())
+        .unwrap();
     assert!(!token.is_empty());
     assert_eq!(
         token_res.get("token_type").and_then(|v: &Value| v.as_str()),
@@ -113,7 +123,9 @@ fn test_auth_and_discount_activities() {
         Some("sarah_vip")
     );
     assert_eq!(
-        prof_res.get("customer_tier").and_then(|v: &Value| v.as_str()),
+        prof_res
+            .get("customer_tier")
+            .and_then(|v: &Value| v.as_str()),
         Some("VIP")
     );
 

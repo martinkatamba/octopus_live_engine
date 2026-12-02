@@ -122,11 +122,7 @@ fn main() {
             "FetchTodos",
             move |_input: &ValueMap| -> Result<ValueMap, String> {
                 let guard = db.read().unwrap();
-                let items: Vec<Value> = guard
-                    .values()
-                    .cloned()
-                    .map(Value::Object)
-                    .collect();
+                let items: Vec<Value> = guard.values().cloned().map(Value::Object).collect();
                 let count = items.len() as i64;
                 Ok(vmap! {
                     "items" => Value::Array(items),
@@ -142,10 +138,7 @@ fn main() {
             "FindTodoById",
             move |input: &ValueMap| -> Result<ValueMap, String> {
                 let guard = db.read().unwrap();
-                let id = input
-                    .get("todo_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let id = input.get("todo_id").and_then(|v| v.as_str()).unwrap_or("");
                 let Some(item) = guard.get(id) else {
                     return Err(format!("todo with id '{}' not found", id));
                 };
@@ -162,10 +155,7 @@ fn main() {
             "UpdateTodo",
             move |input: &ValueMap| -> Result<ValueMap, String> {
                 let mut guard = db.write().unwrap();
-                let id = input
-                    .get("todo_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let id = input.get("todo_id").and_then(|v| v.as_str()).unwrap_or("");
                 let Some(item) = guard.get_mut(id) else {
                     return Err(format!("todo with id '{}' not found", id));
                 };
@@ -192,10 +182,7 @@ fn main() {
             "DeleteTodo",
             move |input: &ValueMap| -> Result<ValueMap, String> {
                 let mut guard = db.write().unwrap();
-                let id = input
-                    .get("todo_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let id = input.get("todo_id").and_then(|v| v.as_str()).unwrap_or("");
                 if guard.remove(id).is_none() {
                     return Err(format!("todo with id '{}' not found", id));
                 }
@@ -265,8 +252,10 @@ fn main() {
     );
     let created_job_id = create_resp.header("X-Job-ID");
 
-    let list_resp =
-        router.serve_http(octopus_live_engine::HttpRequest::new("GET", "/api/v1/todos"));
+    let list_resp = router.serve_http(octopus_live_engine::HttpRequest::new(
+        "GET",
+        "/api/v1/todos",
+    ));
     let list_job_id = list_resp.header("X-Job-ID");
 
     let fail_resp = router.serve_http(

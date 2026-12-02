@@ -1,0 +1,65 @@
+# The Rust SDK (rust/, the octopus_live_engine crate) and every Rust example
+# against this checkout (each example's Cargo.toml points at ../../../rust).
+# The ffi workflow tests the core and the C ABI, and conformance runs the shared
+# cases through the Rust engine; this covers the rest: rustfmt, clippy and the
+# SDK's own tests, and each example's tests. It also runs when the core
+# changes, since the SDK builds on it. Publishing to crates.io is by hand, in
+# order: octopus-live-core, octopus-live-ffi, then octopus_live_engine.
+name: rust
+
+on:
+  push:
+    branches: [main]
+    paths: ["rust/**", "examples/rust/**", "core/crates/octopus-core/**", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", "examples/rust/**", "core/crates/octopus-core/**", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: Clippy, with no warnings
+        # Pinned as in the ffi workflow, so a new Rust release can't fail CI
+        # with lints it adds. Move both together.
+        env:
+          CLIPPY_RUST: "1.100.0"
+        run: |
+          rustup toolchain install "$CLIPPY_RUST" --profile minimal --component clippy
+          cargo "+$CLIPPY_RUST" clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+
+  examples:
+    name: example (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example:
+          - auth_portal_api
+          - enterprise_settlement_api
+          - hello_world
+          - order_fulfillment_api
+          - todo_api
+    defaults:
+      run:
+        working-directory: examples/rust/${{ matrix.example }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/rust/${{ matrix.example }} -> target
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: Tests
+        run: cargo test
