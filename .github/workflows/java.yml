@@ -5,7 +5,9 @@
 # deployment waits until someone presses Publish. The `maven` environment
 # holds the secrets: CENTRAL_USERNAME and CENTRAL_PASSWORD (a Central Portal
 # user token), and MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE (an ASCII-armored
-# signing key whose public half is on a keyserver).
+# signing key whose public half is on a keyserver). `module` picks what is
+# published: java (the SDK, octopus-live-wire) or java/redirect (the old name,
+# octopus-live-engine, relocated to the SDK; released once).
 name: java
 
 on:
@@ -20,6 +22,11 @@ on:
         description: "Upload to Maven Central after the tests pass"
         type: boolean
         default: false
+      module:
+        description: "What to publish: java (the SDK) or java/redirect (the old name)"
+        type: choice
+        options: [java, java/redirect]
+        default: java
 
 jobs:
   test:
@@ -46,6 +53,9 @@ jobs:
       - name: hello_world compiles against this SDK
         working-directory: examples/java/hello_world
         run: mvn -B compile
+      - name: The old name's relocation POM builds
+        working-directory: java/redirect
+        run: mvn -B -P release -Dgpg.skip install
 
   publish:
     # Only when run by hand with `publish`, and only if every test passed.
@@ -66,19 +76,19 @@ jobs:
           server-password: CENTRAL_PASSWORD
       - name: Is this version new on Maven Central?
         # A version can't be replaced on Maven Central.
-        working-directory: java
+        working-directory: ${{ inputs.module }}
         run: |
           g=$(mvn -B -q help:evaluate -Dexpression=project.groupId -DforceStdout)
           a=$(mvn -B -q help:evaluate -Dexpression=project.artifactId -DforceStdout)
           v=$(mvn -B -q help:evaluate -Dexpression=project.version -DforceStdout)
           code=$(curl -s -o /dev/null -w '%{http_code}' "https://repo1.maven.org/maven2/${g//.//}/$a/$v/$a-$v.pom")
           if [ "$code" = 200 ]; then
-            echo "::error::$g:$a:$v is already on Maven Central. Bump <version> in java/pom.xml."
+            echo "::error::$g:$a:$v is already on Maven Central. Bump <version> in ${{ inputs.module }}/pom.xml."
             exit 1
           fi
           echo "$g:$a:$v is new on Maven Central"
       - name: Sign and upload
-        working-directory: java
+        working-directory: ${{ inputs.module }}
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
