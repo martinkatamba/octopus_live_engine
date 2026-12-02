@@ -19,13 +19,7 @@ Java 17 or later. Add the dependency:
 </dependency>
 ```
 
-Until 1.0.0 is on Maven Central, install it from a checkout of this
-repository first, once:
-
-```sh
-git clone https://github.com/martinkatamba/octopus_live_engine.git
-(cd octopus_live_engine/java && mvn -q -DskipTests install)
-```
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-engine:1.0.0")`.
 
 ## Hello world
 

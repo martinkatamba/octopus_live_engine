@@ -12,11 +12,9 @@ POST /api/v1/hello  {}                            → 400 {"detail": "Tell us yo
 
 ## Run it
 
-Java 17 or later, and Maven. The Java SDK isn't on Maven Central yet, so
-install it from this repository first, once:
+Java 17 or later, and Maven, which fetches the SDK from Maven Central:
 
 ```sh
-(cd ../../../java && mvn -q -DskipTests install)
 mvn -q compile exec:java
 ```
 
