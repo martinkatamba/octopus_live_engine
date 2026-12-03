@@ -431,7 +431,8 @@ Done so far is in done.md.
       other way round.
 - [ ] A release process: core version, `CONTRACT_VERSION` bumps, and binding
       version pins.
-- [ ] Publish the Rust crates (prepared 2026-12-02). crates.io has
+- [x] Publish the Rust crates (published 2026-12-03, all three from
+      `7b0357d`; docs.rs built each one). Before this, crates.io had
       `octopus-live-core` and `octopus-live-ffi` 0.1.0 and
       `octopus_live_engine` 1.0.0, all from `7aeeaf4` (2026-11-05):
       - `octopus-live-core` 0.2.0 and `octopus-live-ffi` 0.2.0. The C
@@ -459,6 +460,8 @@ Done so far is in done.md.
       cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
       cd ../rust && cargo publish
       ```
+      Pull `main` first: a checkout without #53 still says 0.1.0, and
+      cargo refuses it as already on crates.io (nothing is uploaded).
 
 ## The core: visualizer and saga gaps
 
