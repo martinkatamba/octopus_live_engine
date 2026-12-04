@@ -28,3 +28,14 @@ jobs:
         run: cargo build -p octopus-live-ffi
       - name: Tests
         run: dotnet test dotnet/Octopus.LiveEngine.Tests
+      - name: The examples build
+        # Linux only: the build doesn't depend on the platform. hello_world builds
+        # twice: on the OctopusLiveWire package from nuget.org, and on this SDK.
+        if: runner.os == 'Linux'
+        run: |
+          for p in examples/dotnet/*/*.csproj; do
+            echo "::group::$p"
+            dotnet build "$p" -nologo -v q || exit 1
+            echo "::endgroup::"
+          done
+          dotnet build examples/dotnet/hello_world -p:OctopusFromSource=true -nologo -v q
