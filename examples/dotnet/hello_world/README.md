@@ -23,10 +23,6 @@ package, which carries the engine's native core for Linux, macOS and Windows
 (x64, and arm64 on Linux and macOS). The server listens on port 8001 (`PORT`
 changes it).
 
-> With `OctopusLiveWire` 2.0.0, the last call answers 500 instead of 400:
-> 2.0.0 matches an `exceptions` entry by the exception's type name only. The
-> next release also matches the message, as the other SDKs do.
-
 ## Call it
 
 ```sh
