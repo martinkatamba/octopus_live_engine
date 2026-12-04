@@ -1,0 +1,804 @@
+# Blueprint reference
+
+Every key a blueprint YAML file can use: where it goes, what it does, and an
+example. The [directory](#directory) lists them all, A to Z.
+
+The behaviour described is the engine core's, which the Rust, .NET and Python
+SDKs run on. Go and Java have engines of their own; [Go and Java](#go-and-java)
+lists where they differ. The rules the SDKs are tested against are in
+[core/conformance/decisions.md](../core/conformance/decisions.md) (D1, D2, …).
+
+Keys are case-sensitive and written in `snake_case`. A key the engine doesn't
+know is ignored without a warning, so check the spelling. Several keys have
+**aliases**, other spellings with the same meaning. They're listed for reading
+older blueprints; write the main name.
+
+## Contents
+
+- [A blueprint at a glance](#a-blueprint-at-a-glance)
+- [Directory](#directory)
+- [Top level](#top-level)
+- [Routes (`api:`)](#routes-api)
+- [Steps](#steps)
+  - [What a step does, in order](#what-a-step-does-in-order)
+  - [Activities and data](#activities-and-data)
+  - [Branches](#branches)
+  - [Loops](#loops)
+  - [Timeouts, delays and retries](#timeouts-delays-and-retries)
+  - [Background steps and signals](#background-steps-and-signals)
+  - [Sagas: compensation and pivot](#sagas-compensation-and-pivot)
+  - [Ending early and jumping](#ending-early-and-jumping)
+- [Conditions](#conditions)
+- [Error mapping (`exceptions:`)](#error-mapping-exceptions)
+- [Global error handler](#global-error-handler)
+- [Middlewares](#middlewares)
+- [Masking](#masking)
+- [Persistence](#persistence)
+- [Refused keys](#refused-keys)
+- [Go and Java](#go-and-java)
+
+## A blueprint at a glance
+
+```yaml
+workflow_name: orders                 # the workflow's name; part of its built-in routes
+version: "1.0.0"
+description: "Takes orders and charges for them."
+compensation_mode: sync
+
+middlewares:                          # checks every request passes first
+  - name: ApiKeyAuthMiddleware
+    excludes: [/health]
+    config:
+      valid_keys: ["k-7f3a9c"]
+
+masking:                              # hidden in traces, history and the visualizer
+  fields: [card_number]
+
+api:                                  # the HTTP routes the workflow serves
+  - route: /api/v1/orders
+    method: POST
+    status_code: 201
+    steps:
+      - id: step_validate
+        activity: ValidateOrder
+        exceptions:                   # turn an error into an HTTP answer
+          - exception: out of stock
+            code: 409
+            message: "That item is sold out."
+
+      - id: step_charge
+        activity: ChargeCard
+        compensation: RefundCard      # undone if a later step fails
+        retry_policy:
+          max_attempts: 3
+
+      - id: step_route_by_size       # a branch
+        condition:
+          field: total
+          operator: greater_than
+          value: 1000
+          then_steps:
+            - id: step_manual_review
+              activity: FlagForReview
+
+      - id: step_reply
+        activity: BuildReceipt
+        is_output: true               # this step's output is the response
+
+      - id: step_email
+        activity: SendReceiptEmail
+        async: true                   # runs after the response is sent
+```
+
+The activities (`ValidateOrder`, `ChargeCard`, …) are functions you register
+in code under those names. Each one gets the job's data so far and returns a
+map, which is merged into the data for the steps after it.
+
+## Directory
+
+Every key, A to Z. *Where* is the level it belongs to: **top** (the file's
+root), **route** (an `api:` entry), **step**, **condition**, **loop**,
+**retry**, **exception** (an `exceptions:` entry), **middleware**, **handler**
+(the global error handler), **masking** or **persistence**.
+
+| Key | Where | What it does |
+|---|---|---|
+| [`activity`](#activities-and-data) | step | The registered function the step runs. An unregistered name fails the job. |
+| [`activity`](#error-mapping-exceptions) | exception, handler, middleware | A function to run when the error happens, or after the response. |
+| [`allowed_initiator_roles`](#refused-keys) | top | Refused by the core and Go; use a middleware. |
+| [`api`](#routes-api) | top | The HTTP routes the workflow serves. |
+| [`async`](#background-steps-and-signals) | step, exception, handler, middleware | Run in the background, without holding up the response. Alias: `is_async`. |
+| [`await_signal`](#background-steps-and-signals) | step | Pause the job until a signal with this name arrives. Alias: `human_step`. |
+| [`backoff_coefficient`](#timeouts-delays-and-retries) | retry | How much the wait grows after each attempt. Default 2. |
+| [`branching_step`](#branches) | step | A label marking the step as a branch. |
+| [`code`](#error-mapping-exceptions) | exception, handler | The HTTP status to answer with. Alias: `status_code`. |
+| [`compensate`](#sagas-compensation-and-pivot) | step | Stop here and undo the completed steps. Aliases: `rollback`, `trigger_compensation`. |
+| [`compensation`](#sagas-compensation-and-pivot) | step | The function that undoes this step if a later step fails. |
+| [`compensation_mode`](#top-level) | top | `sync` (default) or `async`: run compensations inline, or in the background. |
+| [`condition`](#conditions) | step | One test, or a `rule:` expression, that decides the branch. |
+| [`conditions`](#conditions) | step | A group of tests joined by `match: all` or `any`. |
+| [`config`](#middlewares) | middleware | The middleware's settings. |
+| [`continue_on_error`](#loops) | loop | Keep looping when an item fails. |
+| [`delay_seconds`](#timeouts-delays-and-retries) | step | Wait this long before the step runs. |
+| [`description`](#top-level) | top, route, step | Text for people; shown in the visualizer and API docs. |
+| [`dynamic_branching`](#refused-keys) | step | Refused by the core; use `condition`. |
+| [`else`, `else_steps`](#branches) | step, condition | Steps that run when the condition is false. |
+| [`enabled`](#masking) | masking | `false` turns this masking block off. |
+| [`error_handling`](#global-error-handler) | top | Holds `global_handler`. |
+| [`exception`](#error-mapping-exceptions) | exception | What the entry matches: an error type, or part of the message. Alias: `name`. |
+| [`exceptions`](#error-mapping-exceptions) | step, middleware | Map errors to HTTP answers. |
+| [`excludes`, `includes`](#middlewares) | middleware | Paths the middleware skips, or the only paths it checks. Aliases: `exclude`, `include`. |
+| [`field`](#conditions) | condition | The data path to test. Alias: `variable`. |
+| [`fields`](#masking) | masking | The fields to hide. Alias: `mask_fields`. |
+| [`for_each`](#loops) | step | Same as `loop`. |
+| [`global_exception_handler`](#global-error-handler) | top | Same as `error_handling.global_handler`. |
+| [`global_handler`](#global-error-handler) | top (under `error_handling`) | What to answer, and run, for an error nothing else matched. |
+| [`headers`](#error-mapping-exceptions) | exception, handler | Response headers to add to the error answer. |
+| [`id`](#activities-and-data) | step | The step's name, unique in the workflow. |
+| [`include_stack_trace`](#global-error-handler) | handler | Read, but the core doesn't act on it. |
+| [`initial_interval_ms`](#timeouts-delays-and-retries) | retry | The wait before the second attempt. Default 200. |
+| [`input`](#background-steps-and-signals) | step | The only fields a background step, or a paused job, keeps. |
+| [`input_model`, `output_model`](#routes-api) | route | Names of models you register in code, for validation and API docs. |
+| [`is_output`](#activities-and-data) | step | This step's output is the route's response. Alias: `output`. |
+| [`item_variable`](#loops) | loop | The name each item gets in the data. Default `item`. |
+| [`items`, `items_field`](#loops) | loop | The list to loop over, or the data field that holds it. |
+| [`jump_to`](#ending-early-and-jumping) | step | Continue at the step with this `id`. |
+| [`jump_to_step_index`](#ending-early-and-jumping) | step | Continue at this position in the step list. Alias: `rewind_to_step_index`. |
+| [`loop`](#loops) | step | Run the step's activity once per item of a list. |
+| [`mask_fields`](#masking) | top (under `telemetry`), step | A list of fields to hide. |
+| [`mask_value`](#masking) | masking | What hidden values are replaced with. Default `********`. Alias: `mask`. |
+| [`masking`](#masking) | top, step | Fields to hide everywhere the engine records or shows a job. |
+| [`match`](#conditions) | conditions | `all` (default) or `any`. |
+| [`max_attempts`](#timeouts-delays-and-retries) | retry | How many times to try the activity. Default 1. |
+| [`max_iterations`](#loops) | loop | At most this many items. Default 100. |
+| [`maximum_interval_ms`](#timeouts-delays-and-retries) | retry | The longest wait between attempts. |
+| [`message`](#error-mapping-exceptions) | exception, handler | The error text the caller gets. Alias: `detail`. |
+| [`metadata`](#top-level) | top | Free-form data for you; the engine keeps it but doesn't use it. |
+| [`method`](#routes-api) | route | The HTTP method. |
+| [`middlewares`](#middlewares) | top | Checks every request goes through before its steps. |
+| [`mode`](#top-level) | top | `sync` or `hybrid`; a label the visualizer and `/health` show. |
+| [`name`](#middlewares) | middleware | A built-in middleware, or one you register in code. |
+| [`namespace`](#top-level) | top | A label for grouping workflows. |
+| [`operator`](#conditions) | condition | How to compare: `equals`, `greater_than`, `in`, … |
+| [`persistence`](#persistence) | top | Where jobs are stored, and the Temporal connection. |
+| [`pivot`](#sagas-compensation-and-pivot) | step | Past this step, earlier steps are no longer undone. |
+| [`reason`](#ending-early-and-jumping) | step | The message for `settle`, `terminate` or `compensate`. |
+| [`redaction`](#masking) | top | Same as `masking`. |
+| [`retry_policy`](#timeouts-delays-and-retries) | step | Try the activity again when it fails. |
+| [`route`](#routes-api) | route | The path the route answers on. |
+| [`rule`](#conditions) | condition | An expression such as `total > 100 and not vip`. |
+| [`settle`](#ending-early-and-jumping) | step | End the job here, successfully. Alias: `terminate`. |
+| [`status_code`](#routes-api) | route | The HTTP status of a successful answer. |
+| [`steps`](#steps) | top, route | The steps to run, in order. |
+| [`summary`, `tags`](#routes-api) | route | API docs (`/docs`) text and grouping. |
+| [`telemetry`](#masking) | top | Holds `masking` and `mask_fields`. |
+| [`then`, `then_steps`](#branches) | step, condition | Steps that run when the condition holds. |
+| [`timeout_seconds`](#timeouts-delays-and-retries) | step | The longest one attempt may take; for `await_signal`, how long to wait. |
+| [`type`](#middlewares) | middleware | `pre-request` (default) or `post-request`. |
+| [`value`](#conditions) | condition | What the field is compared with. |
+| [`version`](#top-level) | top | The workflow's version; part of its built-in routes. |
+| [`workflow_name`](#top-level) | top | The workflow's name. Required. |
+
+## Top level
+
+```yaml
+workflow_name: orders
+version: "1.0.0"
+namespace: shop
+description: "Takes orders and charges for them."
+mode: sync
+compensation_mode: sync
+metadata:
+  owner: payments-team
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `workflow_name` | string | — | The workflow's name. Required. Calls, the visualizer (`?domain=`) and the built-in routes use it. |
+| `version` | string | `1.0.0` | Part of the built-in routes: `/api/v<version>/<workflow_name>/execute` and the others. `1.0.0` and `v1.0.0` give the same routes. Quote it, so YAML doesn't read `1.0` as a number. |
+| `namespace` | string | — | A label; the visualizer shows it. |
+| `description` | string | — | Shown in the visualizer. |
+| `mode` | string | — | `sync` or `hybrid`. A label that the visualizer and `/health` show. Temporal is turned on by [`persistence.temporal`](#persistence), not by this key; set both together (D13). |
+| `compensation_mode` | string | `sync` | `sync`: compensations run inside the request, and their output is merged into the job's data (D4). `async`: they're handed to the background dispatcher (Temporal in hybrid mode), and the request doesn't wait. |
+| `metadata` | map | — | Anything you like. The engine keeps it with the blueprint but doesn't read it. |
+| `api` | list | — | The workflow's HTTP routes. See [Routes](#routes-api). |
+| `steps` | list | — | Steps for the built-in `/execute` and `/initiate` routes. A workflow with only `api:` routes can leave this out. See [Steps](#steps). |
+| `middlewares` | list | — | See [Middlewares](#middlewares). |
+| `masking`, `telemetry`, `redaction` | map | — | See [Masking](#masking). |
+| `error_handling`, `global_exception_handler` | map | — | See [Global error handler](#global-error-handler). |
+| `persistence` | map | — | See [Persistence](#persistence). |
+
+## Routes (`api:`)
+
+Each entry is one HTTP route with its own steps.
+
+```yaml
+api:
+  - route: /api/v1/orders/{order_id}
+    method: GET
+    status_code: 200
+    summary: "Look up an order"
+    description: "Returns the order and its shipping status."
+    tags: ["Orders"]
+    output_model: OrderView
+    steps:
+      - id: step_load
+        activity: LoadOrder
+        is_output: true
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `route` | string | — | The path. A path that doesn't start with `/api/` is put under the workflow's prefix: `orders/{id}` in workflow `shop` version `1.0.0` becomes `/api/v1.0.0/shop/orders/{id}`. |
+| `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
+| `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
+| `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. |
+| `steps` | list | — | The steps the route runs. See [Steps](#steps). |
+
+The response is the output of the step marked [`is_output`](#activities-and-data).
+Every response carries the job's ID in the `X-Job-ID` header.
+
+## Steps
+
+```yaml
+steps:
+  - id: step_charge
+    description: "Charge the customer's card."
+    activity: ChargeCard
+    timeout_seconds: 10
+    retry_policy:
+      max_attempts: 3
+    compensation: RefundCard
+```
+
+### What a step does, in order
+
+A step can combine several keys. The engine checks them in this order:
+
+1. [`await_signal`](#background-steps-and-signals): pause the job. Nothing else on the step runs.
+2. [`delay_seconds`](#timeouts-delays-and-retries): wait.
+3. [`settle` / `terminate`](#ending-early-and-jumping): end the job, successfully.
+4. [`compensate` / `rollback`](#sagas-compensation-and-pivot): end the job and undo the completed steps.
+5. [`condition` / `conditions`](#conditions): decide the branch. A false condition skips the step's own work (D1).
+6. [`loop`](#loops), or else [`activity`](#activities-and-data) (in the background with [`async`](#background-steps-and-signals)).
+7. The chosen branch's steps, which see the step's output (D21).
+8. [`pivot`](#sagas-compensation-and-pivot).
+9. [`jump_to` / `jump_to_step_index`](#ending-early-and-jumping).
+
+So a step with `settle: true` and an `activity` ends the job without running
+the activity.
+
+### Activities and data
+
+| Key | Type | Meaning |
+|---|---|---|
+| `id` | string | The step's name. Keep it unique in the workflow: traces, the visualizer, `jump_to` and error messages use it. |
+| `description` | string | Shown in the visualizer. |
+| `activity` | string | The name of a function registered in code. It gets the job's data so far, and the map it returns is merged into the data. An activity name nobody registered fails the step. |
+| `is_output` | bool | The step's output is the route's response. Alias: `output`. |
+
+**What a route answers with.** The output of the last step that ran with
+`is_output: true`. If no step has it, the route answers with the **first**
+completed step's output, not the last one. Mark the step you mean. If no step
+ran an activity, the answer is the job's data.
+
+### Branches
+
+A step with a condition picks a branch: `then_steps` when the condition holds,
+`else_steps` when it doesn't. The branch's steps run right after the step, then
+the job carries on with the step after it.
+
+```yaml
+- id: step_pick_greeting
+  condition:
+    field: vip
+    operator: equals
+    value: true
+    then_steps:
+      - id: step_vip_greeting
+        activity: VipGreeting
+    else_steps:
+      - id: step_greeting
+        activity: Greeting
+```
+
+| Key | Where | Meaning |
+|---|---|---|
+| `then_steps`, `else_steps` | step, or inside `condition` | The branches. Aliases on the step: `then`, `else`. |
+| `branching_step` | step | A label marking the step as a branch. It doesn't decide anything itself: with no condition, the `then` branch runs. |
+
+A step with **both an activity and a condition** runs its activity only when
+the condition holds (D1). When it holds, the activity runs first, then the
+`then` branch, which sees the activity's output (D21). When it doesn't, the
+activity is skipped and the `else` branch runs.
+
+The visualizer records each decision as a `condition` trace, with the fields
+the condition read and the branch it took (D20).
+
+For how to write the condition itself, see [Conditions](#conditions).
+
+### Loops
+
+`loop` (or `for_each`) runs the step's activity once per item of a list.
+
+```yaml
+- id: step_reserve_each
+  activity: ReserveItem
+  loop:
+    items_field: line_items      # the list is in the job's data
+    item_variable: line          # each call sees it as `line`
+    max_iterations: 50
+    continue_on_error: true
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `items_field` | string | — | The data field holding the list. `items` given as a string means the same. |
+| `items` | list | — | A fixed list to loop over, written in the blueprint. |
+| `item_variable` | string | `item` | The name each item gets in the activity's input. The input also has `_item` (the item) and `_index` (from 0). |
+| `max_iterations` | number | 100 | At most this many items; the rest are left out. |
+| `continue_on_error` | bool | false | When an item fails, record it and go on. Without it, the first failure fails the step. |
+
+The step's trace output has `iterations`, `results` (each item's output, in
+order) and `failures` (`item <i>: <error>`), as empty lists when there's
+nothing to report. With `continue_on_error`, a failed item's result is
+`{"_error": ..., "_index": ...}` (D19).
+
+### Timeouts, delays and retries
+
+```yaml
+- id: step_call_bank
+  activity: CallBank
+  timeout_seconds: 5
+  delay_seconds: 0.5
+  retry_policy:
+    max_attempts: 4
+    initial_interval_ms: 200
+    backoff_coefficient: 2
+    maximum_interval_ms: 2000
+```
+
+| Key | Where | Default | Meaning |
+|---|---|---|---|
+| `timeout_seconds` | step | no limit | The longest one attempt of the activity may take. Past it, the attempt fails with `ActivityTimeout` (504) (D17). |
+| `delay_seconds` | step | 0 | Wait this long, in seconds (fractions allowed), before the step runs. |
+| `max_attempts` | retry | 1 | Attempts in all, the first one included. |
+| `initial_interval_ms` | retry | 200 | The wait before the second attempt, in milliseconds. |
+| `backoff_coefficient` | retry | 2 | Each wait is the previous one times this (at least 1). |
+| `maximum_interval_ms` | retry | no cap | The longest wait between attempts. |
+
+An error with a 4xx status (a validation error, say) isn't retried; any other
+failure is, until the attempts run out. The step's trace records the number
+of attempts.
+
+### Background steps and signals
+
+```yaml
+- id: step_email
+  activity: SendReceiptEmail
+  async: true
+  input: [email, order_id]
+
+- id: step_wait_for_approval
+  await_signal: manager_approval
+  timeout_seconds: 86400
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `async` | bool | Run the activity in the background; the job doesn't wait for it. In hybrid mode it goes to Temporal. The stored job records `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error (D7). Alias: `is_async`. |
+| `input` | list | The only data fields (plus `job_id`) a background step gets. Without it, the step gets all the data except [masked](#masking) fields. On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
+| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. |
+| `timeout_seconds` | number | On an `await_signal` step: how long to wait. When it passes, the job resumes with `signal.timed_out: true`. |
+
+### Sagas: compensation and pivot
+
+```yaml
+- id: step_reserve
+  activity: ReserveStock
+  compensation: ReleaseStock
+
+- id: step_charge
+  activity: ChargeCard
+  compensation: RefundCard
+
+- id: step_ship
+  activity: CreateShipment
+  pivot: true              # once shipped, don't undo the steps before it
+
+- id: step_cancel_if_flagged
+  condition:
+    field: fraud_flag
+    operator: is_true
+    then_steps:
+      - id: step_rollback
+        compensate: true
+        reason: "Order flagged as fraud"
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `compensation` | string | The function that undoes this step. It gets the job's data as it was when the step completed. |
+| `pivot` | bool | Once this step has run, the steps before it are no longer compensated if a later step fails (D9). |
+| `compensate` | bool | Stop here: compensate the completed steps and end the job as `ROLLED_BACK`, with `reason` as its error. Aliases: `rollback`, `trigger_compensation`. |
+
+When a step fails, the steps that completed before it are compensated, newest
+first. The failed step's own compensation doesn't run: an activity that fails
+partway cleans up after itself (D10). A compensation's output is merged into
+the job's data, so the final state shows what was undone (D4).
+[`compensation_mode`](#top-level) decides whether compensations run inline or
+in the background.
+
+### Ending early and jumping
+
+| Key | Type | Meaning |
+|---|---|---|
+| `settle` | bool | End the job here as `COMPLETED`. The step's trace output is `{settled: true, reason}`. Alias: `terminate`. |
+| `reason` | string | The message for `settle` (default "Workflow settled gracefully") or `compensate`. |
+| `jump_to` | string | After this step, continue at the step with this `id`. Earlier ids are allowed, which makes a loop, so make sure a condition ends it. |
+| `jump_to_step_index` | number | After this step, continue at this position (from 0) in the current step list. Alias: `rewind_to_step_index`. A position past the end is ignored. |
+
+```yaml
+- id: step_check_stock
+  activity: CheckStock
+- id: step_nothing_to_do
+  condition:
+    field: in_stock
+    operator: is_false
+    then_steps:
+      - id: step_stop
+        settle: true
+        reason: "Nothing in stock; no order placed"
+```
+
+## Conditions
+
+A step's condition can take three forms.
+
+**One test**, under `condition`:
+
+```yaml
+condition:
+  field: order.total          # a path into the job's data
+  operator: greater_than
+  value: 1000
+  then_steps: [...]
+  else_steps: [...]
+```
+
+**A group**, under `conditions`: `match: all` holds when every test does,
+`match: any` when at least one does.
+
+```yaml
+conditions:
+  match: all
+  conditions:
+    - field: order_total
+      operator: greater_than
+      value: 1000
+    - field: customer_tier
+      operator: equals
+      value: VIP
+then: [...]
+else: [...]
+```
+
+**An expression**, under `condition.rule`:
+
+```yaml
+condition:
+  rule: "is_admin == true or (security_level >= 5 and not locked)"
+  then_steps: [...]
+```
+
+| Key | Meaning |
+|---|---|
+| `field` | The path to test. Dots go into maps and `[n]` into lists: `order.items[0].sku`. A missing field is null. Alias: `variable`. |
+| `operator` | One of the operators below. An operator the engine doesn't know is false. |
+| `value` | What to compare with. Not needed for `is_null`, `is_true` and the like. |
+| `match` | In a group: `all` (default) or `any`. |
+| `rule` | An expression; see below. A rule that doesn't parse is refused when the blueprint loads (D2). |
+
+### Operators
+
+Operator names are case-insensitive. The short forms are aliases (D3).
+
+| Operator | Aliases | True when the field… |
+|---|---|---|
+| `equals` | `eq`, `==`, `equal` | equals `value`. Numbers compare as numbers, even written as text: `"10"` equals `10.0`. |
+| `not_equals` | `ne`, `neq`, `!=`, `not_equal` | doesn't equal `value`. |
+| `greater_than` | `gt`, `>` | is greater. Numbers compare as numbers; anything else compares as text. |
+| `greater_than_or_equal` | `greater_or_equal`, `gte`, `>=` | is greater or equal. |
+| `less_than` | `lt`, `<` | is less. |
+| `less_than_or_equal` | `less_or_equal`, `lte`, `<=` | is less or equal. |
+| `in` | | is one of `value`: a list, or text with commas (`"DE, FR"`). |
+| `not_in` | | is none of them. |
+| `contains` | | contains `value`: a list holding it, or text with it inside. |
+| `starts_with`, `ends_with` | | is text starting or ending with `value`. |
+| `is_null` | `is_none`, `null`, `none` | is missing, null or empty text. |
+| `is_not_null` | `exists`, `not_null`, `is_not_none`, `not_none` | has a value. |
+| `is_true`, `is_false` | `true`, `false` | is true or false. `"yes"`, `"1"`, `"no"` and `"0"` count too. |
+| `regex_match` | `regex`, `matches`, `matches_regex`, `pattern`, `=~` | matches the regular expression in `value` (RE2 syntax, like Go's). |
+| `not_matches` | `not_regex`, `!~` | doesn't match it, or is missing. |
+| `is_business_day` | `is_weekday` | is a date on a Monday to Friday. A missing field, `now` or `today` means today. With `value: false`, true on a weekend instead. |
+| `older_than_days` | `days_older_than`, `age_greater_than_days` | is a date at least `value` days ago. |
+
+### Rule expressions
+
+A `rule:` combines comparisons:
+
+- comparisons: `==`, `!=`, `<`, `<=`, `>`, `>=`;
+- `and`, `or` and `not` (also `&&`, `||`, `!`), with parentheses;
+- field paths, as for `field`: `applicant.score`, `items[0].qty`;
+- values: numbers, `'text'` or `"text"`, `true`, `false` and `null`;
+- a path on its own tests that the field is truthy: `rule: "vip and not blocked"`.
+
+`and` binds tighter than `or`.
+
+## Error mapping (`exceptions:`)
+
+An `exceptions:` list on a step or a middleware turns an error into an HTTP
+answer, and can run a function when it happens.
+
+```yaml
+- id: step_check_name
+  activity: CheckName
+  exceptions:
+    - exception: name is required        # part of the error message
+      code: 400
+      message: 'Tell us your name: send {"name": "..."}'
+    - exception: PaymentDeclined         # an error type
+      code: 402
+      message: "Your card was declined."
+      activity: LogDecline
+      async: true
+      headers:
+        Retry-After: "60"
+```
+
+| Key | Meaning |
+|---|---|
+| `exception` | What to match: an error type name (case-insensitive), or text that appears anywhere in the error's message (D8). An error also matches an entry naming one of its base types (D14). Alias: `name`. |
+| `code` | The HTTP status to answer with. Alias: `status_code`. |
+| `message` | The text the caller gets, in place of the error's own. Alias: `detail`. |
+| `activity` | A function to run when the entry matches. Alias: `handler_activity`. |
+| `async` | Run that function in the background. Aliases: `is_async`, `fire_and_forget`. |
+| `headers` | Headers to add to the error answer. |
+
+The error answer's body is
+`{"error": "<type>", "detail": "<message>", "status_code": <code>}`, with
+`details` when the error carries any.
+
+**Which entry wins.** For a failed step, the engine tries, in order:
+
+1. the failed step's own `exceptions`;
+2. each middleware's `exceptions`, in the order the middlewares are listed;
+3. a middleware entry whose `exception` is `*`, `exception` or `error` (a catch-all);
+4. the [global error handler](#global-error-handler).
+
+The first match wins. With no match, the answer is a 500 with the error's own
+message.
+
+## Global error handler
+
+What to answer, and what to run, when an error matches no `exceptions` entry.
+
+```yaml
+error_handling:
+  global_handler:
+    activity: ReportIncident
+    code: 500
+    message: "Something went wrong. We've been told."
+    async: true
+    headers:
+      X-Incident: "logged"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `activity` | — | The function to run. Required: without it the handler is ignored. |
+| `code` | 500 | The HTTP status. |
+| `message` | — | The text the caller gets. |
+| `async` | false | Run the function in the background. Alias: `is_async`. |
+| `headers` | — | Headers to add to the answer. |
+| `include_stack_trace` | false | Read, but the core doesn't act on it. |
+
+`global_exception_handler:` at the top level is the same block without the
+`error_handling:` wrapper. When both are set, `error_handling.global_handler`
+wins. The SDKs also have a call to set it from code
+(`set_global_exception_handler` and its equivalents).
+
+## Middlewares
+
+Middlewares check each request before its steps run: authentication, rate
+limits, validation and so on. They run in the order listed. A middleware that
+refuses a request answers it with an error, and no steps run.
+
+```yaml
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    excludes: [/api/v1/login, /docs, /openapi.json]
+    exceptions:
+      - exception: UserNotAuthenticated
+        code: 401
+        message: "Log in first."
+    config:
+      jwt_secret: "change-me"
+
+  - name: RateLimitMiddleware
+    includes: [/api/v1/orders*]
+    limit: 100                 # settings may also sit beside `name`
+    window_seconds: 60
+
+  - CorrelationIdMiddleware     # a bare name uses the defaults
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | — | A [built-in middleware](#built-in-middlewares), or one you register in code under this name. An unknown name is ignored, so check the spelling. |
+| `type` | `pre-request` | `pre-request` runs before the steps. `post-request` with an `activity`, and no built-in `name`, runs that function after each response. |
+| `activity` | — | For `post-request` and `ResponseAuditMiddleware`: the function to run. |
+| `async` | false | Run that function in the background. Alias: `is_async`. |
+| `excludes` | — | Paths this middleware skips. Alias: `exclude`. |
+| `includes` | — | If set, the only paths this middleware checks. Alias: `include`. |
+| `exceptions` | — | [Error mapping](#error-mapping-exceptions) for the errors this middleware raises, and for step errors (see "Which entry wins"). |
+| `config` | — | The middleware's settings. Any other key on the entry is a setting too, so `limit: 100` beside `name` works like `config: {limit: 100}`. |
+
+**Paths** in `excludes` and `includes`: an exact path (a trailing `/` doesn't
+matter), or a pattern with `*` (any characters) and `?` (one character), such
+as `/visualizer*`. `/health*`, `/favicon.ico`, `/favicon.png` and `/robots.txt`
+are never checked.
+
+The engine doesn't expand `${...}` variables in a blueprint. Read secrets from
+the environment where the middleware allows it (as `jwt_secret` does), or
+register the middleware in code.
+
+### Built-in middlewares
+
+Names are case-insensitive, and `_` and `-` are ignored, so
+`rate_limit`, `RateLimit` and `RateLimitMiddleware` are the same middleware.
+
+| Name (aliases) | Settings (default) |
+|---|---|
+| `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. |
+| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `valid_keys` or `api_keys`: the accepted keys. With none, it refuses every request. `header_name` (`X-API-Key`). |
+| `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the token's `roles` or `role` claim, or else from the `roles_header` header (`X-User-Roles`, comma-separated). |
+| `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
+| `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
+| `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). |
+| `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`). |
+| `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
+| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. |
+
+## Masking
+
+Fields named here are replaced with `mask_value` everywhere the engine records
+or shows a job: the state `/execute` returns, stored jobs, step traces, history,
+live events, the visualizer and error answers (D5). Activities still get the
+real values, and so does the response of a declared `api:` route, so a login
+route can return the token it issues.
+
+```yaml
+masking:
+  fields: [password, card_number, access_token]
+  mask_value: "****"
+
+# Equivalent forms:
+masking: [password, card_number]          # a plain list
+redaction:
+  fields: [password]
+telemetry:
+  mask_fields: [password]
+  masking:
+    fields: [card_number]
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `fields` | — | The field names to hide, at any depth, case-insensitive. Alias: `mask_fields`. |
+| `mask_value` | `********` | What a hidden value becomes. Alias: `mask`. |
+| `enabled` | true | `false` turns this block off. |
+
+`masking`, `telemetry.masking`, `telemetry.mask_fields` and `redaction` all add
+to the same list. A step can have `masking` or `mask_fields` of its own: those
+fields are hidden in every job of the workflow too, not only in that step.
+When several blocks set `mask_value`, the engine reads them in the order
+`masking`, `telemetry.masking`, `redaction`, and the last one wins. A step's own
+`mask_value` applies to that step's trace.
+
+## Persistence
+
+Where the workflow's jobs are stored, and the Temporal connection for hybrid
+mode. Without it, jobs are kept in memory.
+
+```yaml
+persistence:
+  store: postgres
+  dsn: "postgres://app@db:5432/octopus?sslmode=verify-full"
+  pool_size: 10
+
+# Redis, with retention:
+persistence:
+  store: redis
+  url: redis://cache:6379
+  prefix: "orders:jobs"
+  retention:
+    success_ttl_seconds: 3600
+    failure_ttl_seconds: 604800
+
+# Hybrid mode:
+mode: hybrid
+persistence:
+  store: sqlite
+  path: data/orders.db
+  temporal:
+    host: localhost:7233
+    namespace: default
+    task_queue: orders
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `store` | memory | `postgres` (`postgresql`, `pgsql`), `mysql` (`mariadb`), `sqlserver` (`mssql`, `tsql`), `sqlite` (`sqlite3`), `redis` (`redis_cluster`), `duckdb` (`duck`, only in builds with the `duckdb` feature), or `inmemory`. Alias: `type`. |
+| `dsn` | see below | The connection string. Aliases: `url`, `connection_string`. Without it, the store reads `POSTGRES_DSN`, `MYSQL_DSN`, `SQLSERVER_DSN` (or `MSSQL_DSN`) or `REDIS_URL` from the environment. TLS settings go in the DSN, such as Postgres's `sslmode` and `sslrootcert`. |
+| `pool_size` | built-in default | Connections in the pool, for the SQL stores. |
+| `path` | `data/octopus_state.sqlite` | For `sqlite` (also `sqlite_path`, `db_path`, or `SQLITE_PATH`). For `duckdb`: `data/octopus_traces.duckdb` (also `duckdb_path`, `db_path`, or `DUCKDB_PATH`). |
+| `prefix` | `octopus:live` | For `redis`: the key prefix. |
+| `retention` | | For `redis`: how long jobs are kept, in seconds: `success_ttl_seconds` (3600), `failure_ttl_seconds` (7 days), `running_ttl_seconds` (2 hours). |
+| `temporal` | | `host`, `namespace` (`default`) and `task_queue`: background steps go to this Temporal server (D13). Needs a build with Temporal support. |
+
+If the store can't be reached, or a SQL store has no DSN, the engine logs a
+warning and keeps jobs in memory. A store the host sets in code wins over the
+blueprint's.
+
+## Refused keys
+
+The core refuses these when the blueprint loads, so they can't be silently
+ignored:
+
+| Key | Use instead |
+|---|---|
+| `allowed_initiator_roles` (top) | An auth middleware, such as `RoleAuthorizationMiddleware`. |
+| `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
+| `await_signal` together with `async` (step) | One or the other. |
+
+## Go and Java
+
+The Rust, .NET and Python SDKs run on the core, and behave as this page says.
+(The Python SDK falls back to its own engine on a platform without a core
+wheel.) Go and Java have engines of their own.
+
+**Go** passes the same conformance cases as the core, and reads the same keys,
+with these differences:
+
+- It reads the main key names and only some aliases. Use the main names.
+- `api:` may also be a map with an `endpoints:` or `routes:` list, or a single
+  route.
+- It refuses `allowed_initiator_roles` too.
+- `store: sqlite` keeps jobs in memory; Go has no SQLite store yet.
+
+**Java** isn't in the conformance suite yet, and reads fewer keys. It ignores:
+
+- `retry_policy`, so each activity runs once;
+- `pivot`;
+- `input`;
+- `await_signal` (`human_step` is read);
+- `then` and `else` (use `then_steps` and `else_steps`);
+- a loop's `continue_on_error`;
+- `settle`, `rollback` and `trigger_compensation` (use `terminate` and
+  `compensate`).
+
+Also:
+
+- A step with no `timeout_seconds` gets 30 seconds in Java; elsewhere there's no
+  limit.
+- `dynamic_branching` is ignored, not refused.
+- `allowed_initiator_roles` is honoured: a call must carry one of the roles
+  in its `X-User-Roles` (or `X-Initiator-Role`) header. The caller sets that
+  header, so this isn't authentication. Use an auth middleware as well.
+- `store: sqlite` keeps jobs in memory.
+
+The README's
+[differences between the SDKs](../README.md#differences-between-the-sdks)
+covers differences outside blueprints, such as job IDs and routes.

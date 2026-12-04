@@ -89,6 +89,9 @@ screenshots.
 
 ![A job's path through the hello_world route, in the visualizer](examples/python/hello_world/screenshots/02_vip_job.png)
 
+Every key a blueprint can use, with what it does and an example, is in the
+[blueprint reference](docs/blueprint-reference.md).
+
 ---
 
 ## Calling a workflow

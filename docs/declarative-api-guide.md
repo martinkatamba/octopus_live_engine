@@ -13,7 +13,7 @@ Instead of writing boilerplate controllers, route bindings, and trace handlers, 
 
 ## 1. Declarative YAML Schema
 
-A single workflow blueprint can declare multiple API endpoints with dedicated step pipelines:
+A single workflow blueprint can declare multiple API endpoints with dedicated step pipelines. The [blueprint reference](blueprint-reference.md) lists every key a blueprint can use.
 
 ```yaml
 workflow_name: checkout_tax_calculator
