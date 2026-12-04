@@ -1,9 +1,9 @@
 <!--
   Installs the OctopusLiveWire package as a user would and runs the README's
-  example on it. It references the package, not the project, so restore it from
+  hello world on it. It references the package, not the project, so restore it from
   the folder `dotnet pack` wrote:
 
-    dotnet run -p:OctopusLiveWireVersion=2.0.0 -p:RestoreAdditionalProjectSources=<folder>
+    dotnet run -p:OctopusLiveWireVersion=2.0.1 -p:RestoreAdditionalProjectSources=<folder>
 
   The ffi workflow runs it on every platform the package carries the core for.
 -->

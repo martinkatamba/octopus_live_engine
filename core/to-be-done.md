@@ -330,6 +330,23 @@ Done so far is in done.md.
         their libraries if anyone needs them (see below).
   - [x] Publish 2.0.0, the release without the .NET engine (2026-11-29):
         on nuget.org from `bc85077`.
+  - [ ] Publish 2.0.1 (prepared 2026-12-03). No API change; the C contract
+        is still version 1. Since 2.0.0:
+        - An `exceptions` entry on a route also matches a substring of the
+          error's message, as in the other SDKs (hello_world's `{}` call
+          answers 400, not 500).
+        - The Postgres, MySQL and SQL Server stores add the columns an older
+          database lacks, instead of failing every save.
+        - The core library is core 0.2.0's: a repeated `job_id` answers
+          with the first run's data, Postgres and SQL Server calls time
+          out, and a failed job says how it failed.
+        - The package's README is the hello world, with screenshots.
+        - The `nuget-check` jobs run that hello world from the package,
+          including the 400; the `dotnet` workflow builds every example.
+
+        By hand, after merging: run `ffi` on `main` with `publish`, then
+        approve the `nuget` deployment. Afterwards, drop the 2.0.0 note
+        from `examples/dotnet/hello_world/README.md`.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
