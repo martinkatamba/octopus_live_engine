@@ -376,8 +376,12 @@ Done so far is in done.md.
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment. The 2.0.0 note in
         `examples/dotnet/hello_world/README.md` is gone.
-  - [ ] Publish 2.0.2 and `octopus-live-ffi` 0.2.1 (prepared 2026-12-05):
-        no event callback after `octopus_unsubscribe` returns.
+  - [x] Publish 2.0.2 and `octopus-live-ffi` 0.2.1 (published 2026-12-05,
+        both from `d7cf2f2`): no event callback after `octopus_unsubscribe`
+        returns. Checked after the release: `PackageCheck`, outside the
+        repo with an empty package cache, runs the hello world on 2.0.2 from
+        nuget.org (200, 200, and `{}` with a 400; the visualizer answers),
+        and docs.rs built 0.2.1.
         - The bug: the C ABI's delivery thread kept calling the host's
           event callback with events already queued after
           `octopus_unsubscribe` (or `octopus_engine_free`) returned, and
@@ -400,9 +404,8 @@ Done so far is in done.md.
           didn't change and stays 0.2.0, as does the Rust SDK, which
           doesn't use the C ABI. Python's binding doesn't either.
 
-        By hand, after merging: run `ffi` on `main` with `publish` and
-        approve the `nuget` deployment; then, from an up-to-date `main`,
-        `cargo publish -p octopus-live-ffi` in `core/`.
+        Published by `ffi` with `publish` on `main` (the `nuget`
+        deployment), and `cargo publish -p octopus-live-ffi` in `core/`.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
@@ -459,7 +462,8 @@ Done so far is in done.md.
       uses it runs, so a blueprint that needs a missing one fails to load
       naming the coordinates to add; the cache middleware caches in memory
       instead. CI runs hello_world, which adds none of them.
-- [ ] Publish `octopus-live-wire` 2.0.0 (prepared 2026-12-05). Nothing in
+- [x] Publish `octopus-live-wire` 2.0.0 (published 2026-12-05 from
+      `d7cf2f2`; on Maven Central 20:53 UTC). Nothing in
       `java/` had changed since 1.0.0, so this release carries fixes:
       - `allowed_initiator_roles` is refused when the blueprint loads, as the
         core and Go do. Java honoured it from the caller's own `X-User-Roles`
@@ -489,10 +493,14 @@ Done so far is in done.md.
       "Upgrading from 1.0.0" list. The examples are updated: two dropped
       `store: sqlite`, and `customer_auth_portal` adds Jedis.
 
-      By hand, after merging: run `java` on `main` with `publish` (module
-      `java`), approve the `maven` deployment, then press *Publish* on the
-      deployment at central.sonatype.com. The old name stays at 1.0.1,
-      relocated to `octopus-live-wire` 1.0.0; don't publish it again.
+      Published by `java` with `publish` (module `java`), the `maven`
+      deployment, then *Publish* at central.sonatype.com. The POM there
+      marks Temporal, the drivers and Jedis optional. hello_world, copied
+      out of the repo and built with an empty local Maven repository, gets
+      the SDK, Jackson, SnakeYAML and byte-buddy (none of the five), and answers
+      its three README requests (200, 200, `{}` with a 400); the visualizer
+      answers. The old name stays at 1.0.1, relocated to
+      `octopus-live-wire` 1.0.0; don't publish it again.
 
 ## Phase 6: Go, decide
 
