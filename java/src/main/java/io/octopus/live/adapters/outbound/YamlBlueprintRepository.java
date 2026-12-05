@@ -16,9 +16,11 @@ public class YamlBlueprintRepository implements IBlueprintRepository {
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
             .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+    /** @throws IllegalArgumentException if the blueprint uses a key the engine refuses */
     @Override
     public void saveBlueprint(WorkflowBlueprint blueprint) {
         if (blueprint != null) {
+            blueprint.validate();
             blueprint.normalizeEndpoints();
             if ((blueprint.getSteps() == null || blueprint.getSteps().isEmpty())
                     && blueprint.getApi() != null && !blueprint.getApi().isEmpty()
@@ -46,13 +48,20 @@ public class YamlBlueprintRepository implements IBlueprintRepository {
         File[] files = dir.listFiles((d, name) -> name.endsWith(".yaml") || name.endsWith(".yml"));
         if (files == null) return;
 
+        java.util.Arrays.sort(files);
         for (File file : files) {
+            WorkflowBlueprint bp;
             try {
-                WorkflowBlueprint bp = yamlMapper.readValue(file, WorkflowBlueprint.class);
-                if (bp != null && bp.getWorkflowName() != null && !bp.getWorkflowName().trim().isEmpty()) {
-                    saveBlueprint(bp);
-                }
-            } catch (Exception ignored) {}
+                bp = yamlMapper.readValue(file, WorkflowBlueprint.class);
+            } catch (Exception ex) {
+                // Not a blueprint (or not valid YAML): skip it, but say so.
+                System.err.println("⚠️ [BLUEPRINTS] Skipped " + file.getName() + ": " + ex.getMessage());
+                continue;
+            }
+            if (bp != null && bp.getWorkflowName() != null && !bp.getWorkflowName().trim().isEmpty()) {
+                // A refused key fails the load, naming the blueprint.
+                saveBlueprint(bp);
+            }
         }
     }
 }

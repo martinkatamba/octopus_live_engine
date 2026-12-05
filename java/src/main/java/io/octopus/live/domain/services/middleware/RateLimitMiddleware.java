@@ -41,11 +41,9 @@ public class RateLimitMiddleware extends LiveMiddleware {
         int maxLimit = resolveLimit(ctx);
         long cutoff = nowSec - windowSeconds;
 
-        List<Long> timestamps = requestTimestamps.compute(key, (k, v) -> {
-            List<Long> list = v != null ? v : new ArrayList<>();
-            list.removeIf(ts -> ts <= cutoff);
-            return list;
-        });
+        // One instance serves every request, so each key's list is only
+        // touched under its own lock.
+        List<Long> timestamps = requestTimestamps.computeIfAbsent(key, k -> new ArrayList<>());
 
         synchronized (timestamps) {
             timestamps.removeIf(ts -> ts <= cutoff);

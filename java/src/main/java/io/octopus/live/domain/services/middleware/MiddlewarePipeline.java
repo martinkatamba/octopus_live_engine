@@ -44,6 +44,19 @@ public class MiddlewarePipeline {
                 ipMw.setAllowedIps(mc.getAllowedIps());
                 ipMw.setBlockedIps(mc.getBlockedIps());
                 mw = ipMw;
+            } else if (isRoleAuthorization(name)) {
+                // The core's names and config keys: required_roles, roles_header.
+                RoleAuthorizationMiddleware roleMw = new RoleAuthorizationMiddleware();
+                Map<String, Object> cfg = mc.getConfig() != null ? mc.getConfig() : Map.of();
+                Set<String> roles = new HashSet<>();
+                if (cfg.get("required_roles") instanceof List<?> list) {
+                    for (Object o : list) if (o != null && !String.valueOf(o).isBlank()) roles.add(String.valueOf(o));
+                } else if (cfg.get("required_roles") != null) {
+                    roles.add(String.valueOf(cfg.get("required_roles")));
+                }
+                roleMw.setRequiredRoles(roles);
+                if (cfg.get("roles_header") != null) roleMw.setRolesHeader(String.valueOf(cfg.get("roles_header")));
+                mw = roleMw;
             } else if ("BearerAuthAndClaimsMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("bearerauth") || name.toLowerCase().contains("jwt")) {
                 BearerAuthAndClaimsMiddleware jwtMw = new BearerAuthAndClaimsMiddleware();
                 if (mc.getTokenHeader() != null && !mc.getTokenHeader().isBlank()) {
@@ -199,5 +212,12 @@ public class MiddlewarePipeline {
                 }
             }
         }
+    }
+
+    /** The names the core gives RoleAuthorizationMiddleware. */
+    static boolean isRoleAuthorization(String name) {
+        String n = name.toLowerCase();
+        return n.equals("roleauthorizationmiddleware") || n.equals("roleauthorization")
+            || n.equals("rbacmiddleware") || n.equals("rbac");
     }
 }

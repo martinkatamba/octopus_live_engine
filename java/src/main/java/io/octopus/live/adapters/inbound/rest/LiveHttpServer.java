@@ -31,6 +31,42 @@ public class LiveHttpServer {
     private final ObjectMapper mapper = new ObjectMapper();
     private HttpServer server;
 
+    /** A blueprint's pipeline, and what it was built with. */
+    private record BuiltPipeline(MiddlewarePipeline pipeline, int customCount, Object dispatcher) {}
+
+    /**
+     * Each blueprint's middlewares, built on its first request and kept, as
+     * the core does, so their state lasts across requests: the rate limiter's
+     * counts and the cache's entries. (1.0.0 built them again for every
+     * request, so neither ever applied.) Rebuilt if middlewares are added in
+     * code, or the dispatcher changes, after that.
+     */
+    private final Map<WorkflowBlueprint, BuiltPipeline> pipelines = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private MiddlewarePipeline pipelineFor(WorkflowBlueprint bp) {
+        int customCount = engine.getCustomMiddlewares().size();
+        Object dispatcher = engine.getAsyncDispatcher();
+        if (bp == null) {
+            return buildPipeline(null);
+        }
+        BuiltPipeline built = pipelines.compute(bp, (k, v) ->
+            v != null && v.customCount() == customCount && v.dispatcher() == dispatcher
+                ? v
+                : new BuiltPipeline(buildPipeline(k), customCount, dispatcher));
+        return built.pipeline();
+    }
+
+    private MiddlewarePipeline buildPipeline(WorkflowBlueprint bp) {
+        MiddlewarePipeline pipeline = new MiddlewarePipeline(engine.getActivityExecutor(), engine.getAsyncDispatcher());
+        for (LiveMiddleware cm : engine.getCustomMiddlewares()) {
+            pipeline.addMiddleware(cm);
+        }
+        if (bp != null && bp.getMiddlewares() != null) {
+            pipeline.buildFromBlueprintConfigs(bp.getMiddlewares());
+        }
+        return pipeline;
+    }
+
     public LiveHttpServer(LiveEngine engine, int port) {
         this.engine = engine;
         this.port = port;
@@ -682,13 +718,7 @@ public class LiveHttpServer {
         }
 
         private boolean runMiddlewares(HttpExchange exchange, WorkflowBlueprint bp, LiveRequestContext ctx) throws IOException {
-            MiddlewarePipeline pipeline = new MiddlewarePipeline(engine.getActivityExecutor(), engine.getAsyncDispatcher());
-            for (LiveMiddleware cm : engine.getCustomMiddlewares()) {
-                pipeline.addMiddleware(cm);
-            }
-            if (bp != null && bp.getMiddlewares() != null) {
-                pipeline.buildFromBlueprintConfigs(bp.getMiddlewares());
-            }
+            MiddlewarePipeline pipeline = pipelineFor(bp);
 
             try {
                 pipeline.processPre(ctx);
@@ -758,13 +788,7 @@ public class LiveHttpServer {
 
         private void runPostMiddlewares(HttpExchange exchange, WorkflowBlueprint bp, LiveRequestContext ctx, Object responseData, int statusCode, double durationMs, ExecutionState state) {
             try {
-                MiddlewarePipeline pipeline = new MiddlewarePipeline(engine.getActivityExecutor(), engine.getAsyncDispatcher());
-                for (LiveMiddleware cm : engine.getCustomMiddlewares()) {
-                    pipeline.addMiddleware(cm);
-                }
-                if (bp != null && bp.getMiddlewares() != null) {
-                    pipeline.buildFromBlueprintConfigs(bp.getMiddlewares());
-                }
+                MiddlewarePipeline pipeline = pipelineFor(bp);
                 pipeline.processPost(ctx, responseData, statusCode, durationMs, state);
                 for (Map.Entry<String, String> rh : ctx.getResponseHeaders().entrySet()) {
                     exchange.getResponseHeaders().set(rh.getKey(), rh.getValue());
@@ -784,28 +808,6 @@ public class LiveHttpServer {
             Map<String, String> pathParams
         ) throws IOException {
             if (!apiKeyAllowed(exchange)) return;
-            if (!checkRole(exchange, bp)) {
-                String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
-                if (reqJobId != null && !reqJobId.isBlank()) {
-                    ExecutionState failedState = new ExecutionState();
-                    failedState.setJobId(reqJobId);
-                    failedState.setWorkflowName(bp != null ? bp.getWorkflowName() : "default");
-                    failedState.setStatus(ExecutionStatus.FAILED);
-                    failedState.setError("INITIATION_ACCESS_DENIED: User not authorized for workflow '" + (bp != null ? bp.getWorkflowName() : "") + "'");
-                    failedState.setErrorType("AccessDeniedException");
-                    failedState.setErrorCode(403);
-                    failedState.setRoute(path);
-                    failedState.setMethod(method);
-                    failedState.setClientHost(clientIp(exchange));
-                    failedState.setStartedAt(java.time.Instant.now().toString());
-                    failedState.setFinishedAt(java.time.Instant.now().toString());
-                    if (engine.getStateStore() != null) {
-                        engine.getStateStore().saveState(failedState);
-                    }
-                }
-                sendJson(exchange, 403, Map.of("detail", "INITIATION_ACCESS_DENIED: User not authorized for workflow '" + bp.getWorkflowName() + "'"));
-                return;
-            }
 
             LiveRequestContext ctx = buildRequestContext(exchange, path, method, new HashMap<>());
             Map<String, Object> payload = new HashMap<>();
@@ -899,28 +901,6 @@ public class LiveHttpServer {
             // Execute POST
             if ("/execute".equals(subPath) && "POST".equalsIgnoreCase(method)) {
                 if (!apiKeyAllowed(exchange)) return;
-                if (!checkRole(exchange, bp)) {
-                    String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
-                    if (reqJobId != null && !reqJobId.isBlank()) {
-                        ExecutionState failedState = new ExecutionState();
-                        failedState.setJobId(reqJobId);
-                        failedState.setWorkflowName(wfName);
-                        failedState.setStatus(ExecutionStatus.FAILED);
-                        failedState.setError("INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'");
-                        failedState.setErrorType("AccessDeniedException");
-                        failedState.setErrorCode(403);
-                        failedState.setRoute(uri.getPath());
-                        failedState.setMethod(method);
-                        failedState.setClientHost(clientIp(exchange));
-                        failedState.setStartedAt(java.time.Instant.now().toString());
-                        failedState.setFinishedAt(java.time.Instant.now().toString());
-                        if (engine.getStateStore() != null) {
-                            engine.getStateStore().saveState(failedState);
-                        }
-                    }
-                    sendJson(exchange, 403, Map.of("detail", "INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'"));
-                    return;
-                }
                 LiveRequestContext ctx = buildRequestContext(exchange, uri.getPath(), method, new HashMap<>());
                 Map<String, Object> payload = new HashMap<>();
                 try {
@@ -987,28 +967,6 @@ public class LiveHttpServer {
             // Initiate POST
             if ("/initiate".equals(subPath) && "POST".equalsIgnoreCase(method)) {
                 if (!apiKeyAllowed(exchange)) return;
-                if (!checkRole(exchange, bp)) {
-                    String reqJobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
-                    if (reqJobId != null && !reqJobId.isBlank()) {
-                        ExecutionState failedState = new ExecutionState();
-                        failedState.setJobId(reqJobId);
-                        failedState.setWorkflowName(wfName);
-                        failedState.setStatus(ExecutionStatus.FAILED);
-                        failedState.setError("INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'");
-                        failedState.setErrorType("AccessDeniedException");
-                        failedState.setErrorCode(403);
-                        failedState.setRoute(uri.getPath());
-                        failedState.setMethod(method);
-                        failedState.setClientHost(clientIp(exchange));
-                        failedState.setStartedAt(java.time.Instant.now().toString());
-                        failedState.setFinishedAt(java.time.Instant.now().toString());
-                        if (engine.getStateStore() != null) {
-                            engine.getStateStore().saveState(failedState);
-                        }
-                    }
-                    sendJson(exchange, 403, Map.of("detail", "INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'"));
-                    return;
-                }
                 LiveRequestContext ctx = buildRequestContext(exchange, uri.getPath(), method, new HashMap<>());
                 Map<String, Object> payload = new HashMap<>();
                 try {
@@ -1050,10 +1008,6 @@ public class LiveHttpServer {
             // Per-workflow Jobs GET
             if ("/jobs".equals(subPath) && "GET".equalsIgnoreCase(method)) {
                 if (!toolingAllowed(exchange, uri.getPath())) return;
-                if (!checkRole(exchange, bp)) {
-                    sendJson(exchange, 403, Map.of("detail", "INITIATION_ACCESS_DENIED: User not authorized for workflow '" + wfName + "'"));
-                    return;
-                }
                 Map<String, String> queryParams = parseQueryParams(uri.getQuery());
                 String limitStr = queryParams.get("limit");
                 int limit = 100;
@@ -1317,32 +1271,6 @@ public class LiveHttpServer {
             } catch (Exception ignored) {}
 
             return null;
-        }
-
-        private boolean checkRole(HttpExchange exchange, WorkflowBlueprint bp) {
-            List<String> allowedRoles = bp.getAllowedInitiatorRoles();
-            if (allowedRoles == null || allowedRoles.isEmpty()) {
-                return true;
-            }
-
-            String roleHeader = exchange.getRequestHeaders().getFirst("X-User-Roles");
-            if (roleHeader == null || roleHeader.isBlank()) {
-                roleHeader = exchange.getRequestHeaders().getFirst("X-Initiator-Role");
-            }
-
-            if (roleHeader == null || roleHeader.isBlank()) {
-                return false;
-            }
-
-            for (String r : allowedRoles) {
-                if (roleHeader.toLowerCase().contains(r.toLowerCase())) {
-                    return true;
-                }
-            }
-
-            return roleHeader.toLowerCase().contains("domain_admin")
-                || roleHeader.toLowerCase().contains("system")
-                || roleHeader.toLowerCase().contains("admin");
         }
 
         @SuppressWarnings("unchecked")

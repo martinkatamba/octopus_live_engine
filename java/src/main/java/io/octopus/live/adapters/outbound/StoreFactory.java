@@ -1,11 +1,20 @@
 package io.octopus.live.adapters.outbound;
 
+import io.octopus.live.domain.models.WorkflowBlueprint;
 import io.octopus.live.domain.ports.IStateStore;
 import java.util.Collections;
 import java.util.Map;
 
 public class StoreFactory {
 
+    /**
+     * The store a blueprint's {@code persistence} names (or
+     * {@code OCTOPUS_STATE_STORE}): redis, postgres, mysql or sqlserver, else
+     * memory.
+     *
+     * @throws IllegalArgumentException for {@code sqlite}, which Java has no store for
+     * @throws IllegalStateException if the store's library isn't on the classpath
+     */
     public static IStateStore create(String storeType, Map<String, Object> config) {
         Map<String, Object> cfg = config != null ? config : Collections.emptyMap();
         String type = storeType;
@@ -30,8 +39,12 @@ public class StoreFactory {
         }
 
         String normalized = type.trim().toLowerCase();
+        if (WorkflowBlueprint.isSqlite(normalized)) {
+            throw new IllegalArgumentException("store: " + normalized + ": " + WorkflowBlueprint.SQLITE_REFUSED);
+        }
         return switch (normalized) {
             case "redis", "redis_cluster" -> {
+                OptionalDependency.JEDIS.require();
                 String redisUrl = dsn != null ? dsn : System.getenv("REDIS_URL");
                 String prefix = cfg.containsKey("prefix") && cfg.get("prefix") != null ? cfg.get("prefix").toString() : "octopus:live";
                 Long ttlSuccess = null;
@@ -62,10 +75,6 @@ public class StoreFactory {
             case "sqlserver", "mssql", "tsql" -> new RelationalSqlStateStore(
                 new RelationalSqlStateStore.SqlServerDialect(),
                 dsn != null ? dsn : System.getenv("SQLSERVER_DSN")
-            );
-            case "sqlite", "sqlite3" -> new RelationalSqlStateStore(
-                new RelationalSqlStateStore.SqliteDialect(),
-                dsn != null ? dsn : (cfg.containsKey("sqlite_path") && cfg.get("sqlite_path") != null ? cfg.get("sqlite_path").toString() : System.getenv("SQLITE_PATH"))
             );
             default -> new InMemoryStateStore();
         };

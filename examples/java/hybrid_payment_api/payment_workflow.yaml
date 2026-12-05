@@ -1,11 +1,10 @@
 workflow_name: hybrid_payment_gateway
 version: "1.0.0"
 mode: hybrid
-description: "High-performance payment gateway with <1ms synchronous fast-path response and asynchronous durable replication into Temporal and SQLite"
+description: "High-performance payment gateway with <1ms synchronous fast-path response and asynchronous durable replication into Temporal"
 
+# Jobs stay in memory: the Java SDK has no SQLite store.
 persistence:
-  store: sqlite
-  sqlite_path: "data/hybrid_payments.sqlite"
   temporal:
     host: "localhost:7233"
     namespace: "default"

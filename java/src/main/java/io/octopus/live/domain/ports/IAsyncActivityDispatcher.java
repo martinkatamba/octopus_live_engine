@@ -31,4 +31,13 @@ public interface IAsyncActivityDispatcher {
      * Name/type of dispatcher (e.g. "TEMPORAL" or "IN_MEMORY").
      */
     String getDispatcherType();
+
+    /** Tells a worker-backed dispatcher that the host runs {@code activityName}. */
+    default void registerActivity(String activityName) {}
+
+    /** Starts the dispatcher's worker, if it has one. */
+    default void startWorker(IActivityExecutor activityExecutor) {}
+
+    /** Stops the dispatcher's worker and connections, if it has any. */
+    default void shutdown() {}
 }

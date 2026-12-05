@@ -62,6 +62,36 @@ public class WorkflowBlueprint {
     public void setPersistence(Map<String, Object> persistence) { this.persistence = persistence != null ? persistence : new HashMap<>(); }
     public List<String> getAllowedInitiatorRoles() { return allowedInitiatorRoles; }
     public void setAllowedInitiatorRoles(List<String> allowedInitiatorRoles) { this.allowedInitiatorRoles = allowedInitiatorRoles; }
+
+    /**
+     * Refuses the keys this engine won't run, so they fail when the blueprint
+     * loads instead of being ignored. The core and the Go SDK refuse
+     * {@code allowed_initiator_roles} the same way.
+     *
+     * @throws IllegalArgumentException naming the key and what to use instead
+     */
+    public void validate() {
+        if (allowedInitiatorRoles != null && !allowedInitiatorRoles.isEmpty()) {
+            throw new IllegalArgumentException("blueprint \"" + workflowName + "\": allowed_initiator_roles is not supported;"
+                + " use an auth middleware, such as BearerAuthAndClaimsMiddleware with RoleAuthorizationMiddleware");
+        }
+        if (persistence != null) {
+            Object store = persistence.get("store") != null ? persistence.get("store") : persistence.get("type");
+            if (store != null && isSqlite(store.toString())) {
+                throw new IllegalArgumentException("blueprint \"" + workflowName + "\": " + SQLITE_REFUSED);
+            }
+        }
+    }
+
+    /** Why {@code store: sqlite} is refused. */
+    public static final String SQLITE_REFUSED = "the Java SDK has no SQLite store; use postgres, mysql, sqlserver"
+        + " or redis, or leave persistence out to keep jobs in memory";
+
+    /** Whether a store name means SQLite. */
+    public static boolean isSqlite(String store) {
+        String s = store.trim().toLowerCase();
+        return s.equals("sqlite") || s.equals("sqlite3");
+    }
     public List<MiddlewareConfig> getMiddlewares() { return middlewares; }
     public void setMiddlewares(List<MiddlewareConfig> middlewares) { this.middlewares = middlewares != null ? middlewares : new ArrayList<>(); }
     public List<WorkflowStep> getSteps() { return steps; }

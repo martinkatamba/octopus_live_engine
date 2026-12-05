@@ -65,6 +65,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       driver); Java's `createDataSource` has no SQLite branch and returns
       null. Add the stores, or refuse `store: sqlite` loudly. Their READMEs
       say so for now (2026-12-01).
+      - [x] Java refuses `store: sqlite` from 2.0.0 (prepared 2026-12-05).
+      - [ ] Go.
 - [x] Java serves the tooling routes (visualizer, job history, status,
       timeline, diagrams, docs) to anyone, and doesn't check the key given to
       `new LiveEngine(apiKey)` on any route. Done 2026-12-01: `EngineOptions`
@@ -93,6 +95,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       activity anyway, and Java does when the step also has branches.
       Found 2026-11-04 while documenting D14–D21; their runners will show
       the rest.
+      - [x] Java: fixed for 2.0.0 (prepared 2026-12-05), with tests of both
+            branches in `BlueprintRulesTest`.
 - [ ] More cases:
   - [ ] step-level `mask_fields` and `masking` with a custom `mask_value`;
   - [ ] middleware and global `exceptions`, and the global exception handler;
@@ -420,9 +424,48 @@ Done so far is in done.md.
             `java/redirect`: a POM that relocates the old name to
             octopus-live-wire 1.0.0. Maven resolves it to the new artifact
             and warns where it went. Don't publish the old name again.
-- [ ] The Java SDK's Temporal SDK and database drivers are compile-scope,
+- [x] The Java SDK's Temporal SDK and database drivers are compile-scope,
       so every user downloads all of them. Mark them `optional` once the
-      classes that use them load only when configured.
+      classes that use them load only when configured. Done for 2.0.0
+      (prepared 2026-12-05): Temporal, the three JDBC drivers and Jedis are
+      optional. `OptionalDependency` checks for each before the class that
+      uses it runs, so a blueprint that needs a missing one fails to load
+      naming the coordinates to add; the cache middleware caches in memory
+      instead. CI runs hello_world, which adds none of them.
+- [ ] Publish `octopus-live-wire` 2.0.0 (prepared 2026-12-05). Nothing in
+      `java/` had changed since 1.0.0, so this release carries fixes:
+      - `allowed_initiator_roles` is refused when the blueprint loads, as the
+        core and Go do. Java honoured it from the caller's own `X-User-Roles`
+        or `X-Initiator-Role` header, matched by substring, and let any role
+        containing `admin` or `system` through: any caller could pass.
+      - `RoleAuthorizationMiddleware` behaves as the core's (D11): a request
+        with verified claims has only their roles (1.0.0 fell back to the
+        header when the claims had none), roles match exactly, and `admin`,
+        `system` and `domain_admin` no longer pass every check. A blueprint
+        can declare it, by the core's names and config keys.
+      - `store: sqlite` is refused instead of keeping jobs in memory.
+      - D1: a false condition skips the step's activity when the step has
+        branches too.
+      - The optional dependencies above.
+      - A blueprint's middlewares are built on its first request and kept,
+        as the core does. 1.0.0 built a new pipeline before and after every
+        request, so a blueprint's `RateLimitMiddleware` never limited (each
+        request had a fresh counter), the cache's in-memory fallback never
+        hit, and with Redis up each request opened a Jedis pool it never
+        closed. Found while testing this release; `BlueprintRulesTest`
+        covers it.
+      - A blueprint file that can't be parsed is skipped with a warning,
+        not silently.
+
+      2.0.0, not 1.0.1: blueprints that load in 1.0.0 can be refused, and an
+      app that uses a store must add its driver. The README has an
+      "Upgrading from 1.0.0" list. The examples are updated: two dropped
+      `store: sqlite`, and `customer_auth_portal` adds Jedis.
+
+      By hand, after merging: run `java` on `main` with `publish` (module
+      `java`), approve the `maven` deployment, then press *Publish* on the
+      deployment at central.sonatype.com. The old name stays at 1.0.1,
+      relocated to `octopus-live-wire` 1.0.0; don't publish it again.
 
 ## Phase 6: Go, decide
 
