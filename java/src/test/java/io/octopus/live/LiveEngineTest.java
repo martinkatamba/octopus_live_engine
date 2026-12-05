@@ -639,10 +639,9 @@ public class LiveEngineTest {
         assertEquals("sqlite", sq.getName());
         assertTrue(sq.getUpsertExecutionStateSql().contains("ON CONFLICT(job_id) DO UPDATE"));
 
-        // 2. StoreFactory Creation
-        var storeSqlite = io.octopus.live.adapters.outbound.StoreFactory.create("sqlite", null);
-        assertNotNull(storeSqlite);
-        assertTrue(storeSqlite instanceof io.octopus.live.adapters.outbound.RelationalSqlStateStore);
+        // 2. StoreFactory Creation (Java has no SQLite store: it's refused)
+        assertThrows(IllegalArgumentException.class,
+            () -> io.octopus.live.adapters.outbound.StoreFactory.create("sqlite", null));
 
         var storePg = io.octopus.live.adapters.outbound.StoreFactory.create("postgres", Map.of("dsn", "postgresql://localhost:5432/db"));
         assertNotNull(storePg);

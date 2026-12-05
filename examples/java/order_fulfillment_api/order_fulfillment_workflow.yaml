@@ -3,9 +3,8 @@ version: "1.0.0"
 mode: hybrid
 description: "Smart e-commerce order fulfillment pipeline featuring multi-item inventory reservation loops and VIP/high-value conditional routing"
 
+# Jobs stay in memory: the Java SDK has no SQLite store.
 persistence:
-  store: sqlite
-  sqlite_path: "data/order_fulfillment.sqlite"
   temporal:
     host: "localhost:7233"
     namespace: "default"

@@ -53,6 +53,30 @@ jobs:
       - name: hello_world compiles against this SDK
         working-directory: examples/java/hello_world
         run: mvn -B compile
+      - name: hello_world runs without the optional dependencies
+        # The SDK marks Temporal, the JDBC drivers and Jedis optional, so an
+        # application that doesn't add them has none of them. hello_world adds
+        # none: it must still start and answer its three README requests.
+        working-directory: examples/java/hello_world
+        run: |
+          mvn -B -q dependency:build-classpath -Dmdep.outputFile=cp.txt
+          if tr ':' '\n' < cp.txt | grep -E 'temporal|postgresql|mysql|mssql|jedis'; then
+            echo "::error::An optional dependency reached hello_world's classpath."
+            exit 1
+          fi
+          java -cp "target/classes:$(cat cp.txt)" hello.HelloWorld > server.log 2>&1 &
+          for i in $(seq 30); do curl -sf localhost:8001/health > /dev/null && break; sleep 1; done
+          post() { curl -s -w ' %{http_code}' -X POST localhost:8001/api/v1/hello -H 'Content-Type: application/json' -d "$1"; }
+          ok=true
+          post '{"name": "ada"}' | grep -q 'Hello, Ada!.* 200$' || ok=false
+          post '{"name": "ada", "vip": true}' | grep -q 'Welcome back, Ada!.* 200$' || ok=false
+          post '{}' | grep -q 'Tell us your name.* 400$' || ok=false
+          kill %1
+          if [ "$ok" != true ]; then
+            echo "::error::hello_world didn't answer as its README says."
+            cat server.log
+            exit 1
+          fi
       - name: The old name's relocation POM builds
         working-directory: java/redirect
         run: mvn -B -P release -Dgpg.skip install

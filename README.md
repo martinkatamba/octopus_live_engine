@@ -28,7 +28,7 @@ Each SDK's README covers installing it, the hello world, the visualizer and who 
 | .NET 8+ | `dotnet add package OctopusLiveWire` | [dotnet/Octopus.LiveEngine/README.md](dotnet/Octopus.LiveEngine/README.md) |
 | Rust | `cargo add octopus_live_engine` | [rust/README.md](rust/README.md) |
 | Go 1.26+ | `go get github.com/martinkatamba/octopus_live_engine/go@latest` | [go/README.md](go/README.md) |
-| Java 17+ | Maven `io.github.martinkatamba:octopus-live-wire:1.0.0` | [java/README.md](java/README.md) |
+| Java 17+ | Maven `io.github.martinkatamba:octopus-live-wire:2.0.0` | [java/README.md](java/README.md) |
 
 ---
 
@@ -85,7 +85,7 @@ screenshots.
 | .NET | [examples/dotnet/hello_world](examples/dotnet/hello_world) | `dotnet run` |
 | Rust | [examples/rust/hello_world](examples/rust/hello_world) | `cargo run` |
 | Go | [examples/go/hello_world](examples/go/hello_world) | `go run .` |
-| Java | [examples/java/hello_world](examples/java/hello_world) | `mvn -q compile exec:java` (after installing the SDK; see its README) |
+| Java | [examples/java/hello_world](examples/java/hello_world) | `mvn -q compile exec:java` |
 
 ![A job's path through the hello_world route, in the visualizer](examples/python/hello_world/screenshots/02_vip_job.png)
 
@@ -111,10 +111,10 @@ curl -s -X POST http://localhost:8001/api/v1.0.0/payments/execute \
 
 - **Job IDs**: Python, .NET and Java use the `job_id` you send. Go and Rust generate their own unless the service enables `AllowClientJobIDs` / `allow_client_job_ids`, so use the `job_id` they return.
 - **Failed sync jobs**: Go, Rust, .NET and Java answer `/execute` with HTTP 500; Python answers 200 with the data collected so far (`?raw=true` shows `"status": "FAILED"` and the traces).
-- **Blueprints**: the Go and Rust engines refuse `allowed_initiator_roles`; authorize callers with a middleware instead.
+- **Blueprints**: every engine refuses `allowed_initiator_roles` (Java from 2.0.0); authorize callers with a middleware instead.
 - **Visualizer**: every SDK serves it to local callers only, or with the engine API key when one is set (the browser then sends `X-API-Key`).
 - **Live stream**: Java has no `/stream/<job_id>`.
-- **State stores**: Python and Rust (and .NET, on the same core) keep jobs in Redis, Postgres, MySQL, SQL Server or SQLite. Go and Java have no SQLite store yet: `store: sqlite` keeps jobs in memory.
+- **State stores**: Python and Rust (and .NET, on the same core) keep jobs in Redis, Postgres, MySQL, SQL Server or SQLite. Go has no SQLite store yet: `store: sqlite` keeps jobs in memory. Java has none either, and refuses `store: sqlite`.
 
 ### Scaffolding a service with the OCTOPUS CLI
 

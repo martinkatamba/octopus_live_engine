@@ -3,15 +3,17 @@ package io.octopus.live.domain.services.middleware;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import io.octopus.live.adapters.outbound.OptionalDependency;
 import io.octopus.live.domain.models.ExecutionState;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.JedisPool;
-import redis.clients.jedis.JedisPoolConfig;
 
 import java.net.URI;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Caches responses in Redis, or in memory when Redis can't be reached or
+ * Jedis (an optional dependency) isn't on the classpath.
+ */
 public class RedisCacheMiddleware extends LiveMiddleware {
 
     private int ttlSeconds = 300;
@@ -22,7 +24,7 @@ public class RedisCacheMiddleware extends LiveMiddleware {
     private boolean cacheControlHeaders = true;
     private String redisUrl = "127.0.0.1:6379";
 
-    private JedisPool jedisPool;
+    private RedisCacheClient redis;
     private final Map<String, CacheItem> fallbackCache = new ConcurrentHashMap<>();
     private final ObjectMapper mapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -77,16 +79,15 @@ public class RedisCacheMiddleware extends LiveMiddleware {
                 }
             } catch (Exception ignored) {}
 
-            JedisPoolConfig poolConfig = new JedisPoolConfig();
-            poolConfig.setMaxTotal(32);
-            poolConfig.setMaxIdle(8);
-            jedisPool = new JedisPool(poolConfig, host, port, 2000);
-            try (Jedis j = jedisPool.getResource()) {
-                j.ping();
+            if (!OptionalDependency.JEDIS.isPresent()) {
+                System.err.println("⚠️ [RedisCacheMiddleware] " + OptionalDependency.JEDIS.missingMessage() + " Caching in memory.");
+                redis = null;
+                return;
             }
+            redis = RedisCacheClient.connect(host, port);
         } catch (Exception e) {
             System.err.println("⚠️ [RedisCacheMiddleware] JedisPool init warning: " + e.getMessage() + ". Using fast in-memory fallback.");
-            jedisPool = null;
+            redis = null;
         }
     }
 
@@ -192,12 +193,12 @@ public class RedisCacheMiddleware extends LiveMiddleware {
         String cachedContent = null;
         Long remainingTtl = null;
 
-        if (jedisPool != null) {
-            try (Jedis jedis = jedisPool.getResource()) {
-                String val = jedis.get(cacheKey);
+        if (redis != null) {
+            try {
+                String val = redis.get(cacheKey);
                 if (val != null && !val.isBlank()) {
                     cachedContent = val;
-                    remainingTtl = jedis.ttl(cacheKey);
+                    remainingTtl = redis.ttl(cacheKey);
                 }
             } catch (Exception ex) {
                 System.err.println("⚠️ [RedisCacheMiddleware] Jedis get error: " + ex.getMessage());
@@ -268,10 +269,8 @@ public class RedisCacheMiddleware extends LiveMiddleware {
 
             fallbackCache.put(cacheKey, new CacheItem(json, System.currentTimeMillis() + (ttlSeconds * 1000L)));
 
-            if (jedisPool != null) {
-                try (Jedis jedis = jedisPool.getResource()) {
-                    jedis.setex(cacheKey, ttlSeconds, json);
-                }
+            if (redis != null) {
+                redis.setex(cacheKey, ttlSeconds, json);
             }
             System.out.println("[RedisCacheMiddleware] Successfully cached key: " + cacheKey + " (TTL: " + ttlSeconds + "s)");
         } catch (Exception ex) {

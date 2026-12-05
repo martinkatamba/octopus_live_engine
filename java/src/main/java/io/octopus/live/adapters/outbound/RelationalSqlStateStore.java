@@ -412,10 +412,24 @@ public class RelationalSqlStateStore implements IStateStore {
         }
     }
 
+    /**
+     * A DataSource for {@code cs}, or null if there is none to build (no
+     * connection string, or one that can't be parsed: the store then keeps jobs
+     * in memory, with a warning).
+     *
+     * @throws IllegalStateException if the database's JDBC driver isn't on the
+     *     classpath; the SDK doesn't bring the drivers
+     */
     public static DataSource createDataSource(ISqlDialect dialect, String cs) {
         if (cs == null || cs.isBlank()) return null;
+        boolean postgres = "postgres".equalsIgnoreCase(dialect.getName()) || cs.startsWith("postgres://") || cs.startsWith("postgresql://") || cs.startsWith("jdbc:postgresql:");
+        boolean mysql = !postgres && ("mysql".equalsIgnoreCase(dialect.getName()) || cs.startsWith("mysql://") || cs.startsWith("jdbc:mysql:") || cs.contains("@tcp("));
+        boolean sqlserver = !postgres && !mysql && ("sqlserver".equalsIgnoreCase(dialect.getName()) || "mssql".equalsIgnoreCase(dialect.getName()) || cs.startsWith("sqlserver://") || cs.startsWith("mssql://") || cs.startsWith("jdbc:sqlserver:"));
+        if (postgres) OptionalDependency.POSTGRES.require();
+        if (mysql) OptionalDependency.MYSQL.require();
+        if (sqlserver) OptionalDependency.SQLSERVER.require();
         try {
-            if ("postgres".equalsIgnoreCase(dialect.getName()) || cs.startsWith("postgres://") || cs.startsWith("postgresql://") || cs.startsWith("jdbc:postgresql:")) {
+            if (postgres) {
                 org.postgresql.ds.PGSimpleDataSource ds = new org.postgresql.ds.PGSimpleDataSource();
                 String url = cs;
                 if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
@@ -441,7 +455,7 @@ public class RelationalSqlStateStore implements IStateStore {
                     ds.setUrl("jdbc:postgresql://" + url);
                 }
                 return ds;
-            } else if ("mysql".equalsIgnoreCase(dialect.getName()) || cs.startsWith("mysql://") || cs.startsWith("jdbc:mysql:") || cs.contains("@tcp(")) {
+            } else if (mysql) {
                 com.mysql.cj.jdbc.MysqlDataSource ds = new com.mysql.cj.jdbc.MysqlDataSource();
                 String url = cs;
                 if (url.startsWith("mysql://")) {
@@ -481,7 +495,7 @@ public class RelationalSqlStateStore implements IStateStore {
                     ds.setUrl("jdbc:mysql://" + url + "?allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC");
                 }
                 return ds;
-            } else if ("sqlserver".equalsIgnoreCase(dialect.getName()) || "mssql".equalsIgnoreCase(dialect.getName()) || cs.startsWith("sqlserver://") || cs.startsWith("mssql://") || cs.startsWith("jdbc:sqlserver:")) {
+            } else if (sqlserver) {
                 com.microsoft.sqlserver.jdbc.SQLServerDataSource ds = new com.microsoft.sqlserver.jdbc.SQLServerDataSource();
                 String url = cs;
                 if (url.startsWith("sqlserver://") || url.startsWith("mssql://")) {

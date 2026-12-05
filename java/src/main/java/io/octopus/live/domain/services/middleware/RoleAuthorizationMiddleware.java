@@ -5,6 +5,13 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Lets a request through only if the caller has one of {@code requiredRoles}.
+ * The roles come from the verified claims a bearer middleware set, or, for a
+ * request with no claims, from {@code rolesHeader} (default {@code X-User-Roles}).
+ * The caller can set that header, so rely on it only behind a gateway that
+ * replaces it. Roles match exactly, as in the core.
+ */
 public class RoleAuthorizationMiddleware extends LiveMiddleware {
     private Set<String> requiredRoles = new HashSet<>();
     private String rolesHeader = "X-User-Roles";
@@ -29,6 +36,9 @@ public class RoleAuthorizationMiddleware extends LiveMiddleware {
             return;
         }
 
+        // As the core does: a request with verified claims has the claims'
+        // roles and nothing else. Only without claims is the roles header
+        // read, which suits a trusted gateway that sets it.
         List<String> userRoles = new ArrayList<>();
         if (ctx.getAuthClaims() != null && !ctx.getAuthClaims().isEmpty()) {
             Object r = ctx.getAuthClaims().get("roles");
@@ -40,9 +50,7 @@ public class RoleAuthorizationMiddleware extends LiveMiddleware {
             } else if (r != null) {
                 userRoles.add(r.toString());
             }
-        }
-
-        if (userRoles.isEmpty()) {
+        } else {
             String rawHdr = ctx.getHeaders().get(rolesHeader);
             if (rawHdr == null) rawHdr = ctx.getHeaders().get(rolesHeader.toLowerCase());
             if (rawHdr != null) {
@@ -54,11 +62,7 @@ public class RoleAuthorizationMiddleware extends LiveMiddleware {
 
         boolean matched = false;
         for (String role : userRoles) {
-            if (requiredRoles.contains(role) || requiredRoles.contains(role.toLowerCase()) || requiredRoles.contains(role.toUpperCase())) {
-                matched = true;
-                break;
-            }
-            if ("domain_admin".equalsIgnoreCase(role) || "admin".equalsIgnoreCase(role) || "system".equalsIgnoreCase(role)) {
+            if (requiredRoles.contains(role)) {
                 matched = true;
                 break;
             }

@@ -105,7 +105,7 @@ root), **route** (an `api:` entry), **step**, **condition**, **loop**,
 |---|---|---|
 | [`activity`](#activities-and-data) | step | The registered function the step runs. An unregistered name fails the job. |
 | [`activity`](#error-mapping-exceptions) | exception, handler, middleware | A function to run when the error happens, or after the response. |
-| [`allowed_initiator_roles`](#refused-keys) | top | Refused by the core and Go; use a middleware. |
+| [`allowed_initiator_roles`](#refused-keys) | top | Refused by every SDK; use a middleware. |
 | [`api`](#routes-api) | top | The HTTP routes the workflow serves. |
 | [`async`](#background-steps-and-signals) | step, exception, handler, middleware | Run in the background, without holding up the response. Alias: `is_async`. |
 | [`await_signal`](#background-steps-and-signals) | step | Pause the job until a signal with this name arrives. Alias: `human_step`. |
@@ -794,10 +794,11 @@ Also:
 - A step with no `timeout_seconds` gets 30 seconds in Java; elsewhere there's no
   limit.
 - `dynamic_branching` is ignored, not refused.
-- `allowed_initiator_roles` is honoured: a call must carry one of the roles
-  in its `X-User-Roles` (or `X-Initiator-Role`) header. The caller sets that
-  header, so this isn't authentication. Use an auth middleware as well.
-- `store: sqlite` keeps jobs in memory.
+- It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
+  since it has no SQLite store.
+- Temporal, the JDBC drivers and Jedis are optional dependencies: the
+  application adds the ones its `persistence` names, or the blueprint fails to
+  load saying which to add.
 
 The README's
 [differences between the SDKs](../README.md#differences-between-the-sdks)

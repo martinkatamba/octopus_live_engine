@@ -203,6 +203,10 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                         steps.addAll(stepIndex + 1, elseSteps);
                         state.setTotalSteps(steps.size());
                     }
+                    // D1 and D21: a false condition skips the step's own
+                    // activity or loop; only the else branch runs.
+                    stepIndex++;
+                    continue;
                 }
 
                 if ((step.getActivity() == null || step.getActivity().isBlank()) && step.getLoop() == null && step.getForEach() == null) {

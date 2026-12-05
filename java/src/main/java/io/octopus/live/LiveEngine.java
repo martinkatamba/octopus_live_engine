@@ -4,6 +4,7 @@ import io.octopus.live.adapters.inbound.rest.LiveHttpServer;
 import io.octopus.live.adapters.outbound.CallableActivityExecutor;
 import io.octopus.live.adapters.outbound.InMemoryAsyncActivityDispatcher;
 import io.octopus.live.adapters.outbound.InMemoryStateStore;
+import io.octopus.live.adapters.outbound.OptionalDependency;
 import io.octopus.live.adapters.outbound.TemporalAsyncActivityDispatcher;
 import io.octopus.live.adapters.outbound.YamlBlueprintRepository;
 import io.octopus.live.domain.models.ExecutionState;
@@ -22,6 +23,12 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.function.Function;
 
+/**
+ * Runs blueprints in this process. Temporal, the JDBC drivers and Jedis are
+ * optional dependencies: add the ones a blueprint's {@code persistence} names.
+ * This class names {@link TemporalAsyncActivityDispatcher} only where it creates
+ * one, after checking that Temporal is on the classpath.
+ */
 public class LiveEngine {
 
     private final YamlBlueprintRepository blueprintRepo;
@@ -104,19 +111,34 @@ public class LiveEngine {
 
     public void registerActivity(String name, Function<Map<String, Object>, Map<String, Object>> handler) {
         activityExecutor.registerActivity(name, handler);
-        if (asyncDispatcher instanceof TemporalAsyncActivityDispatcher temporalDispatcher) {
-            temporalDispatcher.registerActivity(name);
-        }
+        asyncDispatcher.registerActivity(name);
     }
 
+    /**
+     * Adds a blueprint.
+     *
+     * @throws IllegalArgumentException if it uses a key the engine refuses,
+     *     such as {@code allowed_initiator_roles} or {@code store: sqlite}
+     * @throws IllegalStateException if its {@code persistence} needs a library
+     *     that isn't on the classpath
+     */
     public void registerBlueprint(WorkflowBlueprint blueprint) {
         if (blueprint != null) {
+            blueprint.validate();
             configurePersistenceIfPresent(blueprint);
             autoRegisterBlueprintAsyncActivities(blueprint);
             blueprintRepo.saveBlueprint(blueprint);
         }
     }
 
+    /**
+     * Adds every {@code .yaml} and {@code .yml} blueprint in a folder. A file
+     * that isn't a blueprint is skipped with a warning.
+     *
+     * @throws IllegalArgumentException if a blueprint uses a key the engine refuses
+     * @throws IllegalStateException if a blueprint's {@code persistence} needs a
+     *     library that isn't on the classpath
+     */
     public void loadBlueprintsFromDirectory(String dirPath) {
         blueprintRepo.loadFromDirectory(dirPath);
         for (WorkflowBlueprint bp : blueprintRepo.listBlueprints()) {
@@ -184,8 +206,8 @@ public class LiveEngine {
                     String tq = tempCfg.get("task_queue") != null ? tempCfg.get("task_queue").toString() : "octopus-temporal-queue";
                     
                     if (this.asyncDispatcher instanceof InMemoryAsyncActivityDispatcher) {
-                        TemporalAsyncActivityDispatcher temporalDispatcher = new TemporalAsyncActivityDispatcher(host, ns, tq);
-                        setAsyncDispatcher(temporalDispatcher);
+                        OptionalDependency.TEMPORAL.require();
+                        setAsyncDispatcher(new TemporalAsyncActivityDispatcher(host, ns, tq));
                     }
                 }
             }
@@ -245,14 +267,12 @@ public class LiveEngine {
     }
 
     public void startWorker() {
-        if (asyncDispatcher instanceof TemporalAsyncActivityDispatcher temporalDispatcher) {
-            temporalDispatcher.startWorker(activityExecutor);
-        }
+        asyncDispatcher.startWorker(activityExecutor);
     }
 
     public void startServer(int port) throws IOException {
-        if (embeddedWorkerEnabled && asyncDispatcher instanceof TemporalAsyncActivityDispatcher temporalDispatcher) {
-            temporalDispatcher.startWorker(activityExecutor);
+        if (embeddedWorkerEnabled) {
+            asyncDispatcher.startWorker(activityExecutor);
         }
         httpServer = new LiveHttpServer(this, port);
         httpServer.start();
@@ -262,8 +282,10 @@ public class LiveEngine {
         if (httpServer != null) {
             httpServer.stop();
         }
-        if (asyncDispatcher instanceof TemporalAsyncActivityDispatcher temporalDispatcher) {
-            temporalDispatcher.shutdown();
+        // The in-memory dispatcher's pool keeps serving background
+        // activities after the server stops, as it always has.
+        if (!(asyncDispatcher instanceof InMemoryAsyncActivityDispatcher)) {
+            asyncDispatcher.shutdown();
         }
     }
 }

@@ -15,14 +15,37 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:1.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:2.0.0")`.
 
-The same 1.0.0 was first published as `octopus-live-engine`; that name now
-points Maven to this one. The package is `io.octopus.live` under either name.
+That's all a blueprint that keeps jobs in memory needs. A database, Redis or
+Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
+
+1.0.0 was first published as `octopus-live-engine`; that name points Maven to
+`octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0. The package is
+`io.octopus.live` under either name.
+
+### Upgrading from 1.0.0
+
+- **Add the libraries your blueprints use.** The SDK no longer brings Temporal,
+  the JDBC drivers or Jedis. A blueprint whose `persistence` needs one that's
+  missing fails to load, naming the dependency to add.
+- **`allowed_initiator_roles` is refused** when the blueprint loads. It trusted
+  roles the caller sent in a header, so any caller could claim them. Use
+  `RoleAuthorizationMiddleware`; see [Require a role](#require-a-role).
+- **`store: sqlite` is refused.** It used to keep jobs in memory without saying so.
+- **A false condition skips its step's own activity** when the step also has
+  branches; only the `else` branch runs. 1.0.0 ran the activity as well.
+- **`RoleAuthorizationMiddleware` matches the core's.** A request with verified
+  claims has only the claims' roles, and `admin` or `system` no longer passes
+  every role check.
+- **A blueprint's middlewares are built once and kept**, as in the other SDKs.
+  1.0.0 built them again for every request, so `RateLimitMiddleware` never
+  limited anything and the in-memory cache never hit.
+- A blueprint file that can't be parsed is skipped with a warning, not silently.
 
 ## Hello world
 
@@ -145,8 +168,22 @@ persistence:
   dsn: "postgres://user:password@localhost:5432/octopus"
 ```
 
-The tables are created when the engine starts. The Java SDK has no SQLite store
-yet: `store: sqlite` keeps jobs in memory.
+The tables are created when the engine starts. Add the store's library to your
+build; the SDK doesn't bring it:
+
+| In the blueprint | Add |
+|---|---|
+| `store: postgres` | `org.postgresql:postgresql` |
+| `store: mysql` | `com.mysql:mysql-connector-j` |
+| `store: sqlserver` | `com.microsoft.sqlserver:mssql-jdbc` |
+| `store: redis`, or a Redis `RedisCacheMiddleware` | `redis.clients:jedis` |
+| `temporal:` | `io.temporal:temporal-sdk` |
+
+Without it, the blueprint fails to load with a message naming what to add. The
+cache middleware is the exception: it caches in memory instead, as it does when
+Redis can't be reached.
+
+The Java SDK has no SQLite store: `store: sqlite` is refused.
 
 ## Who can see the visualizer
 
@@ -185,6 +222,26 @@ middlewares:
     config:
       valid_keys: ["<your key>"]
 ```
+
+## Require a role
+
+`RoleAuthorizationMiddleware` lets a request through only if the caller has one
+of `required_roles`. The roles come from the claims of a verified bearer token,
+so put `BearerAuthAndClaimsMiddleware` before it:
+
+```yaml
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    config:
+      jwt_secret: "<your HS256 secret>"
+  - name: RoleAuthorization
+    config:
+      required_roles: ["auditor"]
+```
+
+A request with no claims is checked against its `X-User-Roles` header (or
+`roles_header`) instead. The caller can set that header, so rely on it only
+behind a gateway that sets it.
 
 The blueprint format, middlewares and visualizer are documented in the [OCTOPUS Live Engine repository](https://github.com/martinkatamba/octopus_live_engine).
 

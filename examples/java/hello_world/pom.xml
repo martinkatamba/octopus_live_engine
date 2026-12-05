@@ -13,12 +13,12 @@
     </properties>
 
     <dependencies>
-        <!-- Not on Maven Central yet: install it from this repository first,
-             (cd ../../../java && mvn -q -DskipTests install) -->
+        <!-- From Maven Central. To try this repository's SDK instead, install it
+             first: (cd ../../../java && mvn -q -DskipTests install) -->
         <dependency>
             <groupId>io.github.martinkatamba</groupId>
             <artifactId>octopus-live-wire</artifactId>
-            <version>1.0.0</version>
+            <version>2.0.0</version>
         </dependency>
     </dependencies>
 
