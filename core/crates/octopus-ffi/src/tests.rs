@@ -441,6 +441,120 @@ fn live_events_reach_a_subscriber() {
 }
 
 /// A host registry: answers for "Shout" only and counts the calls.
+/// A slow subscriber: each event takes a while, so more queue up behind it.
+/// `engine` and `id` let the callback end its own subscription.
+#[derive(Default)]
+struct SlowSubscriber {
+    events: AtomicUsize,
+    in_callback: std::sync::atomic::AtomicBool,
+    engine: std::sync::atomic::AtomicPtr<OctopusEngine>,
+    id: std::sync::atomic::AtomicU64,
+    unsubscribe_on_first: bool,
+}
+
+unsafe extern "C" fn slow_event(user_data: *mut c_void, _event: *const u8, _len: usize) {
+    let sub = &*(user_data as *const SlowSubscriber);
+    sub.in_callback.store(true, Ordering::SeqCst);
+    let n = sub.events.fetch_add(1, Ordering::SeqCst) + 1;
+    if sub.unsubscribe_on_first && n == 1 {
+        // Returns at once from the callback's own thread.
+        octopus_unsubscribe(
+            sub.engine.load(Ordering::SeqCst),
+            sub.id.load(Ordering::SeqCst),
+        );
+    }
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    sub.in_callback.store(false, Ordering::SeqCst);
+}
+
+/// Subscribes `sub` to job `job` and runs it.
+unsafe fn subscribe_and_run(
+    engine: *mut OctopusEngine,
+    sub: *const SlowSubscriber,
+    job: &str,
+) -> u64 {
+    (*sub).engine.store(engine, Ordering::SeqCst);
+    let id = octopus_subscribe_events(
+        engine,
+        c(job).as_ptr(),
+        Some(slow_event),
+        sub as *mut c_void,
+    );
+    assert!(id > 0);
+    (*sub).id.store(id, Ordering::SeqCst);
+    let input = format!(r#"{{"name": "Ev", "job_id": "{}"}}"#, job);
+    let mut out = OctopusBuf::from_vec(Vec::new());
+    assert_eq!(
+        octopus_execute(engine, c("greet").as_ptr(), c(&input).as_ptr(), 0, &mut out),
+        OCTOPUS_OK
+    );
+    take(out);
+    id
+}
+
+fn wait_for_an_event(sub: &SlowSubscriber) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while sub.events.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(sub.events.load(Ordering::SeqCst) > 0);
+}
+
+#[test]
+fn no_event_arrives_after_unsubscribe_returns() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    // On the heap, and freed right after unsubscribing, as a host would.
+    let sub = Box::into_raw(Box::<SlowSubscriber>::default());
+    unsafe {
+        let id = subscribe_and_run(engine, sub, "job-slow");
+        wait_for_an_event(&*sub);
+        octopus_unsubscribe(engine, id);
+        assert!(!(*sub).in_callback.load(Ordering::SeqCst));
+        let seen = (*sub).events.load(Ordering::SeqCst);
+        // A run sends several events; the slow callback has had one or two.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!((*sub).events.load(Ordering::SeqCst), seen);
+        drop(Box::from_raw(sub));
+        octopus_unsubscribe(engine, id); // a second time does nothing
+        octopus_engine_free(engine);
+    }
+}
+
+#[test]
+fn the_callback_can_end_its_own_subscription() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    let sub = SlowSubscriber {
+        unsubscribe_on_first: true,
+        ..Default::default()
+    };
+    unsafe {
+        subscribe_and_run(engine, &sub, "job-self");
+        wait_for_an_event(&sub);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(sub.events.load(Ordering::SeqCst), 1);
+        octopus_engine_free(engine);
+    }
+}
+
+#[test]
+fn freeing_the_engine_ends_its_subscriptions() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    let sub = Box::into_raw(Box::<SlowSubscriber>::default());
+    unsafe {
+        subscribe_and_run(engine, sub, "job-free");
+        wait_for_an_event(&*sub);
+        octopus_engine_free(engine);
+        assert!(!(*sub).in_callback.load(Ordering::SeqCst));
+        let seen = (*sub).events.load(Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!((*sub).events.load(Ordering::SeqCst), seen);
+        drop(Box::from_raw(sub));
+    }
+}
+
 unsafe extern "C" fn resolve(
     user_data: *mut c_void,
     name: *const u8,

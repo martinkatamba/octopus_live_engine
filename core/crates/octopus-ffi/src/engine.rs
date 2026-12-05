@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use std::sync::mpsc::Receiver;
@@ -33,9 +33,34 @@ use crate::{
 /// waits for running calls to finish.
 pub struct OctopusEngine {
     engine: RwLock<Engine>,
-    subscriptions: Mutex<HashMap<u64, Box<dyn FnOnce() + Send>>>,
+    subscriptions: Mutex<HashMap<u64, Subscription>>,
     next_subscription: AtomicU64,
 }
+
+/// A live-event subscription: the thread that calls the host's callback, and
+/// what ends it.
+struct Subscription {
+    stopped: Arc<AtomicBool>,
+    unsubscribe: Box<dyn FnOnce() + Send>,
+    delivery: std::thread::JoinHandle<()>,
+}
+
+impl Subscription {
+    /// Ends the subscription. When this returns, the callback isn't running
+    /// and won't be called again, so the host may free its `user_data`.
+    /// Called from the callback itself, it can't wait for the callback to
+    /// return, but no other call follows.
+    fn end(self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        (self.unsubscribe)();
+        if self.delivery.thread().id() != std::thread::current().id() {
+            let _ = self.delivery.join();
+        }
+    }
+}
+
+/// How often a delivery thread with no events checks whether it was stopped.
+const DELIVERY_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Collects an activity's result; see [`octopus_out_write`].
 pub struct OctopusOut {
@@ -159,7 +184,8 @@ pub unsafe extern "C" fn octopus_engine_new(config_json: *const c_char) -> *mut 
     created
 }
 
-/// Frees an engine and ends its event subscriptions.
+/// Frees an engine and ends its event subscriptions. When it returns, no
+/// event callback is running or will run.
 ///
 /// # Safety
 /// `engine` came from [`octopus_engine_new`], no call on it is running, and it
@@ -172,8 +198,8 @@ pub unsafe extern "C" fn octopus_engine_free(engine: *mut OctopusEngine) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let engine = Box::from_raw(engine);
         let subs = std::mem::take(&mut *engine.subscriptions.lock().unwrap());
-        for (_, unsubscribe) in subs {
-            unsubscribe();
+        for (_, sub) in subs {
+            sub.end();
         }
         engine.engine.read().unwrap().stop_embedded_worker();
     }));
@@ -1350,12 +1376,14 @@ pub unsafe extern "C" fn octopus_client_ip(
 
 // --- Live events ---
 
-/// Calls `callback` with each live event of a job until
-/// [`octopus_unsubscribe`]. Returns the subscription ID, or 0 on failure.
+/// Calls `callback` with each live event of a job, one at a time on a thread
+/// of its own, until [`octopus_unsubscribe`] or [`octopus_engine_free`].
+/// Returns the subscription ID, or 0 on failure.
 ///
 /// # Safety
 /// `engine` is a live engine and `job_id` a NUL-terminated string. `callback`
-/// and `user_data` stay valid until the subscription ends.
+/// and `user_data` stay valid until `octopus_unsubscribe` (or
+/// `octopus_engine_free`) returns.
 #[no_mangle]
 pub unsafe extern "C" fn octopus_subscribe_events(
     engine: *const OctopusEngine,
@@ -1375,23 +1403,50 @@ pub unsafe extern "C" fn octopus_subscribe_events(
             .subscribe_events(job_id)
             .map_err(Error::engine)?;
         let user_data = UserData(user_data);
-        std::thread::spawn(move || {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopped);
+        let delivery = std::thread::spawn(move || {
             let user_data = user_data;
-            // Ends when the subscription is dropped and the channel closes.
-            while let Ok(ev) = rx.recv() {
-                let text = Value::Object(vmap! { "event" => ev.event, "data" => ev.data })
-                    .to_json_string();
-                callback(user_data.0, text.as_ptr(), text.len());
+            // Events still queued when the subscription ends are dropped: the
+            // host may free user_data as soon as octopus_unsubscribe returns.
+            loop {
+                match rx.recv_timeout(DELIVERY_POLL) {
+                    Ok(ev) => {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let text = Value::Object(vmap! { "event" => ev.event, "data" => ev.data })
+                            .to_json_string();
+                        callback(user_data.0, text.as_ptr(), text.len());
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
             }
         });
         id = e.next_subscription.fetch_add(1, Ordering::Relaxed);
-        e.subscriptions.lock().unwrap().insert(id, unsubscribe);
+        e.subscriptions.lock().unwrap().insert(
+            id,
+            Subscription {
+                stopped,
+                unsubscribe,
+                delivery,
+            },
+        );
         Ok(OCTOPUS_OK)
     });
     id
 }
 
-/// Ends a subscription. Events already queued may still arrive.
+/// Ends a subscription. When it returns, the callback isn't running and won't
+/// be called again: events still queued are dropped, and the host may free
+/// `user_data`. It waits for a callback that is running to return, so don't
+/// call it while holding a lock the callback takes. From inside the callback
+/// it returns at once, and no further call follows.
 ///
 /// # Safety
 /// `engine` is a live engine.
@@ -1399,9 +1454,11 @@ pub unsafe extern "C" fn octopus_subscribe_events(
 pub unsafe extern "C" fn octopus_unsubscribe(engine: *const OctopusEngine, subscription: u64) {
     guard(|| {
         let e = engine_ref(engine)?;
-        let unsubscribe = e.subscriptions.lock().unwrap().remove(&subscription);
-        if let Some(unsubscribe) = unsubscribe {
-            unsubscribe();
+        // Out of the map first: the callback may call into the engine while
+        // this waits for it.
+        let sub = e.subscriptions.lock().unwrap().remove(&subscription);
+        if let Some(sub) = sub {
+            sub.end();
         }
         Ok(OCTOPUS_OK)
     });

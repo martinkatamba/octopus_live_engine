@@ -1,7 +1,9 @@
 [package]
 name = "octopus-live-ffi"
 description = "C ABI over octopus-core, loaded by the Python, .NET, Java and Go SDKs"
-version.workspace = true
+# Ahead of the workspace's 0.2.0: 0.2.1 fixed live-event delivery after
+# octopus_unsubscribe, and octopus-live-core didn't change.
+version = "0.2.1"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
