@@ -50,12 +50,13 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       (2026-11-30, see done.md): each adds the missing columns when it opens
       a database. Testing them found that Go's and .NET's SQL Server stores
       had never worked; they do now.
-- [ ] Go on SQL Server's default self-signed certificate: Go 1.23 and later
+- [x] Go on SQL Server's default self-signed certificate: Go 1.23 and later
       refuse it ("x509: negative serial number"), even with
       `TrustServerCertificate=True`. An app has to set
       `GODEBUG=x509negativeserial=1` (or `//go:debug` in its main package),
-      or give the server a proper certificate. Document it, or find a
-      driver setting that avoids it.
+      or give the server a proper certificate. Documented in the Go README
+      for `go/v1.1.0` (2026-12-06). Not tried: a driver setting that avoids
+      it.
 - [ ] Java's `createDataSource` doesn't read SQL Server's ADO strings
       (`Server=host,1433;Database=...`), which the other SDKs accept; it
       takes `sqlserver://` URLs and JDBC URLs only.
@@ -66,7 +67,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       null. Add the stores, or refuse `store: sqlite` loudly. Their READMEs
       say so for now (2026-12-01).
       - [x] Java refuses `store: sqlite` from 2.0.0 (prepared 2026-12-05).
-      - [ ] Go.
+      - [x] Go has a SQLite store from `go/v1.1.0` (prepared 2026-12-06),
+            on `modernc.org/sqlite` (pure Go, no cgo).
 - [x] Java serves the tooling routes (visualizer, job history, status,
       timeline, diagrams, docs) to anyone, and doesn't check the key given to
       `new LiveEngine(apiKey)` on any route. Done 2026-12-01: `EngineOptions`
@@ -527,6 +529,34 @@ Done so far is in done.md.
       The second line makes the proxy fetch it, so pkg.go.dev lists it.
       Checked after the release: hello_world, outside the repo, gets
       v1.0.1 from `go get …/go@latest` and answers as its README says.
+- [ ] Release `go/v1.1.0` (prepared 2026-12-06). Nothing in `go/` had
+      changed since `go/v1.0.1`; this release adds:
+      - A SQLite store. `store: sqlite` used to keep jobs in memory without
+        saying so. It now writes to a file, resolved as the core does:
+        `path`, `sqlite_path` or `db_path`, then `dsn`, `url`,
+        `connection_string` or `SQLITE_PATH`, else
+        `data/octopus_state.sqlite`; the folder is created. It uses the
+        core's settings (one connection, a 5 s busy timeout, WAL, foreign
+        keys on), and a file that can't be opened keeps jobs in memory with
+        a warning, as the other stores do. The driver,
+        `modernc.org/sqlite` v1.63.0, is pure Go and bundled like the
+        others; it also moves `golang.org/x/sys` to v0.49.0. The SQLite
+        dialect and its migrations were already there.
+      - `RoleAuthorizationMiddleware`, as the core has it (D11): the
+        verified claims' `roles` (or `role`) when the request has claims,
+        else `roles_header` (default `X-User-Roles`); exact matches; the
+        core's names (`RoleAuthorization`, `Rbac`, …). Go refuses
+        `allowed_initiator_roles`, so a Go blueprint had no way to require a
+        role.
+      - The README documents the SQL Server certificate workaround.
+
+      Minor, not major: nothing that worked before changes. Three examples
+      that declared `store: sqlite` now really write their jobs to
+      `data/*.sqlite` (ignored by git), and every example's `go.sum` has
+      the driver.
+
+      To release, by hand, after merging: tag `go/v1.1.0` on `main` and
+      ask the proxy for it, as above.
 
 ## Phase 7: retire the duplicates
 

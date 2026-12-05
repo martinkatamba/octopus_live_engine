@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -163,7 +164,15 @@ func (f *StoreFactory) Create(storeType string, config map[string]interface{}) p
 		}
 		return NewInMemoryStateStore()
 	case "sqlite", "sqlite3":
-		return NewRelationalStateStore(nil, &SqliteDialect{})
+		path := sqlitePath(config)
+		db, err := openSqlite(path)
+		if err != nil {
+			// As with the other stores: a store that can't be opened keeps
+			// jobs in memory, and says so.
+			fmt.Printf("⚠️ [SQLITE STORE] %v; keeping jobs in memory\n", err)
+			return NewRelationalStateStore(nil, &SqliteDialect{})
+		}
+		return NewRelationalStateStore(db, &SqliteDialect{})
 	case "inmemory", "memory":
 		return NewInMemoryStateStore()
 	default:
