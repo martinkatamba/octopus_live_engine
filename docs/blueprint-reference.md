@@ -775,8 +775,10 @@ with these differences:
 - It reads the main key names and only some aliases. Use the main names.
 - `api:` may also be a map with an `endpoints:` or `routes:` list, or a single
   route.
-- It refuses `allowed_initiator_roles` too.
-- `store: sqlite` keeps jobs in memory; Go has no SQLite store yet.
+- It refuses `allowed_initiator_roles` too. `RoleAuthorizationMiddleware`
+  replaces it, from `go/v1.1.0`.
+- `store: sqlite` keeps jobs in a SQLite file from `go/v1.1.0`, with the same
+  path keys and default; before that it kept them in memory.
 
 **Java** isn't in the conformance suite yet, and reads fewer keys. It ignores:
 

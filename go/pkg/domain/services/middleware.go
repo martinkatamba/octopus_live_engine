@@ -1155,6 +1155,13 @@ func BuildMiddlewareFromConfig(
 		}
 		return NewIpWhitelistMiddleware(allowed, blocked, customVal, cfg.Excludes, cfg.Exceptions, executor, dispatcher).Handler()
 
+	case "roleauthorizationmiddleware", "roleauthorization", "rbacmiddleware", "rbac":
+		roles := getStringSliceFromMap(cfg.Config, "required_roles", nil)
+		hdr := getStringFromMap(cfg.Config, "roles_header", "X-User-Roles")
+		mw := NewRoleAuthorizationMiddleware(roles, hdr, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
+		mw.Includes = cfg.Includes
+		return mw.Handler()
+
 	case "correlationidmiddleware", "correlationid", "requestidmiddleware", "requestid":
 		hdr := getStringFromMap(cfg.Config, "header_name", "X-Correlation-ID")
 		return NewCorrelationIdMiddleware(hdr, cfg.Excludes).Handler()
