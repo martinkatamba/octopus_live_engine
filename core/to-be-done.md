@@ -376,6 +376,33 @@ Done so far is in done.md.
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment. The 2.0.0 note in
         `examples/dotnet/hello_world/README.md` is gone.
+  - [ ] Publish 2.0.2 and `octopus-live-ffi` 0.2.1 (prepared 2026-12-05):
+        no event callback after `octopus_unsubscribe` returns.
+        - The bug: the C ABI's delivery thread kept calling the host's
+          event callback with events already queued after
+          `octopus_unsubscribe` (or `octopus_engine_free`) returned, and
+          its docs said so. A host can't know when to free `user_data`.
+          `live_events_reach_a_subscriber` crashed the ffi tests on Windows
+          (`STATUS_ACCESS_VIOLATION`, 2 of about 45 runs, on #59 and #61): a
+          late event wrote to the finished test's stack. .NET frees its
+          `GCHandle` when a live stream ends; a late event then carried a
+          freed handle, which, if .NET reused the slot, could reach another
+          subscription.
+        - The fix: ending a subscription stops its delivery thread and
+          waits for it, so when `octopus_unsubscribe` and
+          `octopus_engine_free` return, no callback is running or will run;
+          queued events are dropped. From inside the callback it returns at
+          once. Three tests cover it, and fail on the old code.
+        - The C contract stays version 1: no signature changed, and the new
+          rule is stricter than the old. .NET needs no code change (its
+          callback only does a non-blocking `TryWrite`).
+        - `octopus-live-ffi` gets 0.2.1 of its own; `octopus-live-core`
+          didn't change and stays 0.2.0, as does the Rust SDK, which
+          doesn't use the C ABI. Python's binding doesn't either.
+
+        By hand, after merging: run `ffi` on `main` with `publish` and
+        approve the `nuget` deployment; then, from an up-to-date `main`,
+        `cargo publish -p octopus-live-ffi` in `core/`.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`

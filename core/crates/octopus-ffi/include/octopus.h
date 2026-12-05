@@ -138,7 +138,8 @@ void octopus_buf_free(struct OctopusBuf buf);
 // `config_json` is null or a NUL-terminated string.
 struct OctopusEngine *octopus_engine_new(const char *config_json);
 
-// Frees an engine and ends its event subscriptions.
+// Frees an engine and ends its event subscriptions. When it returns, no
+// event callback is running or will run.
 //
 // # Safety
 // `engine` came from [`octopus_engine_new`], no call on it is running, and it
@@ -419,18 +420,24 @@ int32_t octopus_client_ip(const struct OctopusEngine *engine,
                           const char *real_ip,
                           struct OctopusBuf *out);
 
-// Calls `callback` with each live event of a job until
-// [`octopus_unsubscribe`]. Returns the subscription ID, or 0 on failure.
+// Calls `callback` with each live event of a job, one at a time on a thread
+// of its own, until [`octopus_unsubscribe`] or [`octopus_engine_free`].
+// Returns the subscription ID, or 0 on failure.
 //
 // # Safety
 // `engine` is a live engine and `job_id` a NUL-terminated string. `callback`
-// and `user_data` stay valid until the subscription ends.
+// and `user_data` stay valid until `octopus_unsubscribe` (or
+// `octopus_engine_free`) returns.
 uint64_t octopus_subscribe_events(const struct OctopusEngine *engine,
                                   const char *job_id,
                                   OctopusEventFn callback,
                                   void *user_data);
 
-// Ends a subscription. Events already queued may still arrive.
+// Ends a subscription. When it returns, the callback isn't running and won't
+// be called again: events still queued are dropped, and the host may free
+// `user_data`. It waits for a callback that is running to return, so don't
+// call it while holding a lock the callback takes. From inside the callback
+// it returns at once, and no further call follows.
 //
 // # Safety
 // `engine` is a live engine.
