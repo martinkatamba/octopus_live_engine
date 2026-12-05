@@ -263,9 +263,9 @@ done.md.
             `uv.lock` relocked and `python/.venv` updated.
 - [x] Publish the SDK as `octopus-live-wire` 1.3.0, and `octopus-live-engine`
       1.3.0, which only requires it (published 2026-11-29 from `4504fcb`).
-- [ ] Publish `octopus-core` 0.2.0 and `octopus-live-wire` 1.3.1, which pins
-      it (prepared 2026-12-05). PyPI has `octopus-core` 0.1.1 (2026-11-27),
-      without the core fixes Rust and .NET got in core 0.2.0:
+- [x] Publish `octopus-core` 0.2.0 and `octopus-live-wire` 1.3.1, which pins
+      it (published 2026-12-05 from `dea8785`). PyPI had `octopus-core` 0.1.1
+      (2026-11-27), without the core fixes Rust and .NET got in core 0.2.0:
       - The wheel is core 0.2.0: a repeated `job_id` answers with the
         first run's data, not an empty result (the Python engine had the
         same bug, fixed in `c2727b6`); Postgres and SQL Server calls time
@@ -278,12 +278,14 @@ done.md.
         `octopus-live-engine` stays at 1.3.0: it requires
         `octopus-live-wire>=1.3.0`, so it installs 1.3.1.
 
-      By hand, after merging: run `python-wheels` on `main` with
-      `publish`, and approve the `pypi` deployment (the core's wheels),
-      then `pypi-wire` (the SDK, which goes up once its core is on PyPI).
-      `pypi-sdk` (the old name) has nothing new and only warns. Then
-      relock `python/uv.lock`; it can't resolve `octopus-core` 0.2.0
-      before that.
+      Published by `python-wheels` with `publish` on `main`: the `pypi`
+      deployment (the core's 7 wheels), then `pypi-wire` (the SDK).
+      Installed from PyPI in a new environment, the hello world passes on
+      both engines, and `pip install octopus-live-engine` gets 1.3.1 and
+      core 0.2.0. `uv.lock` relocked (only these two and
+      `opentelemetry-api` changed). A run on `bbd0a46` earlier that day
+      uploaded nothing: `main` had no new versions yet, and `publish-sdk`
+      stopped, as it should.
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
 - [ ] Delete the Python engine internals (phase 7).
