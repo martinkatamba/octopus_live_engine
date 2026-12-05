@@ -233,7 +233,13 @@ jobs:
         with:
           user: ${{ secrets.NUGET_USER }}
       - name: Push
+        # nuget.org can take longer than the default 300 s to accept a package
+        # with five platforms' libraries, and may keep one whose upload timed
+        # out on our side (2.0.1 did). --skip-duplicate makes a re-run of this
+        # job succeed in that case, before nuget.org's index shows the version.
         run: >-
           dotnet nuget push nupkg/*.nupkg
           --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
           --source https://api.nuget.org/v3/index.json
+          --timeout 900
+          --skip-duplicate
