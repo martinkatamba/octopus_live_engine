@@ -261,10 +261,29 @@ done.md.
       - [x] `octopus-core` 0.1.1 and `octopus-live-engine` 1.1.1, which
             pins it, published from `852b321` (2026-11-27, see done.md);
             `uv.lock` relocked and `python/.venv` updated.
-- [ ] Publish the SDK as `octopus-live-wire` 1.3.0, and `octopus-live-engine`
-      1.3.0, which only requires it (prepared 2026-11-29, see done.md): run
-      `python-wheels` by hand on `main` with `publish` once the PR is merged,
-      and approve the `pypi-wire` deployment. PyPI has the pending publisher.
+- [x] Publish the SDK as `octopus-live-wire` 1.3.0, and `octopus-live-engine`
+      1.3.0, which only requires it (published 2026-11-29 from `4504fcb`).
+- [ ] Publish `octopus-core` 0.2.0 and `octopus-live-wire` 1.3.1, which pins
+      it (prepared 2026-12-05). PyPI has `octopus-core` 0.1.1 (2026-11-27),
+      without the core fixes Rust and .NET got in core 0.2.0:
+      - The wheel is core 0.2.0: a repeated `job_id` answers with the
+        first run's data, not an empty result (the Python engine had the
+        same bug, fixed in `c2727b6`); Postgres and SQL Server calls time
+        out even when the server hangs; a failed job says how it failed,
+        and both rollbacks reach the dispatcher.
+      - The SDK pins `opentelemetry-api<1.46`: with 1.46.0 (2026-12-04),
+        FastAPI 0.165's request telemetry raises a TypeError on every
+        request (#57).
+      - The binding's Python API is unchanged, and so is the SDK's.
+        `octopus-live-engine` stays at 1.3.0: it requires
+        `octopus-live-wire>=1.3.0`, so it installs 1.3.1.
+
+      By hand, after merging: run `python-wheels` on `main` with
+      `publish`, and approve the `pypi` deployment (the core's wheels),
+      then `pypi-wire` (the SDK, which goes up once its core is on PyPI).
+      `pypi-sdk` (the old name) has nothing new and only warns. Then
+      relock `python/uv.lock`; it can't resolve `octopus-core` 0.2.0
+      before that.
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
 - [ ] Delete the Python engine internals (phase 7).
