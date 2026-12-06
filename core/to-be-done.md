@@ -529,7 +529,8 @@ Done so far is in done.md.
       The second line makes the proxy fetch it, so pkg.go.dev lists it.
       Checked after the release: hello_world, outside the repo, gets
       v1.0.1 from `go get …/go@latest` and answers as its README says.
-- [ ] Release `go/v1.1.0` (prepared 2026-12-06). Nothing in `go/` had
+- [x] Release `go/v1.1.0` (released 2026-12-06, on `061754a`; the proxy
+      serves it as `@latest`). Nothing in `go/` had
       changed since `go/v1.0.1`; this release adds:
       - A SQLite store. `store: sqlite` used to keep jobs in memory without
         saying so. It now writes to a file, resolved as the core does:
@@ -555,8 +556,14 @@ Done so far is in done.md.
       `data/*.sqlite` (ignored by git), and every example's `go.sum` has
       the driver.
 
-      To release, by hand, after merging: tag `go/v1.1.0` on `main` and
-      ask the proxy for it, as above.
+      Released by tagging `go/v1.1.0` on `main` and asking the proxy for
+      it, as above. The proxy's first two fetches timed out ("fetch timed
+      out", 404); a later one worked: on a big repository, retry after a
+      few minutes. Checked after the release, outside the repo with an
+      empty module cache: hello_world, from `go get …/go@latest`, answers
+      its three README requests (200, 200, `{}` with a 400) and serves the
+      visualizer; a program with `store: sqlite` writes the file, and a
+      second engine reads the job back with its trace.
 
 ## Phase 7: retire the duplicates
 
