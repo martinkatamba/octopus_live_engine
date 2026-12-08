@@ -3,7 +3,7 @@
 Runs OCTOPUS YAML workflow blueprints inside your process: no Temporal server, worker or queue. It suits request-reply APIs that answer from memory, such as fraud scoring, tax and pricing, or login flows.
 
 - Steps with conditions, loops, jumps, retries, timeouts and saga compensation.
-- Declarative middlewares: API key, HS256 JWT, IP allow-list, rate limit, payload validation, caching and audit.
+- Declarative middlewares: API key, HS256 JWT, required roles, IP allow-list, rate limit, payload validation, caching and audit.
 - An HTTP server with an interactive visualizer at `/visualizer`, and live events per job at `/stream/<job_id>`.
 - Jobs in memory, or in Redis, Postgres, MySQL, SQL Server or SQLite.
 
@@ -48,6 +48,27 @@ visualizer, start from the hello-world example:
 | `temporal` | | Async steps on Temporal (`persistence.temporal`); building it needs `protoc` |
 
 `--no-default-features` builds a memory-only engine with no dependencies.
+
+## Require a role
+
+`RoleAuthorizationMiddleware` lets a request through only if the caller has one
+of `required_roles`. The roles come from the claims of a verified bearer token
+(`roles`, or else `role`), so put `BearerAuthAndClaimsMiddleware` before it:
+
+```yaml
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    config:
+      jwt_secret: "<your HS256 secret>"
+  - name: RoleAuthorization
+    config:
+      required_roles: ["auditor"]
+```
+
+Roles match exactly. A request with no claims is checked against its
+`X-User-Roles` header (or `roles_header`) instead. The caller can set that
+header, so rely on it only behind a gateway that sets it. This replaces
+`allowed_initiator_roles`, which the engine refuses.
 
 The blueprint format, middlewares and visualizer are documented in the [OCTOPUS Live Engine repository](https://github.com/martinkatamba/octopus_live_engine).
 

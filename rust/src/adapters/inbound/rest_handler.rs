@@ -13,7 +13,7 @@ use crate::domain::services::{
     run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest, ToolingDecision,
     ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
 };
-use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage};
+use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
 use crate::vmap;
 
@@ -944,11 +944,20 @@ pub fn register_live_routes_with_config(
                     match wf_uc.stream_events(&job_id) {
                         Ok((rx, cleanup)) => {
                             let (sse_tx, sse_rx) = mpsc::channel();
+                            // Ends the subscription when the client goes:
+                            // the writer then drops `sse_rx`, and the next
+                            // send, an event or a wake, fails.
                             std::thread::spawn(move || {
-                                while let Ok(ev) = rx.recv() {
-                                    let msg = SseEventMessage {
-                                        event: ev.event,
-                                        data: ev.data.to_json_string(),
+                                loop {
+                                    let msg = match rx.recv_timeout(SSE_POLL) {
+                                        Ok(ev) => SseEventMessage {
+                                            event: ev.event,
+                                            data: ev.data.to_json_string(),
+                                        },
+                                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                                            SseEventMessage::wake()
+                                        }
+                                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
                                     };
                                     if sse_tx.send(msg).is_err() {
                                         break;
