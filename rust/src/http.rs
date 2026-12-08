@@ -2,7 +2,7 @@ use crate::json::{Value, ValueMap};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, TcpListener, TcpStream};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -81,9 +81,28 @@ impl HttpResponse {
     }
 }
 
+/// One server-sent event. A message with empty `data` is not written: it
+/// only wakes the writer, so it can check that the client is still there
+/// (browsers don't dispatch an event without data either).
 pub struct SseEventMessage {
     pub event: String,
     pub data: String,
+}
+
+impl SseEventMessage {
+    /// The message a stream's producer sends while it has nothing to say.
+    /// Its `send` fails once the client has gone, which tells the producer
+    /// to stop.
+    pub(crate) fn wake() -> Self {
+        Self {
+            event: String::new(),
+            data: String::new(),
+        }
+    }
+
+    fn is_wake(&self) -> bool {
+        self.data.is_empty()
+    }
 }
 
 pub struct HttpContext {
@@ -363,6 +382,9 @@ impl Router {
         if let Some(rx) = ctx.sse_receiver.take() {
             let mut sse_buf = String::new();
             while let Ok(ev) = rx.recv() {
+                if ev.is_wake() {
+                    continue;
+                }
                 sse_buf.push_str(&format!("event:{}\ndata:{}\n\n", ev.event, ev.data));
             }
             ctx.header("Content-Type", "text/event-stream");
@@ -471,6 +493,9 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_REQUEST_HEAD_BYTES: usize = 64 * 1024;
 pub const MAX_REQUEST_HEADERS: usize = 100;
 pub const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often a live stream with nothing to send checks that its client is
+/// still connected. A stream ends this long, at most, after the client goes.
+pub(crate) const SSE_POLL: Duration = Duration::from_millis(250);
 
 enum HeadLine {
     Line(String),
@@ -584,11 +609,22 @@ fn handle_tcp_connection(mut stream: TcpStream, router: &Router) -> std::io::Res
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
         )?;
         stream.flush()?;
-        while let Ok(ev) = rx.recv() {
-            if write!(stream, "event: {}\ndata: {}\n\n", ev.event, ev.data).is_err() {
-                break;
+        loop {
+            match rx.recv_timeout(SSE_POLL) {
+                Ok(ev) if !ev.is_wake() => {
+                    if write!(stream, "event: {}\ndata: {}\n\n", ev.event, ev.data).is_err()
+                        || stream.flush().is_err()
+                    {
+                        break;
+                    }
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
-            if stream.flush().is_err() {
+            // A client that has closed the connection is gone even when no
+            // event comes to fail a write; dropping `rx` then tells the
+            // producer to stop.
+            if client_closed(&stream) {
                 break;
             }
         }
@@ -611,6 +647,24 @@ fn handle_tcp_connection(mut stream: TcpStream, router: &Router) -> std::io::Res
     stream.write_all(&ctx.resp_body)?;
     stream.flush()?;
     Ok(())
+}
+
+/// True when the client has closed its side of a live stream (or reset it).
+/// It sends nothing after the request, so a read finding the end means gone.
+fn client_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut byte = [0u8; 1];
+    let closed = match stream.peek(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ),
+    };
+    stream.set_nonblocking(false).is_err() || closed
 }
 
 fn status_reason(code: u16) -> &'static str {

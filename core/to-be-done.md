@@ -619,6 +619,24 @@ Done so far is in done.md.
       ```
       Pull `main` first: a checkout without #53 still says 0.1.0, and
       cargo refuses it as already on crates.io (nothing is uploaded).
+- [ ] Publish `octopus_live_engine` 1.1.1 (prepared 2026-12-07): a client
+      that leaves `/stream/<job_id>` ends its subscription.
+      - The bug: the stream's two threads (the connection's and the one
+        forwarding the core's events) only noticed a closed connection when
+        a write failed, so when the next event came. For a finished job, or
+        an unknown `job_id`, none ever comes: each abandoned stream kept
+        both threads and its subscription for the life of the process.
+        Go ends the stream with the request's context.
+      - The fix: while it has nothing to send, the writer checks every
+        250 ms whether the client has closed the connection, and the
+        forwarder whether the writer is still there; the subscription ends
+        within about half a second of the client leaving.
+        `tests/live_stream_test.rs` covers it, and fails on 1.1.0.
+      - No API change. The README has a "Require a role" section, as Go's
+        and Java's do; `RoleAuthorization` already ran in Rust, from the
+        core.
+      - `octopus-live-core` and `octopus-live-ffi` don't change. By hand,
+        on `main`: `cd rust && cargo publish`.
 
 ## The core: visualizer and saga gaps
 
