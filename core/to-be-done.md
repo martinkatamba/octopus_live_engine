@@ -104,9 +104,9 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       exception mapping and rollback) instead of escaping `executeSync`.
   - [ ] Release it: core 0.3.0 with `octopus-live-ffi` 0.3.0 and the Rust
         SDK 1.2.0 (#68, see the crates below), the `octopus-core` wheel
-        0.3.0 with `octopus-live-wire` 1.4.0 (prepared 2026-12-11, see the
-        Python SDK section), then OctopusLiveWire, `go/v1.2.0` and Java
-        2.1.0.
+        0.3.0 with `octopus-live-wire` 1.4.0 (#69, see the Python SDK
+        section), OctopusLiveWire 2.1.0 (prepared 2026-12-12, see the .NET
+        section), then `go/v1.2.0` and Java 2.1.0.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -449,6 +449,19 @@ Done so far is in done.md.
 
         Published by `ffi` with `publish` on `main` (the `nuget`
         deployment), and `cargo publish -p octopus-live-ffi` in `core/`.
+  - [ ] Publish 2.1.0 (prepared 2026-12-12): the package carries core
+        0.3.0's library, so a blueprint's loop can use `collect` (D22):
+        `{total, succeeded: [{index, item, output}], failed: [{index, item,
+        error}]}` in a data field, also when a failed item stops the loop.
+        - No .NET code change: the SDK hands blueprints to the core, and the
+          conformance runner already passes `039_loop_collect` and
+          `040_loop_collect_stops` on it (#67). No API change; the C
+          contract stays version 1.
+        - A minor version, not 2.0.3, for the new blueprint key, as the
+          Rust SDK (1.2.0) and `octopus-live-wire` (1.4.0) did.
+
+        By hand, after merging: run `ffi` on `main` with `publish`, then
+        approve the `nuget` deployment.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`

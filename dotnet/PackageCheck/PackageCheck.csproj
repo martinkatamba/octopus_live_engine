@@ -3,7 +3,7 @@
   hello world on it. It references the package, not the project, so restore it from
   the folder `dotnet pack` wrote:
 
-    dotnet run -p:OctopusLiveWireVersion=2.0.2 -p:RestoreAdditionalProjectSources=<folder>
+    dotnet run -p:OctopusLiveWireVersion=2.1.0 -p:RestoreAdditionalProjectSources=<folder>
 
   The ffi workflow runs it on every platform the package carries the core for.
 -->
