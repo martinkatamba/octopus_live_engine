@@ -751,6 +751,15 @@ impl PipelineManager {
             .unwrap_or("item")
             .to_string();
 
+        // `collect` names a data field for the per-item outcomes (D22).
+        let collect_field = loop_cfg
+            .get("collect")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut collected = LoopCollector::default();
+
         let mut loop_results: Vec<Value> = Vec::new();
         let mut failures: Vec<Value> = Vec::new();
         let start_t = now_utc();
@@ -762,7 +771,7 @@ impl PipelineManager {
             let mut item_payload = state.data.clone();
             item_payload.insert("_item".to_string(), item.clone());
             item_payload.insert("_index".to_string(), Value::Int(i as i64));
-            item_payload.insert(item_var_name.clone(), item);
+            item_payload.insert(item_var_name.clone(), item.clone());
 
             if step.activity.is_empty() {
                 continue;
@@ -774,7 +783,9 @@ impl PipelineManager {
                     .map(|e| e.message)
                     .unwrap_or_else(|| err_str.clone());
                 failures.push(Value::String(format!("item {}: {}", i, message)));
+                collected.failed(i, item, &message);
                 if !continue_on_error {
+                    collected.write(collect_field.as_deref(), &mut state.data);
                     state.traces.push(StepExecutionTrace {
                         step_id: step.id.clone(),
                         activity_name: step.activity.clone(),
@@ -800,6 +811,7 @@ impl PipelineManager {
                 continue;
             }
             loop_results.push(Value::Object(out.clone()));
+            collected.succeeded(i, item, &out);
             for (k, v) in out {
                 state.data.insert(k, v);
             }
@@ -809,6 +821,7 @@ impl PipelineManager {
             format!("{}_results", step.id),
             Value::Array(loop_results.clone()),
         );
+        collected.write(collect_field.as_deref(), &mut state.data);
         let trace = StepExecutionTrace {
             step_id: step.id.clone(),
             activity_name: step.activity.clone(),
@@ -1674,5 +1687,48 @@ impl IWorkflowEngine for PipelineManager {
             .read()
             .unwrap()
             .list_states(workflow_name, limit)
+    }
+}
+
+/// A loop's per-item outcomes, for its `collect` field (decision D22):
+/// `{"total", "succeeded": [{"index", "item", "output"}], "failed":
+/// [{"index", "item", "error"}]}`, in item order.
+#[derive(Default)]
+struct LoopCollector {
+    succeeded: Vec<Value>,
+    failed: Vec<Value>,
+}
+
+impl LoopCollector {
+    fn succeeded(&mut self, index: usize, item: Value, output: &ValueMap) {
+        self.succeeded.push(Value::Object(vmap! {
+            "index" => index as i64,
+            "item" => item,
+            "output" => Value::Object(output.clone()),
+        }));
+    }
+
+    fn failed(&mut self, index: usize, item: Value, error: &str) {
+        self.failed.push(Value::Object(vmap! {
+            "index" => index as i64,
+            "item" => item,
+            "error" => error,
+        }));
+    }
+
+    /// Puts the outcomes so far in `field` of the job's data, if the loop
+    /// names one.
+    fn write(&self, field: Option<&str>, data: &mut ValueMap) {
+        let Some(field) = field else {
+            return;
+        };
+        data.insert(
+            field.to_string(),
+            Value::Object(vmap! {
+                "total" => (self.succeeded.len() + self.failed.len()) as i64,
+                "succeeded" => Value::Array(self.succeeded.clone()),
+                "failed" => Value::Array(self.failed.clone()),
+            }),
+        );
     }
 }

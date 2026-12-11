@@ -1,0 +1,41 @@
+{
+  "description": "A loop with collect puts each item's outcome in that data field, in item order: {total, succeeded: [{index, item, output}], failed: [{index, item, error}]}. <step_id>_results and the trace are unchanged. With no items, both lists are empty. (Decision D22.)",
+  "workflow": "conf_loop_collect",
+  "activities": {
+    "ProcessItem": [{"return": {"ok": 1}}, {"fail": "bad item"}, {"return": {"ok": 3}}]
+  },
+  "runs": [
+    {
+      "input": {"items": ["a", "b", "c"]},
+      "expect": {
+        "status": "COMPLETED",
+        "data": {
+          "ok": 3,
+          "batch": {
+            "total": 3,
+            "succeeded": [
+              {"index": 0, "item": "a", "output": {"ok": 1}},
+              {"index": 2, "item": "c", "output": {"ok": 3}}
+            ],
+            "failed": [{"index": 1, "item": "b", "error": "bad item"}]
+          }
+        },
+        "lengths": {"step_each_results": 3},
+        "calls": {"ProcessItem": 3},
+        "traces": [{
+          "step_id": "step_each",
+          "status": "COMPLETED",
+          "output_payload": {"iterations": 3, "failures": ["item 1: bad item"]}
+        }]
+      }
+    },
+    {
+      "input": {"items": []},
+      "expect": {
+        "status": "COMPLETED",
+        "data": {"batch": {"total": 0, "succeeded": [], "failed": []}},
+        "calls": {"ProcessItem": 0}
+      }
+    }
+  ]
+}

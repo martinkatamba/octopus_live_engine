@@ -4,7 +4,7 @@
 // core/conformance/decisions.md): condition with field/variable, operator
 // and value; conditions groups with match: all | any; and the Temporal
 // engines' operator list, whose semantics are ported from
-// octopus_workflow_engine_go/pkg/octopus/domain/strategies/operators.go.
+// octopus_workflow_engine/go/pkg/octopus/domain/strategies/operators.go.
 // rule: strings are expressions with and, or, not, parentheses and
 // comparisons (D2); a rule that does not parse is refused at load.
 package services
