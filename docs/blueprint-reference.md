@@ -827,6 +827,8 @@ with these differences:
   replaces it, from `go/v1.1.0`.
 - `store: sqlite` keeps jobs in a SQLite file from `go/v1.1.0`, with the same
   path keys and default; before that it kept them in memory.
+- `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
+  wrote nothing.
 
 **Java** isn't in the conformance suite yet, and reads fewer keys. It ignores:
 
