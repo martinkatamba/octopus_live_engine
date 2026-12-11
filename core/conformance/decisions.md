@@ -31,9 +31,12 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D19 | A loop step's trace output has `iterations`, `results` and `failures`, the lists empty rather than missing or null. An item that fails fails the step, unless the loop sets `continue_on_error`: then the item adds `{"_error", "_index"}` to the results and `item <i>: <error>` to the failures, and the loop goes on. Decided 2026-11-01. | 036 | — |
 | D20 | A condition is traced when it decides a step that has no work of its own, or skips a step that has. The trace's activity is `condition`; its input holds every field the condition names, keyed by the path as written, whether or not a short-circuited `and`/`or` reached it (null when missing, masked like any payload); its output holds `result`, `branch` (`then`, `else` or `skip`) and, when the step's own work did not run, `skipped: true`. Engines may add keys of their own to the output. Decided 2026-11-01. | 037 | — |
 | D21 | A step with an activity (or loop), a condition and branches runs its own work first when the condition holds, then the `then` branch, then the next step; the branch sees the work's output. When the condition is false the work is skipped (D1) and the `else` branch runs. Decided 2026-11-01. | 038 | — |
+| D22 | A loop with `collect: <field>` puts each item's outcome in that data field when the loop ends: `{"total", "succeeded": [{"index", "item", "output"}], "failed": [{"index", "item", "error"}]}`, in item order, the lists empty rather than missing. `total` counts the items run; `error` is the item's message as in its `_error`. Without `continue_on_error`, the field is written before the step fails, with the failed item in `failed`. `<step_id>_results` and the trace are unchanged. Decided 2026-12-11. | 039, 040 | — |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
 2026-10-28. On D14–D18 the core, Rust, Go and Python conform since
-2026-10-31, and on D19–D21 since 2026-11-01. D9 still needs documenting in the public docs. The conformance report shows
+2026-10-31, and on D19–D21 since 2026-11-01. On D22 the core, Go, Python and Java
+conform since 2026-12-11 (Java, which has no runner, by its own tests; it
+also adopted D19 then). D9 still needs documenting in the public docs. The conformance report shows
 the current state.

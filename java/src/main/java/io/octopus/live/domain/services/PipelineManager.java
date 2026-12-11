@@ -17,6 +17,7 @@ import java.io.StringWriter;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -217,7 +218,15 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
             // Loop execution
             if (step.getLoop() != null || step.getForEach() != null) {
-                executeLoopStep(step, blueprint, state);
+                String loopStartIso = Instant.now().toString();
+                long loopStart = System.nanoTime();
+                try {
+                    executeLoopStep(step, blueprint, state);
+                } catch (LoopItemFailure failure) {
+                    // The loop has added the step's FAILED trace.
+                    double durationMs = (System.nanoTime() - loopStart) / 1_000_000.0;
+                    throw failStep(step, blueprint, state, failure, loopStartIso, durationMs, sagaActions, jobId, startNanos, false);
+                }
                 stepIndex++;
                 continue;
             }
@@ -268,112 +277,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
                         stateStore.publishEvent(jobId, new LiveEvent("step_completed", trace));
                     } catch (Exception ex) {
-                        long durationNano = System.nanoTime() - startTime;
-                        double durationMs = durationNano / 1_000_000.0;
-
-                        StepExecutionTrace failTrace = new StepExecutionTrace();
-                        failTrace.setStepId(step.getId());
-                        failTrace.setActivityName(step.getActivity());
-                        failTrace.setStatus("FAILED");
-                        failTrace.setErrorMessage(ex.getMessage());
-                        failTrace.setInputPayload(maskPayload(blueprint, step, state.getData()));
-                        failTrace.setStartedAt(startIso);
-                        failTrace.setFinishedAt(Instant.now().toString());
-                        failTrace.setDurationMs(durationMs);
-
-                        state.getTraces().add(failTrace);
-                        state.setError(ex.getMessage());
-                        state.setStatus(ExecutionStatus.FAILED);
-
-                        MiddlewareExceptionConfig excCfg = findExceptionConfig(step, blueprint, ex);
-                        if (excCfg != null) {
-                            String msg = excCfg.getMessage() != null && !excCfg.getMessage().isBlank() ? excCfg.getMessage() : ex.getMessage();
-                            int code = excCfg.getCode() != 0 ? excCfg.getCode() : 400;
-                            state.setError(msg);
-                            state.setErrorCode(code);
-                            state.setErrorType(excCfg.getException());
-
-                            if (excCfg.getActivity() != null && !excCfg.getActivity().isBlank() && activityExecutor != null) {
-                                StringWriter sw = new StringWriter();
-                                ex.printStackTrace(new PrintWriter(sw));
-                                String stackTrace = sw.toString();
-
-                                Map<String, Object> actPayload = new HashMap<>();
-                                actPayload.put("exception", excCfg.getException());
-                                actPayload.put("error", excCfg.getException());
-                                actPayload.put("error_type", ex.getClass().getSimpleName());
-                                actPayload.put("error_message", ex.getMessage() != null ? ex.getMessage() : "");
-                                actPayload.put("message", msg);
-                                actPayload.put("status_code", code);
-                                actPayload.put("job_id", jobId);
-                                actPayload.put("workflow_name", blueprint.getWorkflowName());
-                                actPayload.put("failing_step_id", step.getId());
-                                actPayload.put("route", state.getRoute() != null ? state.getRoute() : "");
-                                actPayload.put("path", state.getRoute() != null ? state.getRoute() : "");
-                                actPayload.put("method", state.getMethod() != null ? state.getMethod() : "POST");
-                                actPayload.put("client_host", "127.0.0.1");
-                                actPayload.put("stack_trace", stackTrace);
-                                actPayload.put("traceback", stackTrace);
-                                actPayload.put("timestamp", Instant.now().toString());
-                                actPayload.put("data", new HashMap<>(state.getData()));
-
-                                if (excCfg.isAsync()) {
-                                    StepExecutionTrace excTrace = new StepExecutionTrace();
-                                    excTrace.setStepId("exc_" + excCfg.getActivity().toLowerCase());
-                                    excTrace.setActivityName(excCfg.getActivity());
-                                    excTrace.setStatus("ASYNC_DISPATCHED");
-                                    excTrace.setAsync(true);
-                                    excTrace.setInputPayload(maskPayload(blueprint, step, actPayload));
-                                    Map<String, Object> out = new HashMap<>();
-                                    out.put("async_dispatched", true);
-                                    out.put("dispatcher", asyncDispatcher.getDispatcherType());
-                                    excTrace.setOutputPayload(out);
-                                    excTrace.setStartedAt(Instant.now().toString());
-                                    excTrace.setFinishedAt(Instant.now().toString());
-                                    state.getTraces().add(excTrace);
-
-                                    asyncDispatcher.dispatch(excCfg.getActivity(), actPayload, jobId, "exc_" + excCfg.getActivity().toLowerCase(), activityExecutor);
-                                } else {
-                                    long actStart = System.nanoTime();
-                                    try {
-                                        Map<String, Object> actRes = activityExecutor.executeActivity(excCfg.getActivity(), actPayload);
-                                        double actDurMs = (System.nanoTime() - actStart) / 1_000_000.0;
-                                        StepExecutionTrace excTrace = new StepExecutionTrace();
-                                        excTrace.setStepId("exc_" + excCfg.getActivity().toLowerCase());
-                                        excTrace.setActivityName(excCfg.getActivity());
-                                        excTrace.setStatus("COMPLETED");
-                                        excTrace.setInputPayload(maskPayload(blueprint, step, actPayload));
-                                        excTrace.setOutputPayload(maskPayload(blueprint, step, actRes != null ? actRes : new HashMap<>()));
-                                        excTrace.setDurationMs(actDurMs);
-                                        excTrace.setStartedAt(Instant.now().toString());
-                                        excTrace.setFinishedAt(Instant.now().toString());
-                                        state.getTraces().add(excTrace);
-                                    } catch (Exception actErr) {
-                                        // logged
-                                    }
-                                }
-                            }
-                        }
-
-                        // Trigger Saga Rollback based on mode
-                        if (!sagaActions.isEmpty()) {
-                            if ("async".equalsIgnoreCase(blueprint.getCompensationMode())) {
-                                List<SagaManager.SagaAction> actionsCopy = new ArrayList<>(sagaActions);
-                                for (SagaManager.SagaAction action : actionsCopy) {
-                                    asyncDispatcher.dispatch(action.getCompensation(), action.getPayload(), jobId, "saga_" + action.getStepId(), activityExecutor);
-                                }
-                            } else {
-                                sagaManager.executeCompensations(sagaActions);
-                            }
-                            state.setStatus(ExecutionStatus.ROLLED_BACK);
-                        }
-
-                        state.setFinishedAt(Instant.now().toString());
-                        state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
-
-                        stateStore.saveState(state);
-                        stateStore.publishEvent(jobId, new LiveEvent("workflow_failed", state));
-                        throw new RuntimeException(ex);
+                        double durationMs = (System.nanoTime() - startTime) / 1_000_000.0;
+                        throw failStep(step, blueprint, state, ex, startIso, durationMs, sagaActions, jobId, startNanos, true);
                     }
                 }
             }
@@ -422,6 +327,121 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         return state;
     }
 
+    /**
+     * Marks the job failed by {@code ex} at {@code step}: the step's FAILED
+     * trace (unless the caller added it), the blueprint's exception mapping,
+     * the saga rollback, then saves the job. Returns the exception to throw.
+     */
+    private RuntimeException failStep(WorkflowStep step, WorkflowBlueprint blueprint, ExecutionState state, Exception ex,
+                                      String startIso, double durationMs, List<SagaManager.SagaAction> sagaActions,
+                                      String jobId, long startNanos, boolean addTrace) {
+        if (addTrace) {
+            StepExecutionTrace failTrace = new StepExecutionTrace();
+            failTrace.setStepId(step.getId());
+            failTrace.setActivityName(step.getActivity());
+            failTrace.setStatus("FAILED");
+            failTrace.setErrorMessage(ex.getMessage());
+            failTrace.setInputPayload(maskPayload(blueprint, step, state.getData()));
+            failTrace.setStartedAt(startIso);
+            failTrace.setFinishedAt(Instant.now().toString());
+            failTrace.setDurationMs(durationMs);
+
+            state.getTraces().add(failTrace);
+        }
+        state.setError(ex.getMessage());
+        state.setStatus(ExecutionStatus.FAILED);
+
+        MiddlewareExceptionConfig excCfg = findExceptionConfig(step, blueprint, ex);
+        if (excCfg != null) {
+            String msg = excCfg.getMessage() != null && !excCfg.getMessage().isBlank() ? excCfg.getMessage() : ex.getMessage();
+            int code = excCfg.getCode() != 0 ? excCfg.getCode() : 400;
+            state.setError(msg);
+            state.setErrorCode(code);
+            state.setErrorType(excCfg.getException());
+
+            if (excCfg.getActivity() != null && !excCfg.getActivity().isBlank() && activityExecutor != null) {
+                StringWriter sw = new StringWriter();
+                ex.printStackTrace(new PrintWriter(sw));
+                String stackTrace = sw.toString();
+
+                Map<String, Object> actPayload = new HashMap<>();
+                actPayload.put("exception", excCfg.getException());
+                actPayload.put("error", excCfg.getException());
+                actPayload.put("error_type", ex.getClass().getSimpleName());
+                actPayload.put("error_message", ex.getMessage() != null ? ex.getMessage() : "");
+                actPayload.put("message", msg);
+                actPayload.put("status_code", code);
+                actPayload.put("job_id", jobId);
+                actPayload.put("workflow_name", blueprint.getWorkflowName());
+                actPayload.put("failing_step_id", step.getId());
+                actPayload.put("route", state.getRoute() != null ? state.getRoute() : "");
+                actPayload.put("path", state.getRoute() != null ? state.getRoute() : "");
+                actPayload.put("method", state.getMethod() != null ? state.getMethod() : "POST");
+                actPayload.put("client_host", "127.0.0.1");
+                actPayload.put("stack_trace", stackTrace);
+                actPayload.put("traceback", stackTrace);
+                actPayload.put("timestamp", Instant.now().toString());
+                actPayload.put("data", new HashMap<>(state.getData()));
+
+                if (excCfg.isAsync()) {
+                    StepExecutionTrace excTrace = new StepExecutionTrace();
+                    excTrace.setStepId("exc_" + excCfg.getActivity().toLowerCase());
+                    excTrace.setActivityName(excCfg.getActivity());
+                    excTrace.setStatus("ASYNC_DISPATCHED");
+                    excTrace.setAsync(true);
+                    excTrace.setInputPayload(maskPayload(blueprint, step, actPayload));
+                    Map<String, Object> out = new HashMap<>();
+                    out.put("async_dispatched", true);
+                    out.put("dispatcher", asyncDispatcher.getDispatcherType());
+                    excTrace.setOutputPayload(out);
+                    excTrace.setStartedAt(Instant.now().toString());
+                    excTrace.setFinishedAt(Instant.now().toString());
+                    state.getTraces().add(excTrace);
+
+                    asyncDispatcher.dispatch(excCfg.getActivity(), actPayload, jobId, "exc_" + excCfg.getActivity().toLowerCase(), activityExecutor);
+                } else {
+                    long actStart = System.nanoTime();
+                    try {
+                        Map<String, Object> actRes = activityExecutor.executeActivity(excCfg.getActivity(), actPayload);
+                        double actDurMs = (System.nanoTime() - actStart) / 1_000_000.0;
+                        StepExecutionTrace excTrace = new StepExecutionTrace();
+                        excTrace.setStepId("exc_" + excCfg.getActivity().toLowerCase());
+                        excTrace.setActivityName(excCfg.getActivity());
+                        excTrace.setStatus("COMPLETED");
+                        excTrace.setInputPayload(maskPayload(blueprint, step, actPayload));
+                        excTrace.setOutputPayload(maskPayload(blueprint, step, actRes != null ? actRes : new HashMap<>()));
+                        excTrace.setDurationMs(actDurMs);
+                        excTrace.setStartedAt(Instant.now().toString());
+                        excTrace.setFinishedAt(Instant.now().toString());
+                        state.getTraces().add(excTrace);
+                    } catch (Exception actErr) {
+                        // logged
+                    }
+                }
+            }
+        }
+
+        // Trigger Saga Rollback based on mode
+        if (!sagaActions.isEmpty()) {
+            if ("async".equalsIgnoreCase(blueprint.getCompensationMode())) {
+                List<SagaManager.SagaAction> actionsCopy = new ArrayList<>(sagaActions);
+                for (SagaManager.SagaAction action : actionsCopy) {
+                    asyncDispatcher.dispatch(action.getCompensation(), action.getPayload(), jobId, "saga_" + action.getStepId(), activityExecutor);
+                }
+            } else {
+                sagaManager.executeCompensations(sagaActions);
+            }
+            state.setStatus(ExecutionStatus.ROLLED_BACK);
+        }
+
+        state.setFinishedAt(Instant.now().toString());
+        state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
+
+        stateStore.saveState(state);
+        stateStore.publishEvent(jobId, new LiveEvent("workflow_failed", state));
+        return new RuntimeException(ex);
+    }
+
     private void dispatchAsyncActivity(WorkflowStep step, WorkflowBlueprint blueprint, ExecutionState state) {
         StepExecutionTrace trace = new StepExecutionTrace();
         trace.setStepId(step.getId());
@@ -466,7 +486,15 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             maxIter = ((Number) loopCfg.get("max_iterations")).intValue();
         }
         String itemVarName = loopCfg.get("item_variable") != null ? loopCfg.get("item_variable").toString() : "item";
+        boolean continueOnError = Boolean.TRUE.equals(loopCfg.get("continue_on_error"));
+        // collect names a data field for the per-item outcomes (D22).
+        String collectField = loopCfg.get("collect") instanceof String ? ((String) loopCfg.get("collect")).trim() : "";
+        List<Object> succeeded = new ArrayList<>();
+        List<Object> failed = new ArrayList<>();
+
         List<Object> loopResults = new ArrayList<>();
+        List<Object> failures = new ArrayList<>();
+        String startIso = Instant.now().toString();
 
         for (int i = 0; i < Math.min(items.size(), maxIter); i++) {
             Object item = items.get(i);
@@ -475,16 +503,55 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             itemPayload.put("_index", i);
             itemPayload.put(itemVarName, item);
 
-            if (step.getActivity() != null && !step.getActivity().isBlank()) {
-                Map<String, Object> out = activityExecutor.executeActivity(step.getActivity(), itemPayload);
-                if (out != null) {
-                    loopResults.add(out);
-                    state.getData().putAll(out);
-                }
+            if (step.getActivity() == null || step.getActivity().isBlank()) {
+                continue;
             }
+            Map<String, Object> out;
+            try {
+                out = activityExecutor.executeActivity(step.getActivity(), itemPayload);
+            } catch (RuntimeException ex) {
+                // An item failure fails the step unless the loop sets
+                // continue_on_error (decision D19).
+                String message = ex.getMessage() != null ? ex.getMessage() : ex.toString();
+                failures.add("item " + i + ": " + message);
+                Map<String, Object> failure = new LinkedHashMap<>();
+                failure.put("index", i);
+                failure.put("item", item);
+                failure.put("error", message);
+                failed.add(failure);
+                if (!continueOnError) {
+                    writeCollected(state, collectField, succeeded, failed);
+                    StepExecutionTrace failTrace = new StepExecutionTrace();
+                    failTrace.setStepId(step.getId());
+                    failTrace.setActivityName(step.getActivity());
+                    failTrace.setStatus("FAILED");
+                    failTrace.setErrorMessage(message);
+                    failTrace.setInputPayload(maskPayload(blueprint, step, itemPayload));
+                    failTrace.setStartedAt(startIso);
+                    failTrace.setFinishedAt(Instant.now().toString());
+                    state.getTraces().add(failTrace);
+                    throw new LoopItemFailure("loop step '" + step.getId() + "' failed at item " + i + ": " + message, ex);
+                }
+                Map<String, Object> errResult = new LinkedHashMap<>();
+                errResult.put("_error", message);
+                errResult.put("_index", i);
+                loopResults.add(errResult);
+                continue;
+            }
+            if (out == null) {
+                out = new HashMap<>();
+            }
+            loopResults.add(out);
+            Map<String, Object> success = new LinkedHashMap<>();
+            success.put("index", i);
+            success.put("item", item);
+            success.put("output", new HashMap<>(out));
+            succeeded.add(success);
+            state.getData().putAll(out);
         }
 
         state.getData().put(step.getId() + "_results", loopResults);
+        writeCollected(state, collectField, succeeded, failed);
         StepExecutionTrace trace = new StepExecutionTrace();
         trace.setStepId(step.getId());
         trace.setActivityName(step.getActivity() != null ? step.getActivity() : "loop");
@@ -493,10 +560,34 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         Map<String, Object> traceOut = new HashMap<>();
         traceOut.put("iterations", loopResults.size());
         traceOut.put("results", loopResults);
+        traceOut.put("failures", failures);
         trace.setOutputPayload(maskPayload(blueprint, step, traceOut));
-        trace.setStartedAt(Instant.now().toString());
+        trace.setStartedAt(startIso);
         trace.setFinishedAt(Instant.now().toString());
         state.getTraces().add(trace);
+    }
+
+    /**
+     * Puts a loop's outcomes so far in its collect field, if it names one
+     * (decision D22): {"total", "succeeded": [{"index", "item", "output"}],
+     * "failed": [{"index", "item", "error"}]}, in item order.
+     */
+    private static void writeCollected(ExecutionState state, String field, List<Object> succeeded, List<Object> failed) {
+        if (field == null || field.isEmpty()) {
+            return;
+        }
+        Map<String, Object> collected = new LinkedHashMap<>();
+        collected.put("total", succeeded.size() + failed.size());
+        collected.put("succeeded", new ArrayList<>(succeeded));
+        collected.put("failed", new ArrayList<>(failed));
+        state.getData().put(field, collected);
+    }
+
+    /** A loop item failed and the loop doesn't continue on errors; the step fails. */
+    private static final class LoopItemFailure extends RuntimeException {
+        LoopItemFailure(String message, Throwable cause) {
+            super(message, cause);
+        }
     }
 
     @Override

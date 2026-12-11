@@ -1,0 +1,27 @@
+{
+  "description": "Without continue_on_error, a failed item fails the loop step, and the collect field still holds the items run so far, the failed one included; the items after it don't run. (Decision D22.)",
+  "workflow": "conf_loop_collect_stops",
+  "activities": {
+    "ProcessItem": [{"return": {"ok": 1}}, {"fail": "bad item"}, {"return": {"ok": 3}}],
+    "After": [{"return": {"after": true}}]
+  },
+  "runs": [
+    {
+      "input": {"items": ["a", "b", "c"]},
+      "expect": {
+        "status": "FAILED",
+        "calls": {"ProcessItem": 2, "After": 0},
+        "stored": {
+          "status": "FAILED",
+          "data": {
+            "batch": {
+              "total": 2,
+              "succeeded": [{"index": 0, "item": "a", "output": {"ok": 1}}],
+              "failed": [{"index": 1, "item": "b", "error": "bad item"}]
+            }
+          }
+        }
+      }
+    }
+  ]
+}

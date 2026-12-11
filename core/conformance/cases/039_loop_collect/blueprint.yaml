@@ -1,0 +1,9 @@
+workflow_name: conf_loop_collect
+version: "1.0.0"
+steps:
+  - id: step_each
+    activity: ProcessItem
+    loop:
+      items_field: items
+      continue_on_error: true
+      collect: batch

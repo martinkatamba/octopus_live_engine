@@ -86,6 +86,27 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Open detail of D3: an unknown operator name is false in the live
       engines. The Temporal engines fall back to `equals` instead. Pick one,
       or refuse unknown operators at load, like D2.
+- [x] A batch loop had no clean way to hand each item's success or failure
+      to later steps (2026-12-11, D22, cases 039 and 040). Activities
+      accumulated results by appending to a list in their input
+      (`payload["batch_results"].append(...)`), which worked on the Python
+      engine only because `dict(state.data)` shares the lists; on the core
+      each call gets fresh objects and the append is lost. Others kept a
+      per-`job_id` dict in their own code and cleaned it up by hand.
+      `loop.collect: <field>` now writes `{total, succeeded: [{index, item,
+      output}], failed: [{index, item, error}]}` to the job's data when the
+      loop ends, also when a failed item stops it. Job data is already
+      job-scoped and stored, so there is no separate accumulator or TTL.
+      `<step_id>_results` and the trace (`iterations`, `results`,
+      `failures`) are unchanged. In the core, Go, the Python engine and
+      Java; Java also adopted D19 (`continue_on_error`, `failures`), and a
+      failed loop item now fails a Java job properly (FAILED, saved,
+      exception mapping and rollback) instead of escaping `executeSync`.
+  - [ ] Release it: core 0.3.0 (then `octopus-live-ffi`, the `octopus-core`
+        wheel, OctopusLiveWire and the Rust SDK on it), `go/v1.2.0`, Java
+        2.1.0, and `octopus-live-wire` for the Python engine.
+  - [ ] Add `collect` to the public docs' loop page
+        (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"
       table. D14–D21 are in since 2026-11-04 (`overview.md`, "What a job

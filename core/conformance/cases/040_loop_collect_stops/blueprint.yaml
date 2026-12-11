@@ -1,0 +1,10 @@
+workflow_name: conf_loop_collect_stops
+version: "1.0.0"
+steps:
+  - id: step_each
+    activity: ProcessItem
+    loop:
+      items_field: items
+      collect: batch
+  - id: step_after
+    activity: After

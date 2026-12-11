@@ -1,5 +1,6 @@
 import asyncio
 import collections
+import copy
 import dataclasses
 import inspect
 import logging
@@ -575,6 +576,20 @@ class PipelineManager:
         continue_on_error = bool(loop_cfg.get("continue_on_error"))
         item_var_name = loop_cfg.get("item_variable") or "item"
         logger.info("🔁 Executing loop step '%s' over %d items", step.id, len(items))
+        # `collect` names a data field for the per-item outcomes (D22).
+        collect_field = loop_cfg.get("collect")
+        collect_field = collect_field.strip() if isinstance(collect_field, str) else ""
+        succeeded: List[Dict[str, Any]] = []
+        failed: List[Dict[str, Any]] = []
+
+        def write_collected() -> None:
+            if collect_field:
+                state.data[collect_field] = {
+                    "total": len(succeeded) + len(failed),
+                    "succeeded": list(succeeded),
+                    "failed": list(failed),
+                }
+
         loop_results = []
         failures: List[str] = []
 
@@ -591,7 +606,9 @@ class PipelineManager:
                     # An item failure fails the step unless the loop sets
                     # continue_on_error (decision D19).
                     failures.append(f"item {i}: {ex}")
+                    failed.append({"index": i, "item": item, "error": str(ex)})
                     if not continue_on_error:
+                        write_collected()
                         state.traces.append(StepExecutionTrace(
                             step_id=step.id,
                             activity_name=step.activity,
@@ -603,10 +620,12 @@ class PipelineManager:
                     loop_results.append({"_error": str(ex), "_index": i})
                     continue
                 loop_results.append(res)
+                succeeded.append({"index": i, "item": item, "output": copy.deepcopy(res)})
                 if isinstance(res, dict):
                     state.data.update(res)
 
         state.data[f"{step.id}_results"] = loop_results
+        write_collected()
         trace = StepExecutionTrace(
             step_id=step.id,
             activity_name=step.activity or "loop",

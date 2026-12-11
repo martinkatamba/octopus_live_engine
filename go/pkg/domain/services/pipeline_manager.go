@@ -633,6 +633,11 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 		itemVarName = "item"
 	}
 
+	// collect names a data field for the per-item outcomes (D22).
+	collectField, _ := loopCfg["collect"].(string)
+	collectField = strings.TrimSpace(collectField)
+	collected := &loopCollector{succeeded: []interface{}{}, failed: []interface{}{}}
+
 	loopResults := []interface{}{}
 	failures := []string{}
 	startT := models.NowUTC()
@@ -651,7 +656,9 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 		out, err, _ := p.runActivity(ctx, step, step.Activity, itemPayload)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("item %d: %v", i, err))
+			collected.fail(i, item, err.Error())
 			if !continueOnError {
+				collected.write(collectField, state.Data)
 				state.Traces = append(state.Traces, models.StepExecutionTrace{
 					StepID: step.ID, ActivityName: step.Activity, Status: "FAILED",
 					InputPayload: p.maskPayload(itemPayload, bp, step), ErrorMessage: err.Error(),
@@ -663,12 +670,14 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 			continue
 		}
 		loopResults = append(loopResults, out)
+		collected.succeed(i, item, out)
 		for k, v := range out {
 			state.Data[k] = v
 		}
 	}
 
 	state.Data[fmt.Sprintf("%s_results", step.ID)] = loopResults
+	collected.write(collectField, state.Data)
 	trace := models.StepExecutionTrace{
 		StepID:        step.ID,
 		ActivityName:  step.Activity,
@@ -680,6 +689,35 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 	}
 	state.Traces = append(state.Traces, trace)
 	return nil
+}
+
+// loopCollector keeps a loop's per-item outcomes for its collect field
+// (decision D22): {"total", "succeeded": [{"index", "item", "output"}],
+// "failed": [{"index", "item", "error"}]}, in item order.
+type loopCollector struct {
+	succeeded []interface{}
+	failed    []interface{}
+}
+
+func (c *loopCollector) succeed(index int, item interface{}, output map[string]interface{}) {
+	c.succeeded = append(c.succeeded, map[string]interface{}{"index": index, "item": item, "output": copyMap(output)})
+}
+
+func (c *loopCollector) fail(index int, item interface{}, message string) {
+	c.failed = append(c.failed, map[string]interface{}{"index": index, "item": item, "error": message})
+}
+
+// write puts the outcomes so far in field of the job's data, if the loop
+// names one.
+func (c *loopCollector) write(field string, data map[string]interface{}) {
+	if field == "" {
+		return
+	}
+	data[field] = map[string]interface{}{
+		"total":     len(c.succeeded) + len(c.failed),
+		"succeeded": append([]interface{}{}, c.succeeded...),
+		"failed":    append([]interface{}{}, c.failed...),
+	}
 }
 
 func toInterfaceSlice(v interface{}) []interface{} {

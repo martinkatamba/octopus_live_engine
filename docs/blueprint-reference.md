@@ -339,11 +339,59 @@ For how to write the condition itself, see [Conditions](#conditions).
 | `item_variable` | string | `item` | The name each item gets in the activity's input. The input also has `_item` (the item) and `_index` (from 0). |
 | `max_iterations` | number | 100 | At most this many items; the rest are left out. |
 | `continue_on_error` | bool | false | When an item fails, record it and go on. Without it, the first failure fails the step. |
+| `collect` | string | — | A data field that gets each item's outcome when the loop ends; see below. |
+
+Each item's output is merged into the job's data as it comes back, so the
+next item, and the steps after the loop, see it; a key two items both return
+keeps the later value. When the loop ends, `<step_id>_results` holds every
+item's output in order.
 
 The step's trace output has `iterations`, `results` (each item's output, in
 order) and `failures` (`item <i>: <error>`), as empty lists when there's
 nothing to report. With `continue_on_error`, a failed item's result is
 `{"_error": ..., "_index": ...}` (D19).
+
+#### Collecting each item's outcome
+
+For a batch, name a field in `collect`. When the loop ends, that field holds
+which items succeeded, with their output, and which failed, with the error,
+in item order (D22):
+
+```yaml
+- id: step_charge_each
+  activity: ChargeOrder
+  loop:
+    items_field: orders
+    item_variable: order
+    continue_on_error: true
+    collect: batch
+- id: step_report
+  activity: ReportBatch      # reads batch.succeeded and batch.failed
+```
+
+```json
+"batch": {
+  "total": 3,
+  "succeeded": [
+    {"index": 0, "item": {"id": "A-1"}, "output": {"charged": 10}},
+    {"index": 2, "item": {"id": "A-3"}, "output": {"charged": 7}}
+  ],
+  "failed": [
+    {"index": 1, "item": {"id": "A-2"}, "error": "card declined"}
+  ]
+}
+```
+
+`total` counts the items the loop ran. Without `continue_on_error`, the first
+failed item ends the loop and fails the step, and the field still holds the
+items run so far, the failed one included, in the failed job's stored data.
+
+The field is part of the job's data, so it lives and goes with the job; there
+is nothing to clean up. An activity shouldn't try to accumulate results by
+changing its input in place (`payload["batch_results"].append(...)`): each
+item's activity gets its own copy of the data, and on the core (Python,
+.NET, Rust) a change to it is lost. Return the item's result instead, and
+read it from the `collect` field.
 
 ### Timeouts, delays and retries
 
