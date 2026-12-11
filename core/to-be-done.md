@@ -102,9 +102,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       Java; Java also adopted D19 (`continue_on_error`, `failures`), and a
       failed loop item now fails a Java job properly (FAILED, saved,
       exception mapping and rollback) instead of escaping `executeSync`.
-  - [ ] Release it: core 0.3.0 (then `octopus-live-ffi`, the `octopus-core`
-        wheel, OctopusLiveWire and the Rust SDK on it), `go/v1.2.0`, Java
-        2.1.0, and `octopus-live-wire` for the Python engine.
+  - [ ] Release it: core 0.3.0 with `octopus-live-ffi` 0.3.0 and the Rust
+        SDK 1.2.0 (prepared 2026-12-11, see the crates below), then the
+        `octopus-core` wheel, OctopusLiveWire, `go/v1.2.0`, Java 2.1.0, and
+        `octopus-live-wire` for the Python engine.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -656,8 +657,30 @@ Done so far is in done.md.
       - No API change. The README has a "Require a role" section, as Go's
         and Java's do; `RoleAuthorization` already ran in Rust, from the
         core.
-      - `octopus-live-core` and `octopus-live-ffi` don't change. By hand,
-        on `main`: `cd rust && cargo publish`.
+      - `octopus-live-core` and `octopus-live-ffi` don't change. Not
+        published yet: publish it from `78ffb9f` (`cd rust && cargo
+        publish`), or skip it, since 1.2.0 below has the fix too.
+- [ ] Publish `octopus-live-core` 0.3.0, `octopus-live-ffi` 0.3.0 and
+      `octopus_live_engine` 1.2.0 (prepared 2026-12-11).
+      - Core 0.3.0: `loop.collect` (D22): a loop can put each item's outcome
+        in a data field, `{total, succeeded: [{index, item, output}],
+        failed: [{index, item, error}]}`, also when a failed item stops it.
+        No Rust API change; the condition evaluator's header comment names
+        the right `operators.go`.
+      - ffi 0.3.0: on core 0.3.0, and back on the workspace's version (it
+        had gone to 0.2.1 on its own for the unsubscribe fix). The C
+        contract stays version 1.
+      - Rust SDK 1.2.0: on core 0.3.0, so `collect` works; and 1.1.1's
+        `/stream` fix if 1.1.1 wasn't published.
+      - The Python wheel (`octopus-core`), OctopusLiveWire, Go, Java and
+        `octopus-live-wire` follow in their own releases.
+
+      By hand, on `main` after the merge, each needing the one before it on
+      crates.io:
+      ```sh
+      cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+      cd ../rust && cargo publish
+      ```
 
 ## The core: visualizer and saga gaps
 
