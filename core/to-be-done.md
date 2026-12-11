@@ -103,9 +103,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       failed loop item now fails a Java job properly (FAILED, saved,
       exception mapping and rollback) instead of escaping `executeSync`.
   - [ ] Release it: core 0.3.0 with `octopus-live-ffi` 0.3.0 and the Rust
-        SDK 1.2.0 (prepared 2026-12-11, see the crates below), then the
-        `octopus-core` wheel, OctopusLiveWire, `go/v1.2.0`, Java 2.1.0, and
-        `octopus-live-wire` for the Python engine.
+        SDK 1.2.0 (#68, see the crates below), the `octopus-core` wheel
+        0.3.0 with `octopus-live-wire` 1.4.0 (prepared 2026-12-11, see the
+        Python SDK section), then OctopusLiveWire, `go/v1.2.0` and Java
+        2.1.0.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -314,6 +315,24 @@ done.md.
       `opentelemetry-api` changed). A run on `bbd0a46` earlier that day
       uploaded nothing: `main` had no new versions yet, and `publish-sdk`
       stopped, as it should.
+- [ ] Publish `octopus-core` 0.3.0 and `octopus-live-wire` 1.4.0, which pins
+      it (prepared 2026-12-11).
+      - The wheel is core 0.3.0: `loop.collect` (D22) puts each loop item's
+        outcome in a data field, `{total, succeeded: [{index, item,
+        output}], failed: [{index, item, error}]}`, also when a failed item
+        stops the loop. The binding's Python API is unchanged.
+      - The SDK goes to 1.4.0, not 1.3.2: its Python engine gains `collect`
+        too (#67), so it works on both engines. It pins
+        `octopus-core==0.3.0`, both as the platform dependency and in the
+        `core` extra. No other API change.
+      - `octopus-live-engine` (the old name) stays at 1.3.0: it requires
+        `octopus-live-wire>=1.3.0`, so it installs 1.4.0.
+      - `uv.lock` still says 0.2.0 and 1.3.1, as for 0.2.0: CI doesn't read
+        it. Relock once both are on PyPI.
+
+      Published by `python-wheels` with `publish` on `main`: the `pypi`
+      deployment (the core's wheels), then `pypi-wire` (the SDK), which
+      waits for the core.
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
 - [ ] Delete the Python engine internals (phase 7).
@@ -672,8 +691,9 @@ Done so far is in done.md.
         contract stays version 1.
       - Rust SDK 1.2.0: on core 0.3.0, so `collect` works; and 1.1.1's
         `/stream` fix if 1.1.1 wasn't published.
-      - The Python wheel (`octopus-core`), OctopusLiveWire, Go, Java and
-        `octopus-live-wire` follow in their own releases.
+      - The Python wheel (`octopus-core` 0.3.0, with `octopus-live-wire`
+        1.4.0) is prepared separately; OctopusLiveWire, Go and Java follow
+        in their own releases.
 
       By hand, on `main` after the merge, each needing the one before it on
       crates.io:
