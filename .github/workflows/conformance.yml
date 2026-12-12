@@ -1,15 +1,16 @@
-# The conformance suite (core/conformance): every case on the Go, Rust and
-# Python live engines, on the .NET SDK (on the core), and on octopus-core,
-# checked against the documented behaviour. Fails on any case an engine gets
-# wrong.
+# The conformance suite (core/conformance): every case on the Go, Rust,
+# Python and Java live engines, on the .NET SDK (on the core), and on
+# octopus-core, checked against the documented behaviour. Fails on any case
+# an engine gets wrong, except on Java, which is reported only until it
+# conforms.
 name: conformance
 
 on:
   push:
     branches: [main]
-    paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", ".github/workflows/conformance.yml"]
+    paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", "java/**", ".github/workflows/conformance.yml"]
   pull_request:
-    paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", ".github/workflows/conformance.yml"]
+    paths: ["core/**", "python/**", "go/**", "rust/**", "dotnet/**", "java/**", ".github/workflows/conformance.yml"]
   workflow_dispatch:
 
 jobs:
@@ -26,6 +27,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        # The Java runner compiles against the SDK in java/, and compiles
+        # scripted error types at run time, so it needs a JDK.
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
       - name: The Python engine's dependencies
         # The runner imports the SDK from python/src and runs its own engine,
         # so octopus-core is left out: the SDK may pin a version that isn't
