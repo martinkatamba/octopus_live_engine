@@ -15,17 +15,17 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>2.0.0</version>
+    <version>2.1.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:2.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:2.1.0")`.
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
 
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
-`octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0. The package is
+`octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
 ### Upgrading from 1.0.0
