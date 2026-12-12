@@ -44,12 +44,19 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 30/41 (its runner, 2026-12-12; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 11
+  - [ ] Java: 33/41 (its runner, 2026-12-12; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The 8
         failing cases, by cause:
-        - Retries and timeouts: `retry_policy` and `timeout_seconds` aren't
-          applied (006, 007, 034): each activity runs once, and a step's
-          own timeout is ignored. Documented.
+        - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
+          (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
+          Go's: `retry_policy` (`max_attempts`, `initial_interval_ms`,
+          `backoff_coefficient`, `maximum_interval_ms`; a 4xx error isn't
+          retried) for sync steps and loop items, and `timeout_seconds`
+          bounding each attempt with `ActivityTimeout` (504, D17). The
+          default timeout is no limit (it was 30, shown but never applied).
+          Traces record `attempts`, and a failed job keeps an
+          `OctopusMiddlewareException`'s status and type unless an
+          `exceptions` entry maps it. `RetriesTimeoutsTest` covers it.
         - [x] Conditions (004, 005, 015, 016, 029, 037): fixed in 2.2.0
           (#78, published 2026-12-12). `ConditionEvaluator` is a port of
           Go's: the `rule:` parser (D2, refused at load), the operator list

@@ -11,6 +11,8 @@ import io.octopus.live.domain.ports.IActivityExecutor;
 import io.octopus.live.domain.ports.IBlueprintRepository;
 import io.octopus.live.domain.ports.ILiveWorkflowUseCase;
 import io.octopus.live.domain.ports.IStateStore;
+import io.octopus.live.domain.services.middleware.ActivityTimeoutException;
+import io.octopus.live.domain.services.middleware.OctopusMiddlewareException;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -22,6 +24,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.Flow;
 
 import io.octopus.live.domain.ports.IAsyncActivityDispatcher;
@@ -234,7 +242,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 } catch (LoopItemFailure failure) {
                     // The loop has added the step's FAILED trace.
                     double durationMs = (System.nanoTime() - loopStart) / 1_000_000.0;
-                    throw failStep(step, blueprint, state, failure, loopStartIso, durationMs, sagaActions, jobId, startNanos, false);
+                    throw failStep(step, blueprint, state, failure, loopStartIso, durationMs, sagaActions, jobId, startNanos, 0);
                 }
                 stepIndex++;
                 continue;
@@ -255,8 +263,9 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                     long startTime = System.nanoTime();
                     String startIso = Instant.now().toString();
 
+                    int[] attempts = {1};
                     try {
-                        Map<String, Object> outPayload = activityExecutor.executeActivity(step.getActivity(), state.getData());
+                        Map<String, Object> outPayload = runActivity(step, step.getActivity(), state.getData(), attempts);
                         long durationNano = System.nanoTime() - startTime;
                         double durationMs = durationNano / 1_000_000.0;
 
@@ -269,6 +278,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                         trace.setStartedAt(startIso);
                         trace.setFinishedAt(Instant.now().toString());
                         trace.setDurationMs(durationMs);
+                        trace.setAttempts(attempts[0]);
 
                         state.getTraces().add(trace);
 
@@ -287,7 +297,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                         stateStore.publishEvent(jobId, new LiveEvent("step_completed", trace));
                     } catch (Exception ex) {
                         double durationMs = (System.nanoTime() - startTime) / 1_000_000.0;
-                        throw failStep(step, blueprint, state, ex, startIso, durationMs, sagaActions, jobId, startNanos, true);
+                        throw failStep(step, blueprint, state, ex, startIso, durationMs, sagaActions, jobId, startNanos, attempts[0]);
                     }
                 }
             }
@@ -338,13 +348,14 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
     /**
      * Marks the job failed by {@code ex} at {@code step}: the step's FAILED
-     * trace (unless the caller added it), the blueprint's exception mapping,
-     * the saga rollback, then saves the job. Returns the exception to throw.
+     * trace (with {@code attempts}; 0 means the caller added the trace), the
+     * blueprint's exception mapping, the saga rollback, then saves the job.
+     * Returns the exception to throw.
      */
     private RuntimeException failStep(WorkflowStep step, WorkflowBlueprint blueprint, ExecutionState state, Exception ex,
                                       String startIso, double durationMs, List<SagaManager.SagaAction> sagaActions,
-                                      String jobId, long startNanos, boolean addTrace) {
-        if (addTrace) {
+                                      String jobId, long startNanos, int attempts) {
+        if (attempts > 0) {
             StepExecutionTrace failTrace = new StepExecutionTrace();
             failTrace.setStepId(step.getId());
             failTrace.setActivityName(step.getActivity());
@@ -354,11 +365,19 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             failTrace.setStartedAt(startIso);
             failTrace.setFinishedAt(Instant.now().toString());
             failTrace.setDurationMs(durationMs);
+            failTrace.setAttempts(attempts);
 
             state.getTraces().add(failTrace);
         }
         state.setError(ex.getMessage());
         state.setStatus(ExecutionStatus.FAILED);
+        if (ex instanceof OctopusMiddlewareException) {
+            // An error that carries its own status, such as ActivityTimeout
+            // (504), keeps it unless an exceptions entry maps it.
+            OctopusMiddlewareException mwEx = (OctopusMiddlewareException) ex;
+            state.setErrorCode(mwEx.getStatusCode());
+            state.setErrorType(mwEx.getErrorName());
+        }
 
         MiddlewareExceptionConfig excCfg = findExceptionConfig(step, blueprint, ex);
         if (excCfg != null) {
@@ -517,7 +536,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             }
             Map<String, Object> out;
             try {
-                out = activityExecutor.executeActivity(step.getActivity(), itemPayload);
+                out = runActivity(step, step.getActivity(), itemPayload, new int[1]);
             } catch (RuntimeException ex) {
                 // An item failure fails the step unless the loop sets
                 // continue_on_error (decision D19).
@@ -574,6 +593,106 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         trace.setStartedAt(startIso);
         trace.setFinishedAt(Instant.now().toString());
         state.getTraces().add(trace);
+    }
+
+    /** Runs activities that have a timeout_seconds, so the step can stop waiting for them. */
+    private static final ExecutorService TIMED_ACTIVITIES = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "octopus-timed-activity");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * Runs a step's activity under its {@code retry_policy} and
+     * {@code timeout_seconds}, as the core does. Each failed attempt is tried
+     * again, after a wait that starts at {@code initial_interval_ms} (200),
+     * grows by {@code backoff_coefficient} (2, at least 1) and is capped at
+     * {@code maximum_interval_ms}, until {@code max_attempts} (1) attempts in
+     * all have run. An error with a 4xx status isn't retried. Returns the
+     * output, or throws the last attempt's error; {@code attempts[0]} is set
+     * to the number of attempts either way.
+     */
+    private Map<String, Object> runActivity(WorkflowStep step, String name, Map<String, Object> input, int[] attempts) {
+        Map<String, Object> policy = step.getRetryPolicy() != null ? step.getRetryPolicy() : Map.of();
+        int maxAttempts = (int) Math.max(1, policyNumber(policy.get("max_attempts"), 1));
+        double delayMs = policyNumber(policy.get("initial_interval_ms"), 200);
+        double coefficient = policyNumber(policy.get("backoff_coefficient"), 2);
+        if (coefficient < 1) coefficient = 2;
+        double maxIntervalMs = policyNumber(policy.get("maximum_interval_ms"), 0);
+
+        for (int attempt = 1; ; attempt++) {
+            attempts[0] = attempt;
+            try {
+                return runAttempt(step, name, input);
+            } catch (RuntimeException ex) {
+                if (attempt >= maxAttempts || !retryable(ex)) {
+                    throw ex;
+                }
+                try {
+                    Thread.sleep((long) delayMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+                delayMs *= coefficient;
+                if (maxIntervalMs > 0 && delayMs > maxIntervalMs) {
+                    delayMs = maxIntervalMs;
+                }
+            }
+        }
+    }
+
+    /** One attempt, bounded by the step's timeout_seconds when it sets one (D17). */
+    private Map<String, Object> runAttempt(WorkflowStep step, String name, Map<String, Object> input) {
+        int timeout = step.getTimeoutSeconds();
+        if (timeout <= 0) {
+            return activityExecutor.executeActivity(name, input);
+        }
+        // The activity gets its own copy of the input: one that runs past the
+        // timeout keeps going in the background while the job fails and is saved.
+        Map<String, Object> copy = new HashMap<>(input);
+        Future<Map<String, Object>> future = TIMED_ACTIVITIES.submit(() -> activityExecutor.executeActivity(name, copy));
+        try {
+            return future.get(timeout, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new ActivityTimeoutException(name, timeout);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw new RuntimeException(cause);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted while waiting for activity '" + name + "'", e);
+        }
+    }
+
+    /** Rejections, such as validation or authorization errors (4xx), aren't worth retrying. */
+    private static boolean retryable(RuntimeException ex) {
+        if (ex instanceof OctopusMiddlewareException) {
+            int code = ((OctopusMiddlewareException) ex).getStatusCode();
+            return code < 400 || code >= 500;
+        }
+        return true;
+    }
+
+    /** A retry_policy value, as a number or a numeric string; {@code fallback} when unset, unparseable or not positive. */
+    private static double policyNumber(Object value, double fallback) {
+        double v;
+        if (value instanceof Number) {
+            v = ((Number) value).doubleValue();
+        } else if (value instanceof String) {
+            try {
+                v = Double.parseDouble(((String) value).trim());
+            } catch (NumberFormatException e) {
+                return fallback;
+            }
+        } else {
+            return fallback;
+        }
+        return v > 0 ? v : fallback;
     }
 
     /**

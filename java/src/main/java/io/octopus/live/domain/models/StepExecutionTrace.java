@@ -1,5 +1,6 @@
 package io.octopus.live.domain.models;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.HashMap;
@@ -25,6 +26,9 @@ public class StepExecutionTrace {
     private String finishedAt = Instant.now().toString();
     @JsonProperty("duration_ms")
     private double durationMs;
+    /** How many times the step's activity ran, retries included; unset on steps without one. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer attempts;
 
     public boolean isAsync() { return isAsync; }
     public void setAsync(boolean isAsync) { this.isAsync = isAsync; }
@@ -46,4 +50,6 @@ public class StepExecutionTrace {
     public void setFinishedAt(String finishedAt) { this.finishedAt = finishedAt; }
     public double getDurationMs() { return durationMs; }
     public void setDurationMs(double durationMs) { this.durationMs = durationMs; }
+    public Integer getAttempts() { return attempts; }
+    public void setAttempts(Integer attempts) { this.attempts = attempts; }
 }
