@@ -112,6 +112,110 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         `docs/blueprint-reference.md` lists the version each SDK needs.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
+- [ ] A loop can't branch per item (found 2026-12-12). A batch that ships
+      each order by its own rule (free express from a subtotal of 100,
+      else a parcel up to 5 kg, else freight) was written as a loop step
+      with a `condition`, `then_steps`/`else_steps` naming the loop's
+      `item_variable` (`order.subtotal >= 100`), and no `activity`. Every
+      engine runs it without an error and does something else. On
+      `octopus-live-wire` 1.4.0, the same on the core and on
+      `engine="python"`, three orders give one `HandleHeavyFreight` call
+      with no `order`, and no `collect` field:
+      - A step's `condition` runs once, before the loop, against the job's
+        data (D1: it gates the step's own work). `order` exists only
+        inside an iteration, so the rule sees a missing field and is
+        false: the loop is skipped, and the `else_steps` run once after
+        it, where `order.weight_kg <= 5` is false for the same reason.
+      - A loop calls only its own `activity`. Without one, every engine
+        (the core, Go, the Python engine, Java) skips each item, so even
+        a loop that runs does nothing and `collect` is never written.
+
+      Today the branching goes in a routing activity: the loop's
+      `activity` picks the handler per item and returns which one it took
+      (`method`), which `collect` then records per item. The visualizer
+      shows one step.
+  - [ ] Load-time checks, so a blueprint like this fails to load instead
+        of running the wrong steps:
+        - A `loop` or `for_each` with no `activity` (and, once it exists,
+          no `steps`) is refused: it does nothing. No blueprint in the
+          repo has one: every loop step in the examples and conformance
+          cases has an `activity`, and none has a `condition`.
+        - A loop step whose own `condition` or `conditions` names its
+          `item_variable` (default `item`), `_item` or `_index` is refused:
+          the gate is evaluated before any item, so those are never in
+          scope. Open: refuse or warn. A job field can share the
+          variable's name (`order` in the data, `item_variable: order`);
+          then the gate reads the job's field, which is legal but almost
+          certainly not meant. Steps in the loop step's `then_steps` /
+          `else_steps` run after the loop, in the job's scope, so the same
+          applies to them; check the whole branch, or only the gate.
+        - Each is a decision (refused keys, like D2), with conformance
+          cases, in every engine. Refusing breaks a blueprint that loads
+          today, so the SDKs take a minor version at least, as when Java
+          2.0.0 refused `allowed_initiator_roles` and `store: sqlite`;
+          decide whether it's major.
+  - [ ] Design `loop.steps`: a per-item body of ordinary steps, run once
+        for each item with `item_variable`, `_item` and `_index` in scope,
+        so the branching is in the blueprint and the visualizer:
+        ```yaml
+        - id: step_ship_each
+          loop:
+            items_field: orders
+            item_variable: order
+            continue_on_error: true
+            collect: shipped
+            steps:
+              - id: step_route
+                condition:
+                  rule: "order.subtotal >= 100"
+                  then_steps:
+                    - id: step_free_express
+                      activity: HandleFreeExpress
+                  else_steps:
+                    - id: step_weight_gate
+                      condition:
+                        rule: "order.weight_kg <= 5"
+                        then_steps:
+                          - id: step_standard_parcel
+                            activity: HandleStandardParcel
+                        else_steps:
+                          - id: step_heavy_freight
+                            activity: HandleHeavyFreight
+        ```
+        A new key, not the step's `condition`: D1 gives that one a
+        meaning already, and making it per item would change blueprints
+        that use it. To decide (a new decision, D23):
+        - `activity` and `steps` together: refuse, or run the activity
+          first.
+        - An item's scope: a copy of the job's data plus the item, as the
+          loop's activity gets now; what a step in the body returns is
+          seen by the next step of the same item only.
+        - An item's `output` in `collect` and `<step_id>_results`: the
+          outputs of the steps it ran, merged in order. Whether that also
+          merges into the job's data, as each item's activity output does
+          today (the last item wins), or not.
+        - An item fails when one of its steps fails (after its
+          `retry_policy`); `continue_on_error` then goes on to the next
+          item, and `failed[].error` is that step's error. The rest of
+          the item's steps don't run.
+        - What the body refuses: `jump_to` and `rewind_to_step_index` (out
+          of the body), `async: true`, `await_signal`, `settle` and
+          `terminate`, `compensate`, `is_output`, and a nested `loop`
+          (or allow one level). `compensation` on a body step: one
+          compensation per item that ran it, in reverse, when the job
+          rolls back; or refuse it at first.
+        - Traces: one per body step per item would be 300 for 100 items
+          of 3 steps. Either nest them under the loop's trace (`items:
+          [{index, steps: [...]}]`), or record only the loop's trace plus
+          each item's branch, as `collect` does. Live events: whether
+          `step_started` and `step_completed` fire per item.
+        - The visualizer: the body drawn inside the loop's node, with the
+          branch each item took, or the count per branch.
+        - `max_iterations`, `exceptions` and `timeout_seconds`: per item
+          or for the whole loop.
+        - Conformance cases first (a branch per item, a failed item with
+          and without `continue_on_error`, `collect` with branches), then
+          the core, Go, the Python engine and Java, as for D22.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"
       table. D14–D21 are in since 2026-11-04 (`overview.md`, "What a job
