@@ -42,7 +42,9 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Rust: 29/29 (see done.md).
   - [x] Go: 29/29 (see done.md).
   - [x] Python: 29/29 (see done.md).
-  - [ ] .NET and Java: unknown until they have runners.
+  - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
+        SDK has had no engine of its own since 2.0.0).
+  - [ ] Java: unknown until it has a runner.
 - [x] Python's `relational_store.py` and the core's relational store add
       the columns a database created before them lacks (2026-11-26, see
       done.md).
@@ -60,7 +62,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Java's `createDataSource` doesn't read SQL Server's ADO strings
       (`Server=host,1433;Database=...`), which the other SDKs accept; it
       takes `sqlserver://` URLs and JDBC URLs only.
-- [ ] Go and Java have no SQLite store: `persistence: {store: sqlite}`
+- [x] Go and Java have no SQLite store: `persistence: {store: sqlite}`
       quietly keeps jobs in memory. Go's factory builds the store with no
       database (`NewRelationalStateStore(nil, ...)`, and go.mod has no SQLite
       driver); Java's `createDataSource` has no SQLite branch and returns
@@ -223,12 +225,15 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       is now listed for Python. Still open: the masking and same-`job_id`
       rows, and D13: the docs still describe Python's `mode: hybrid` as
       replicating runs to Temporal after they finish.
-- [ ] .NET and Java break D1: on a false condition, .NET runs the step's
+- [x] .NET and Java break D1: on a false condition, .NET runs the step's
       activity anyway, and Java does when the step also has branches.
       Found 2026-11-04 while documenting D14–D21; their runners will show
       the rest.
       - [x] Java: fixed for 2.0.0 (prepared 2026-12-05), with tests of both
             branches in `BlueprintRulesTest`.
+      - [x] .NET: fixed by running on the core; OctopusLiveWire 2.0.0
+            dropped the .NET engine (`296474c`). Its runner passes D1's
+            case (002).
 - [ ] More cases:
   - [ ] step-level `mask_fields` and `masking` with a custom `mask_value`;
   - [ ] middleware and global `exceptions`, and the global exception handler;
@@ -244,7 +249,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Store round trips checked against the stored rows and keys. Needs live
       databases; reuse `../rust/tests/state_store_integration_test.rs`.
 - [ ] Golden cases for the visualizer graph JSON (`compile_x6_diagram`).
-- [ ] Runners for Java and .NET.
+- [ ] A runner for Java. .NET has had one since 2026-11-27.
 - [x] Run `conformance/run.sh --strict` in CI: the `conformance` workflow
       (2026-11-26, #11).
 
