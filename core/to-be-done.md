@@ -50,10 +50,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         - Retries and timeouts: `retry_policy` and `timeout_seconds` aren't
           applied (006, 007, 034): each activity runs once, and a step's
           own timeout is ignored. Documented.
-        - [x] Conditions (004, 005, 015, 016, 029, 037): fixed for 2.2.0
-          (prepared 2026-12-12). `ConditionEvaluator` is a port of Go's:
-          the `rule:` parser (D2, refused at load), the operator list with
-          its aliases (D3), `[i]` paths, step-level `then`/`else`, and
+        - [x] Conditions (004, 005, 015, 016, 029, 037): fixed in 2.2.0
+          (#78, published 2026-12-12). `ConditionEvaluator` is a port of
+          Go's: the `rule:` parser (D2, refused at load), the operator list
+          with its aliases (D3), `[i]` paths, step-level `then`/`else`, and
           condition traces (D20).
         - Async steps: the activity runs, but its trace stays
           `ASYNC_DISPATCHED`; nothing sets `ASYNC_COMPLETED` or
@@ -755,7 +755,8 @@ Done so far is in done.md.
       and built with an empty local Maven repository, gets 2.1.0 from
       Central with none of the optional dependencies, and answers its three
       README requests (200, 200, `{}` with a 400); the visualizer answers.
-- [ ] Publish `octopus-live-wire` 2.2.0 (prepared 2026-12-12). Since 2.1.0,
+- [x] Publish `octopus-live-wire` 2.2.0 (published 2026-12-12 from
+      `1ac58b8`; on Maven Central 11:59 UTC). Since 2.1.0,
       `java/` changed only in #78: conditions follow the shared language.
       - `rule:` is parsed (D2): `and`/`&&`, `or`/`||`, `not`/`!`,
         parentheses and the six comparisons. A rule that doesn't parse is
@@ -775,8 +776,14 @@ Done so far is in done.md.
       first. The install snippets and both examples say 2.2.0.
 
       Published as before: `java` with `publish` (module `java`), the
-      `maven` deployment, then *Publish* at central.sonatype.com. The old
-      name stays at 1.0.1.
+      `maven` deployment, then *Publish* at central.sonatype.com; Maven
+      Central served it about 10 minutes after the workflow finished. The
+      old name stays at 1.0.1. Checked after the release: hello_world,
+      copied out of the repo and built with an empty local Maven
+      repository, gets 2.2.0 from Central with none of the optional
+      dependencies, and answers its three README requests (200, 200, `{}`
+      with a 400); the visualizer answers. The conformance runner, built
+      against the published jar, gives 29/40 with the same 11 failures.
 
 ## Phase 6: Go, decide
 
