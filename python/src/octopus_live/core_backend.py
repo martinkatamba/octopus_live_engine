@@ -106,9 +106,6 @@ def blueprint_to_raw(bp: WorkflowBlueprint) -> Dict[str, Any]:
     strip_steps(raw.get("steps"))
     for ep in raw.get("api") or []:
         strip_steps(ep.get("steps"))
-    # The router enforces initiator roles before a run starts; the core
-    # refuses blueprints that ask it to.
-    raw.pop("allowed_initiator_roles", None)
     return _clean(raw)
 
 

@@ -54,7 +54,9 @@ class YamlBlueprintRepository(IBlueprintRepository):
         return list(self._blueprints.values())
 
     def save(self, blueprint: WorkflowBlueprint) -> None:
-        # A rule that does not parse is refused here, never evaluated (D2).
+        # Refused keys, and a rule that does not parse (D2), fail here: the
+        # blueprint is never registered.
+        blueprint.validate()
         validate_blueprint_conditions(blueprint)
         self._blueprints[blueprint.workflow_name] = blueprint
 

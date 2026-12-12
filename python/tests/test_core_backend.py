@@ -106,7 +106,6 @@ def test_live_events_stream_until_the_job_finishes():
 def test_blueprints_reach_the_core_in_its_own_shape():
     bp = WorkflowBlueprint(
         workflow_name="m",
-        allowed_initiator_roles=["admin"],
         steps=[
             WorkflowStep(
                 id="r",
@@ -128,7 +127,6 @@ def test_blueprints_reach_the_core_in_its_own_shape():
     declared = blueprint_to_raw(WorkflowBlueprint(workflow_name="t", steps=[WorkflowStep(id="z", activity="Z", timeout_seconds=30)]))
     assert declared["steps"][0]["timeout_seconds"] == 30  # once taken for the default and dropped
     assert raw["steps"][1]["async"] is True
-    assert "allowed_initiator_roles" not in raw  # the router enforces it
 
 
 def test_a_python_state_store_keeps_the_cores_jobs():

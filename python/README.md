@@ -16,6 +16,28 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 2.0.0
+
+- **`allowed_initiator_roles` is refused** when the blueprint loads, as in
+  the other SDKs (`allowed_roles` too). Up to 1.4.0 it was checked only on
+  `/execute`, against the roles the caller sent in `X-User-Roles`, so any
+  caller could claim a role, or send no header and pass. To require a role,
+  verify the caller's token with `BearerAuthAndClaimsMiddleware` (its
+  `jwt_secret`, or the `OCTOPUS_JWT_SECRET` environment variable), and add
+  `RoleAuthorizationMiddleware` with `required_roles`; the roles then come
+  from the token's `roles` claim:
+
+  ```yaml
+  middlewares:
+    - name: BearerAuthAndClaimsMiddleware
+    - name: RoleAuthorizationMiddleware
+      required_roles: [admin]
+  ```
+
+  `load_blueprint_file` and `register_blueprint` raise `ValueError`;
+  `load_blueprints_from_directory` skips the blueprint and prints why, as for
+  a `rule:` that doesn't parse.
+
 This also installs `octopus-core`, the engine's native core, which the SDK runs on. It has wheels for macOS (x86_64, arm64), Linux (x86_64, aarch64; glibc 2.28+ or musl) and Windows (x64); on other platforms the SDK runs its own Python engine. `engine="python"` or `OCTOPUS_LIVE_ENGINE=python` picks the Python engine anywhere. Python 3.11 or later.
 
 ## Hello world

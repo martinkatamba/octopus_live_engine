@@ -144,6 +144,22 @@ class WorkflowBlueprint:
     error_handling: Optional[ErrorHandlingConfig] = None
     global_exception_handler: Optional[GlobalExceptionHandlerConfig] = None
 
+    def validate(self) -> None:
+        """Refuses the keys no engine runs, so they fail when the blueprint
+        loads instead of seeming to work. The core, Go and Java refuse
+        ``allowed_initiator_roles`` the same way.
+
+        Raises ValueError naming the key and what to use instead.
+        """
+        if self.allowed_initiator_roles:
+            key = "allowed_initiator_roles"
+            if "allowed_initiator_roles" not in self.metadata and "allowed_roles" in self.metadata:
+                key = "allowed_roles"
+            raise ValueError(
+                f"blueprint {self.workflow_name!r}: {key} is not supported; use an auth middleware,"
+                " such as BearerAuthAndClaimsMiddleware with RoleAuthorizationMiddleware"
+            )
+
     def get_mask_config(self, step: Optional[WorkflowStep] = None) -> tuple[List[str], str]:
         mask_value = "********"
         fields = []
