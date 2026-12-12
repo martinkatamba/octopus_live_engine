@@ -32,6 +32,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D20 | A condition is traced when it decides a step that has no work of its own, or skips a step that has. The trace's activity is `condition`; its input holds every field the condition names, keyed by the path as written, whether or not a short-circuited `and`/`or` reached it (null when missing, masked like any payload); its output holds `result`, `branch` (`then`, `else` or `skip`) and, when the step's own work did not run, `skipped: true`. Engines may add keys of their own to the output. Decided 2026-11-01. | 037 | — |
 | D21 | A step with an activity (or loop), a condition and branches runs its own work first when the condition holds, then the `then` branch, then the next step; the branch sees the work's output. When the condition is false the work is skipped (D1) and the `else` branch runs. Decided 2026-11-01. | 038 | — |
 | D22 | A loop with `collect: <field>` puts each item's outcome in that data field when the loop ends: `{"total", "succeeded": [{"index", "item", "output"}], "failed": [{"index", "item", "error"}]}`, in item order, the lists empty rather than missing. `total` counts the items run; `error` is the item's message as in its `_error`. Without `continue_on_error`, the field is written before the step fails, with the failed item in `failed`. `<step_id>_results` and the trace are unchanged. Decided 2026-12-11. | 039, 040 | — |
+| D24 | **Proposed 2026-12-12, not decided.** A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -40,3 +41,221 @@ conformed to all nine rules since 2026-10-26, and Go and Python since
 conform since 2026-12-11 (Java, which has no runner, by its own tests; it
 also adopted D19 then). D9 still needs documenting in the public docs. The conformance report shows
 the current state.
+
+## D24: waiting for a signal
+
+**Proposed 2026-12-12; not decided.** Open questions are at the end.
+
+**Why.** Tested on 2026-12-12 with a blueprint that waits for
+`manager_approval` between `RequestExpense` and `PayExpense`:
+
+- The core and Go pause with `AWAITING_SIGNAL` and resume on the signal.
+- Rust has the signal route, on the core.
+- Python 2.0.0 (both engines) and Java 2.3.0 drop the key, so
+  `PayExpense` runs without approval and the job is `COMPLETED`.
+- .NET pauses but has no way to send a signal, so the job waits forever.
+
+Both kinds of signal matter: a person approving, and another system's
+webhook (a payment confirmation, an identity check, a carrier update).
+
+### The blueprint
+
+```yaml
+# Short form: a person sends the signal (today's meaning).
+- id: step_wait_approval
+  await_signal: manager_approval          # alias: human_step
+  timeout_seconds: 86400
+
+# Long form.
+- id: step_wait_approval
+  await_signal:
+    name: manager_approval
+    source: human                         # the default
+    roles: [finance_manager]              # who may send it
+  timeout_seconds: 86400
+
+- id: step_wait_payment
+  await_signal:
+    name: payment_result
+    source: webhook
+    events: [payment.succeeded, payment.failed]
+    event_field: type                     # body path of the event name
+    correlate:
+      body: data.object.metadata.order_id # body path of the value to match
+      job_field: order_id                 # job data field it must equal (default: job_id)
+    verify:
+      hmac_sha256: {header: X-Signature, secret_env: PAYMENT_WEBHOOK_SECRET}
+  timeout_seconds: 1800
+```
+
+| Key | Kind | Meaning |
+|---|---|---|
+| `name` | both | The wait's name. Required. |
+| `source` | both | `human` (default) or `webhook`. |
+| `roles` | human | The signal is accepted only from a caller whose verified claims hold one of these roles (as `RoleAuthorizationMiddleware`, D11). Without it, the signal route needs the engine API key, as today. |
+| `events` | webhook | Event names that end the wait. Default: `[name]`. |
+| `event_field` | webhook | Where the event name is in the body. Without it, the event is `name`. |
+| `correlate` | webhook | How a signal sent to the shared webhook URL finds its job: the value at `body` must equal the job's `job_field` (default `job_id`). Without it, only the job's own URL works. |
+| `verify` | webhook | Required. `hmac_sha256: {header, secret_env}` (hex HMAC-SHA256 of the raw body), or `api_key: {header, secret_env}`. |
+
+`timeout_seconds` and `input` keep their meaning on the step.
+
+Refused at load, like D2:
+
+- unknown keys in the map;
+- a webhook wait without `verify`;
+- `roles`, `events`, `event_field` or `correlate` on the wrong kind;
+- `await_signal` with `async` (refused already).
+
+### The paused response
+
+The request that reaches the wait, on `/execute` or a declared route,
+answers `202 Accepted`, with `Location: <status_url>`, `X-Job-ID` and
+`X-Execution-Status: AWAITING_SIGNAL`:
+
+```json
+{
+  "job_id": "job_5f0c…",
+  "status": "AWAITING_SIGNAL",
+  "waiting_for": "manager_approval",
+  "expires_at": "2026-12-13T19:30:00Z",
+  "status_url": "/api/v1/refunds/result/job_5f0c…"
+}
+```
+
+- `expires_at` is null without `timeout_seconds`.
+- The body never includes a signal URL: whoever started the job mustn't be
+  handed the means to approve it.
+- In code, `execute_sync` still returns the state with `AWAITING_SIGNAL`.
+
+### Looking a job up
+
+`GET /api/v<version>/<workflow>/result/<job_id>`:
+
+| Job state | Answer |
+|---|---|
+| Waiting | `202` with the paused body. |
+| Completed | `200` with the body the original request would have returned. |
+| Failed, or rolled back | The route's error response. |
+| Unknown job | `404`. |
+
+Masked fields stay masked (D5). Who may call it:
+
+- whoever started the job, by the verified `sub` recorded when it started;
+- a caller with the wait's `roles`;
+- the engine API key.
+
+### A person's signal
+
+`POST /api/v<version>/<workflow>/signal/<job_id>`, as today:
+
+- The name comes from `?signal=` or the body's `signal`.
+- The body is the signal's `data`.
+- `by` is the caller's verified claims.
+
+The job resumes inside the request, which answers `200` with `{job_id,
+status, output}` as today, so the approver sees the outcome. Other answers:
+
+| Case | Answer |
+|---|---|
+| Wrong name | `409 SignalMismatch`, as today. |
+| The wait is over (signalled, or timed out) | `404 NoSuspension`, as today. |
+| Caller without the wait's `roles` | `403`. |
+| A failed or rolled-back job after resuming | The route's error response, as today. |
+
+### A webhook's signal
+
+There are two URLs; the provider uses whichever it supports.
+
+- **The job's own URL**, `POST /api/v<version>/<workflow>/webhook/<name>/<job_id>`,
+  for providers that take a callback URL per request.
+  - Activities before the wait find it in the job's data as
+    `_signal_paths.<name>` (a path; the host adds its public base URL).
+- **The shared URL**, `POST /api/v<version>/<workflow>/webhook/<name>`, for
+  providers with one fixed webhook URL.
+  - The job is found with `correlate`.
+
+Either way, in this order:
+
+1. **Verify** the raw body against `verify` with a constant-time compare.
+   Failure answers `401` and keeps nothing.
+2. **Read the event** from `event_field`. An event not in `events` answers
+   `200 {"ignored": true}`, so the provider doesn't retry it.
+3. **Find the job.** No job matches yet: see early signals, below.
+4. **Take the wait** from the suspension store. Taking is atomic, so the
+   job resumes at most once. Answer `202 {"job_id", "status": "accepted"}`
+   at once; the job resumes in the background.
+5. **A second delivery** of a signal whose wait is already taken, or has
+   timed out, answers `200 {"status": "already_received"}`. Nothing runs.
+
+The job's data gets the same `signal` as a person's signal:
+
+- `name` is the event;
+- `data` is the parsed body, masked like any payload;
+- `by` is `{"source": "webhook", "name": <wait name>}`.
+
+**Early signals.** A signal that arrives before its job reaches the wait is
+kept, keyed by its job or correlation value, and delivered when the job
+gets there; the wait then ends at once. It answers `202`. One kept past its
+retention period (open question 3) is dropped and logged.
+
+### Timeouts and restarts
+
+- When `timeout_seconds` passes, the job resumes with `signal` set to
+  `{name, data: {}, by: {}, timed_out: true, received_at}`, as today.
+- Waits and their deadlines are kept in the suspension store (the core and
+  Go have `ISuspensionStore` and `restore_suspensions`).
+- With the in-memory stores, a restart loses every paused job. The docs
+  say so, and an SDK logs a warning when a blueprint with `await_signal`
+  loads without a persistent store.
+
+### Branching on the answer
+
+The steps after the wait read `signal`:
+
+```yaml
+- id: step_decide
+  condition:
+    rule: "signal.name == 'payment.succeeded'"
+    then_steps:
+      - {id: step_ship, activity: ShipOrder}
+    else_steps:
+      - {id: step_cancel, activity: CancelOrder}   # failed, or timed out
+```
+
+### Cases (planned)
+
+| Case | What it covers |
+|---|---|
+| 042 | A person: pause, lookup while waiting, signal, lookup after. |
+| 043 | Wrong name; a second signal after the wait is over. |
+| 044 | Timeout resumes with `timed_out`. |
+| 045 | Webhook on the shared URL: correlation, an event in `events`, an ignored event. |
+| 046 | Webhook delivered twice. |
+| 047 | Webhook delivered before the job reaches the wait. |
+| 048 | Refused at load: webhook without `verify`, an unknown key. |
+
+The runner contract needs:
+
+- a `signal` action in a run, and a clock it can move for timeouts;
+- an HTTP contract for the `202`, the lookup, `roles`, `verify` and the
+  `200`/`202`/`401` answers (also wanted for D5's route rule).
+
+Until then, each SDK's own tests cover the HTTP parts.
+
+### Open questions
+
+1. **A job started without a verified identity.** May anyone holding its
+   `status_url` look it up (the job ID is a random UUID, D16), or only the
+   engine API key?
+2. **Self-approval.** Should a person's signal be refused when its `sub` is
+   the one that started the job?
+3. **Early signals.** How long are they kept: `timeout_seconds`, a fixed
+   hour, or a blueprint key?
+4. **Names.** The route paths (`result/`, `webhook/`) and the keys
+   (`correlate.body`, `correlate.job_field`, `verify.hmac_sha256`).
+5. **Signature schemes.** Is hex HMAC-SHA256 of the raw body enough to
+   start with? Some providers sign `timestamp.body` and send both in one
+   header; that would be a second scheme with a replay window.
+6. **Versions.** Answering `202` instead of `200` changes Go's and Rust's
+   paused response. Major or minor?
