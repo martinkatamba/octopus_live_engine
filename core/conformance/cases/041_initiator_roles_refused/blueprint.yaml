@@ -1,0 +1,6 @@
+workflow_name: conf_initiator_roles_refused
+version: "1.0.0"
+allowed_initiator_roles: [admin]
+steps:
+  - id: step_check
+    activity: Check

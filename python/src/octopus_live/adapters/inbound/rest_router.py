@@ -247,7 +247,7 @@ def create_live_router(
         tag = wf_name
 
         # 3A. Register standard internal engine RPC routes (excluded from Swagger API docs)
-        def _build_standard_routes(w_name: str, pfx: str, t_tag: str, blueprint_obj=bp):
+        def _build_standard_routes(w_name: str, pfx: str, t_tag: str):
             @router.post(f"{pfx}/execute", tags=[t_tag], summary="Synchronous Request-Reply Execution", include_in_schema=False)
             async def execute_workflow(
                 request: Request,
@@ -256,16 +256,6 @@ def create_live_router(
                 raw: Optional[bool] = Query(False)
             ):
                 check_auth(request)
-                allowed_roles = blueprint_obj.metadata.get("allowed_initiator_roles", [])
-                x_user_roles = request.headers.get("X-User-Roles") or request.headers.get("x-user-roles")
-                if allowed_roles and x_user_roles is not None:
-                    user_roles = [r.strip() for r in x_user_roles.split(",") if r.strip()]
-                    if not any(role in allowed_roles for role in user_roles):
-                        raise HTTPException(
-                            status_code=403,
-                            detail=f"INITIATION_ACCESS_DENIED: User role(s) '{x_user_roles}' not authorized for workflow '{w_name}'"
-                        )
-
                 job_id = extract_or_create_job_id(request, payload)
                 payload["job_id"] = job_id
                 extract_injections(request, payload)

@@ -44,7 +44,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 29/40 (its runner, 2026-12-12; reported, not gated, with
+  - [ ] Java: 30/41 (its runner, 2026-12-12; reported, not gated, with
         `check.py --report-only java`). Gate it once it passes. The 11
         failing cases, by cause:
         - Retries and timeouts: `retry_policy` and `timeout_seconds` aren't
@@ -477,8 +477,13 @@ done.md.
       changed).
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
-- [ ] Decide what the Python SDK does with `allowed_initiator_roles`
-      (found 2026-12-12). Every other SDK refuses it when the blueprint
+- [x] Decide what the Python SDK does with `allowed_initiator_roles`
+      (found 2026-12-12). Decided: refuse it, for 2.0.0 (prepared
+      2026-12-12). `WorkflowBlueprint.validate()` refuses it (and
+      `allowed_roles`) in `YamlBlueprintRepository.save`, on both engines;
+      the router's header check and `blueprint_to_raw`'s pop are gone.
+      `test_refused_keys.py` covers both engines, and conformance case 041
+      checks every engine refuses it. Released with the 2.0.0 item below. Every other SDK refuses it when the blueprint
       loads: the core (so .NET and Rust), Go, and Java from 2.0.0. Python
       accepts it, and its check doesn't restrict who can call.
       - What it does: `blueprint_to_raw` drops the key before the core
@@ -501,7 +506,14 @@ done.md.
         `allowed_initiator_roles`") and `docs/blueprint-reference.md`
         ("Refused by every SDK") are wrong for Python. The public docs'
         "Differences between the SDKs" row reads as access control; a
-        correction is drafted with the `collect` docs.
+        correction is drafted with the `collect` docs. Now: the README
+        says "Java and Python from 2.0.0", blueprint-reference's "Refused
+        keys" says what Python did before 2.0.0, and the public docs'
+        Python cell becomes "refused at load (from 2.0.0)".
+- [ ] Publish `octopus-live-wire` 2.0.0 (Python). Breaking: refuses
+      `allowed_initiator_roles`, above; the README's "Upgrading to 2.0.0"
+      says what to use instead. Other breaking changes waiting on a major
+      version could go in the same release.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see

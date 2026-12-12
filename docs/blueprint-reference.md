@@ -817,6 +817,11 @@ ignored:
 | `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
 | `await_signal` together with `async` (step) | One or the other. |
 
+The Python SDK refuses `allowed_initiator_roles` (and its alias
+`allowed_roles`) from `octopus-live-wire` 2.0.0. Before that it accepted the
+key and checked it only on `/execute`, against the roles the caller sent in
+`X-User-Roles`, so it didn't restrict who could call.
+
 ## Go and Java
 
 The Rust, .NET and Python SDKs run on the core, and behave as this page says.
@@ -836,8 +841,8 @@ with these differences:
 - `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
   wrote nothing.
 
-**Java** runs the conformance suite but doesn't pass all of it yet (29 of
-40 cases from 2.2.0, 23 before), and reads fewer keys. It ignores:
+**Java** runs the conformance suite but doesn't pass all of it yet (from
+2.2.0 it fails 11 cases; 2.1.0 failed 17), and reads fewer keys. It ignores:
 
 - `retry_policy`, so each activity runs once;
 - `pivot`;

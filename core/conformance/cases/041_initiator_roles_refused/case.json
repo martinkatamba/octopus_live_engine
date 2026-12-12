@@ -1,0 +1,10 @@
+{
+  "description": "`allowed_initiator_roles` is refused when the blueprint loads: it would trust roles the caller sends, so it can't restrict who calls. An auth middleware with `RoleAuthorizationMiddleware` replaces it. (Refused keys, docs/blueprint-reference.md.)",
+  "workflow": "conf_initiator_roles_refused",
+  "activities": {
+    "Check": [{"return": {"checked": true}}]
+  },
+  "runs": [
+    {"input": {}, "expect": {"load_fails": true}}
+  ]
+}

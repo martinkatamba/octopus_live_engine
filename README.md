@@ -111,7 +111,7 @@ curl -s -X POST http://localhost:8001/api/v1.0.0/payments/execute \
 
 - **Job IDs**: Python, .NET and Java use the `job_id` you send. Go and Rust generate their own unless the service enables `AllowClientJobIDs` / `allow_client_job_ids`, so use the `job_id` they return.
 - **Failed sync jobs**: Go, Rust, .NET and Java answer `/execute` with HTTP 500; Python answers 200 with the data collected so far (`?raw=true` shows `"status": "FAILED"` and the traces).
-- **Blueprints**: every engine refuses `allowed_initiator_roles` (Java from 2.0.0); authorize callers with a middleware instead.
+- **Blueprints**: every engine refuses `allowed_initiator_roles` (Java and Python from 2.0.0); authorize callers with a middleware instead.
 - **Visualizer**: every SDK serves it to local callers only, or with the engine API key when one is set (the browser then sends `X-API-Key`).
 - **Live stream**: Java has no `/stream/<job_id>`.
 - **State stores**: Python and Rust (and .NET, on the same core) keep jobs in Redis, Postgres, MySQL, SQL Server or SQLite. Go keeps them in all of those too (SQLite from `go/v1.1.0`). Java has no SQLite store, and refuses `store: sqlite`.
