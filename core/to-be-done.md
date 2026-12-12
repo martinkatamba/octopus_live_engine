@@ -755,6 +755,28 @@ Done so far is in done.md.
       and built with an empty local Maven repository, gets 2.1.0 from
       Central with none of the optional dependencies, and answers its three
       README requests (200, 200, `{}` with a 400); the visualizer answers.
+- [ ] Publish `octopus-live-wire` 2.2.0 (prepared 2026-12-12). Since 2.1.0,
+      `java/` changed only in #78: conditions follow the shared language.
+      - `rule:` is parsed (D2): `and`/`&&`, `or`/`||`, `not`/`!`,
+        parentheses and the six comparisons. A rule that doesn't parse is
+        refused when the blueprint loads, naming the step and the rule.
+      - The full operator list, with long names such as `greater_than` and
+        the short aliases (D3); `[i]` indexes in field paths.
+      - Step-level `then` and `else` are read; before, they were ignored.
+      - Condition steps are traced as in the core (D20).
+      `ConditionsTest` covers it, and the conformance runner gives 29/40
+      (23 with 2.1.0).
+
+      Minor, not major, as for the other engines' D2: a rule without
+      exactly one `==` or `!=` was always true in 2.1.0, so evaluating it
+      is a fix, but a blueprint that relied on it, or whose rule doesn't
+      parse, behaves differently; the README's "Upgrading to 2.2.0" says
+      so. A `condition` with both `field` and `variable` now reads `field`
+      first. The install snippets and both examples say 2.2.0.
+
+      Published as before: `java` with `publish` (module `java`), the
+      `maven` deployment, then *Publish* at central.sonatype.com. The old
+      name stays at 1.0.1.
 
 ## Phase 6: Go, decide
 
