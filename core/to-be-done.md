@@ -342,6 +342,31 @@ done.md.
       changed).
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
+- [ ] Decide what the Python SDK does with `allowed_initiator_roles`
+      (found 2026-12-12). Every other SDK refuses it when the blueprint
+      loads: the core (so .NET and Rust), Go, and Java from 2.0.0. Python
+      accepts it, and its check doesn't restrict who can call.
+      - What it does: `blueprint_to_raw` drops the key before the core
+        sees it (the core would refuse the blueprint), and `rest_router.py`
+        checks it on `/execute` only, against the caller's own
+        `X-User-Roles` header. Tested on `octopus-live-wire` 1.4.0 from
+        PyPI with `allowed_initiator_roles: [admin]`, the same on the core
+        and on `engine="python"`: no header gives 200, `admin` 200, `guest`
+        403, `superadmin` 403 (exact match), `guest, admin` 200 (any role
+        listed), and a declared `api` route with `guest` 200 (never
+        checked). Any caller who sends `X-User-Roles: admin`, or no header,
+        gets through. Java 2.0.0 refused the key for this reason.
+      - The fix, as in the other SDKs: refuse the key at load, saying to
+        use an auth middleware with `RoleAuthorizationMiddleware`, which
+        checks verified claims (D11). That breaks Python blueprints that
+        have the key, so it needs `octopus-live-wire` 2.0.0, with an
+        upgrade note. `test_core_backend.py` asserts the router enforces
+        it, and changes with the fix.
+      - The docs say otherwise today: `README.md` ("every engine refuses
+        `allowed_initiator_roles`") and `docs/blueprint-reference.md`
+        ("Refused by every SDK") are wrong for Python. The public docs'
+        "Differences between the SDKs" row reads as access control; a
+        correction is drafted with the `collect` docs.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
