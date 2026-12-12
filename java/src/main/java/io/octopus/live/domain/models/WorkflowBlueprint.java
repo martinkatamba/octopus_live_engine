@@ -81,7 +81,36 @@ public class WorkflowBlueprint {
                 throw new IllegalArgumentException("blueprint \"" + workflowName + "\": " + SQLITE_REFUSED);
             }
         }
+        refuseSignalWaits(steps);
+        if (api != null) {
+            for (ApiEndpointConfig ep : api) {
+                if (ep != null) refuseSignalWaits(ep.getSteps());
+            }
+        }
         io.octopus.live.domain.services.ConditionEvaluator.validateBlueprintConditions(this);
+    }
+
+    /**
+     * Refuses {@code await_signal} and {@code human_step}, wherever the step
+     * is. Java doesn't wait for signals yet (D24): the job would go on, and
+     * the steps after the wait would run without the signal.
+     */
+    private void refuseSignalWaits(List<WorkflowStep> list) {
+        if (list == null) return;
+        for (WorkflowStep step : list) {
+            if (step == null) continue;
+            String key = null;
+            if (step.getAwaitSignal() != null && !step.getAwaitSignal().toString().isBlank()) key = "await_signal";
+            else if (step.getHumanStep() != null && !step.getHumanStep().isBlank()) key = "human_step";
+            if (key != null) {
+                throw new IllegalArgumentException("blueprint \"" + workflowName + "\", step \"" + step.getId() + "\": "
+                    + key + " is not supported yet (decision D24): the job wouldn't wait, so the steps after it would"
+                    + " run without the signal. Split the workflow at this step instead, and start the second part"
+                    + " when the signal arrives");
+            }
+            refuseSignalWaits(step.getThenSteps());
+            refuseSignalWaits(step.getElseSteps());
+        }
     }
 
     /** Why {@code store: sqlite} is refused. */

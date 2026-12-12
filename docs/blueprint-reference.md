@@ -443,7 +443,7 @@ of attempts.
 |---|---|---|
 | `async` | bool | Run the activity in the background; the job doesn't wait for it. In hybrid mode it goes to Temporal. The stored job records `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error (D7). Alias: `is_async`. |
 | `input` | list | The only data fields (plus `job_id`) a background step gets. Without it, the step gets all the data except [masked](#masking) fields. On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
-| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. |
+| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. Waits in the core, Go and Rust; refused by Python and Java from 3.0.0; .NET pauses but can't send the signal yet (D24). |
 | `timeout_seconds` | number | On an `await_signal` step: how long to wait. When it passes, the job resumes with `signal.timed_out: true`. |
 
 ### Sagas: compensation and pivot
@@ -822,6 +822,12 @@ The Python SDK refuses `allowed_initiator_roles` (and its alias
 key and checked it only on `/execute`, against the roles the caller sent in
 `X-User-Roles`, so it didn't restrict who could call.
 
+The Python SDK (from `octopus-live-wire` 3.0.0) and Java (from 3.0.0) also
+refuse `await_signal` and `human_step`, wherever the step is: they don't
+wait for signals yet (D24). Before that both dropped the key, so the job
+didn't wait and the steps after the wait ran without the signal. The core,
+Go and Rust wait. .NET pauses the job but has no way to send the signal yet.
+
 ## Go and Java
 
 The Rust, .NET and Python SDKs run on the core, and behave as this page says.
@@ -846,7 +852,6 @@ with these differences:
 
 - `pivot`;
 - `input`;
-- `await_signal` (`human_step` is read);
 - `settle`, `rollback` and `trigger_compensation` (use `terminate` and
   `compensate`).
 
@@ -858,6 +863,9 @@ Also:
 - `dynamic_branching` is ignored, not refused.
 - It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
   since it has no SQLite store.
+- It refuses `await_signal` and `human_step` (from 3.0.0), since it doesn't
+  wait for signals yet. 2.3.0 and earlier ignored them, so the job went on
+  without waiting.
 - Conditions follow the shared language from 2.2.0: `rule:` with `and`, `or`,
   `not` and parentheses, a rule that doesn't parse refused at load, the long
   operator names such as `greater_than`, `conditions` groups, step-level

@@ -4,6 +4,10 @@
 `allowed_initiator_roles` was accepted up to 1.4.0 and checked only on
 `/execute`, against the caller's own `X-User-Roles` header, so it didn't
 restrict who could call. From 2.0.0 it is refused, as on the core, Go and Java.
+
+`await_signal` and `human_step` were dropped when the YAML was parsed, so the
+job didn't wait and the steps after the wait ran without the signal. Until the
+SDK implements decision D24 they are refused, wherever the step is.
 """
 
 import pytest
@@ -75,3 +79,83 @@ def test_an_empty_list_is_accepted(engine):
         WorkflowBlueprint(workflow_name="open", allowed_initiator_roles=[], steps=[WorkflowStep(id="s", activity="One")])
     )
     assert e.blueprint_repo.get("open") is not None
+
+
+WAITS = """\
+workflow_name: approval
+steps:
+  - id: step_request
+    activity: RequestExpense
+  - id: step_wait
+    {key}: manager_approval
+    timeout_seconds: 3600
+  - id: step_pay
+    activity: PayExpense
+"""
+
+NESTED_WAIT = """\
+workflow_name: approval
+api:
+  - route: /api/v1/expenses
+    method: POST
+    steps:
+      - id: step_gate
+        condition:
+          field: amount
+          operator: greater_than
+          value: 500
+          then_steps:
+            - id: step_wait
+              await_signal: manager_approval
+      - id: step_pay
+        activity: PayExpense
+        is_output: true
+"""
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("key", ["await_signal", "human_step"])
+def test_a_signal_wait_fails_to_load(engine, key, tmp_path):
+    path = tmp_path / "approval.yaml"
+    path.write_text(WAITS.format(key=key))
+    e = OctopusLiveEngine(engine=engine)
+    with pytest.raises(ValueError) as err:
+        e.load_blueprint_file(str(path))
+    msg = str(err.value)
+    assert "'approval', step 'step_wait'" in msg
+    assert f"{key} is not supported yet" in msg
+    assert "D24" in msg
+    assert e.blueprint_repo.get("approval") is None
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_signal_wait_in_a_route_branch_fails_to_load(engine, tmp_path):
+    path = tmp_path / "approval.yaml"
+    path.write_text(NESTED_WAIT)
+    e = OctopusLiveEngine(engine=engine)
+    with pytest.raises(ValueError, match="step 'step_wait': await_signal is not supported yet"):
+        e.load_blueprint_file(str(path))
+    assert e.blueprint_repo.get("approval") is None
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_signal_wait_is_refused_in_code(engine):
+    e = OctopusLiveEngine(engine=engine)
+    bp = WorkflowBlueprint(
+        workflow_name="approval",
+        steps=[WorkflowStep(id="step_wait", await_signal="manager_approval"), WorkflowStep(id="step_pay", activity="Pay")],
+    )
+    with pytest.raises(ValueError, match="await_signal is not supported yet"):
+        e.register_blueprint(bp)
+    assert e.blueprint_repo.get("approval") is None
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_folder_load_skips_a_blueprint_that_waits(engine, tmp_path, capsys):
+    (tmp_path / "approval.yaml").write_text(WAITS.format(key="await_signal"))
+    (tmp_path / "open.yaml").write_text("workflow_name: open\nsteps:\n  - id: step_one\n    activity: One\n")
+    e = OctopusLiveEngine(engine=engine)
+    e.load_blueprints_from_directory(str(tmp_path))
+    assert e.blueprint_repo.get("approval") is None
+    assert e.blueprint_repo.get("open") is not None
+    assert "await_signal is not supported yet" in capsys.readouterr().out

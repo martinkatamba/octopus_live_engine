@@ -227,7 +227,7 @@ ExecutionState state = engine.executeSync("order_tax_pipeline", Map.of("amount",
 | `GET` | `/api/v{version}/{workflow}/status/{job_id}` | Check job execution status |
 | `GET` | `/api/v{version}/{workflow}/timeline/{job_id}` | Detailed trace timeline & payload data |
 | `GET` | `/api/v{version}/{workflow}/stream/{job_id}` | Server-Sent Events stream (not in Java) |
-| `POST` | `/api/v{version}/{workflow}/signal/{job_id}` | Resume a run paused at an `await_signal` step (Go & Rust) |
+| `POST` | `/api/v{version}/{workflow}/signal/{job_id}` | Resume a run paused at an `await_signal` step (Go & Rust; Python and Java refuse the key, D24) |
 | `GET` | `/api/v{version}/{workflow}/jobs` | Recent jobs of the workflow |
 | `GET` | `/api/v{version}/{workflow}/diagram/x6` | Graph node/edge metadata for AntV X6 (`?job_id=`, `?route=`, `?method=`) |
 | `GET` | `/api/visualizer/jobs`, `/api/visualizer/resolve-job` | Jobs across workflows; the workflow of a job ID |

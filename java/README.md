@@ -28,6 +28,16 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
+### Upgrading to 3.0.0
+
+- **`await_signal` and `human_step` are refused** when the blueprint loads,
+  wherever the step is. Up to 2.3.0 the SDK ignored them: the job didn't
+  wait, and the steps after the wait ran without the signal, so an approval
+  step was skipped and the job reported `COMPLETED`. Waiting for a signal
+  (decision D24) isn't in the Java SDK yet. Until it is, end the workflow
+  where it would wait, and start a second workflow with the rest when the
+  signal arrives.
+
 ### Upgrading to 2.3.0
 
 - **`retry_policy` is applied.** Before 2.3.0 each activity ran once. A step

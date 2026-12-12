@@ -16,6 +16,18 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 3.0.0
+
+- **`await_signal` and `human_step` are refused** when the blueprint loads,
+  wherever the step is. Up to 2.0.0 the SDK dropped the key: the job didn't
+  wait, and the steps after the wait ran without the signal, so an approval
+  step was skipped and the job reported `COMPLETED`. Waiting for a signal
+  (decision D24) isn't in the Python SDK yet. Until it is, end the workflow
+  where it would wait, and start a second workflow with the rest when the
+  signal arrives. `load_blueprint_file` and `register_blueprint` raise
+  `ValueError`; `load_blueprints_from_directory` skips the blueprint and
+  prints why.
+
 ### Upgrading to 2.0.0
 
 - **`allowed_initiator_roles` is refused** when the blueprint loads, as in
