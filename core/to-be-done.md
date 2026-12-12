@@ -246,6 +246,51 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         - Conformance cases first (a branch per item, a failed item with
           and without `continue_on_error`, `collect` with branches), then
           the core, Go, the Python engine and Java, as for D22.
+- [ ] Waiting for a signal: `await_signal` / `human_step` (found
+      2026-12-12). A blueprint that waits for `manager_approval` between
+      `RequestExpense` and `PayExpense` was run in each SDK:
+      - The core and Go pause with `AWAITING_SIGNAL`, refuse a signal with
+        the wrong name, and resume on the right one, with `signal: {name,
+        data, by, received_at, timed_out}` in the data.
+      - Rust has the signal route, on the core (read, not run).
+      - Python 2.0.0, on both engines: `WorkflowStep` has no field for the
+        key, so it is dropped when the YAML is parsed. `PayExpense` runs
+        without approval and the job is `COMPLETED`. The SDK has no signal
+        method or route, though the core's binding has `signal()`.
+      - Java 2.3.0: the same with `await_signal` and with `human_step`
+        (only the visualizer reads `human_step`). No signal API.
+      - .NET: the job pauses (its test checks `AWAITING_SIGNAL`), but there
+        is no signal method or route, so it waits forever.
+      - `docs/blueprint-reference.md` documents `await_signal` with no
+        caveat but Java's, and says Java reads `human_step`.
+      - No conformance case covers signals (see "More cases").
+  - [ ] Stop-gap, before D24: Python and Java refuse `await_signal` and
+        `human_step` when the blueprint loads, naming D24, as they do
+        `allowed_initiator_roles`. Today both skip the wait without a word.
+        Breaking for a blueprint that has the key: Python 3.0.0 and Java
+        3.0.0, or minor if it counts as a fix (decide). Correct
+        `blueprint-reference.md` at the same time.
+  - [ ] Decide D24 (drafted 2026-12-12 in
+        [conformance/decisions.md](conformance/decisions.md#d24-waiting-for-a-signal)):
+        - a person's or a webhook's signal;
+        - `202` with `status_url` for the paused request, and a lookup
+          route;
+        - for webhooks: signature checks, correlation, several event names,
+          an immediate answer, and duplicate and early deliveries.
+
+        Six open questions are listed there.
+  - [ ] Runner contract: a `signal` action and a clock it can move (cases
+        042–044 and 046–048); the HTTP contract for the `202`, the lookup,
+        `roles` and `verify` (also wanted for D5's route rule).
+  - [ ] Implement D24, in this order:
+        1. The core, which covers Rust, and .NET once it has a `Signal`
+           method and route.
+        2. Go.
+        3. Python on the core, using the binding's `signal()`.
+        4. Java.
+
+        Each lifts its stop-gap refusal.
+  - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"
       table. D14–D21 are in since 2026-11-04 (`overview.md`, "What a job
@@ -269,7 +314,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [ ] `rewind_to_step_index`, `jump_to_step_index`;
   - [ ] `compensation_mode: async`;
   - [ ] `is_output`;
-  - [ ] `await_signal` / `human_step` with signals;
+  - [ ] `await_signal` / `human_step` with signals (planned as 042–048,
+        with D24);
   - [ ] declared `api:` routes (needs an HTTP-level runner contract);
   - [ ] each middleware. The core's `RequestMeta` / `Decision` is the shape
         to add to the runner contract; the core runner can call
