@@ -106,7 +106,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         SDK 1.2.0 (#68, see the crates below), the `octopus-core` wheel
         0.3.0 with `octopus-live-wire` 1.4.0 (#69, see the Python SDK
         section), OctopusLiveWire 2.1.0 (#70, see the .NET section),
-        `go/v1.2.0` (prepared 2026-12-12, see Phase 6), then Java 2.1.0.
+        `go/v1.2.0` (#71, see Phase 6), and Java 2.1.0 (prepared
+        2026-12-12, see Phase 5).
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -557,6 +558,26 @@ Done so far is in done.md.
       its three README requests (200, 200, `{}` with a 400); the visualizer
       answers. The old name stays at 1.0.1, relocated to
       `octopus-live-wire` 1.0.0; don't publish it again.
+- [ ] Publish `octopus-live-wire` 2.1.0 (prepared 2026-12-12). Since 2.0.0,
+      `java/` changed only in #67:
+      - `loop.collect` (D22): the loop puts each item's outcome in a data
+        field, `{total, succeeded: [{index, item, output}], failed: [{index,
+        item, error}]}`, also when a failed item stops the loop.
+      - D19: a loop's `continue_on_error` is read (2.0.0 ignored it), and
+        the trace has `failures`; a failed item's result is `{_error,
+        _index}`.
+      - A failed loop item fails the job like any failed step: `FAILED`,
+        saved, `exceptions` mapping and rollback. In 2.0.0 the exception
+        escaped `executeSync` with none of these.
+      `LoopCollectTest` covers it; Java has no conformance runner yet.
+
+      Minor, not major: nothing that worked before changes. The install
+      snippets and both examples say 2.1.0; `docs/blueprint-reference.md`
+      no longer lists `continue_on_error` among the keys Java ignores.
+
+      Published as before: `java` with `publish` (module `java`), the
+      `maven` deployment, then *Publish* at central.sonatype.com. The old
+      name stays at 1.0.1.
 
 ## Phase 6: Go, decide
 

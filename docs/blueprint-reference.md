@@ -837,7 +837,6 @@ with these differences:
 - `input`;
 - `await_signal` (`human_step` is read);
 - `then` and `else` (use `then_steps` and `else_steps`);
-- a loop's `continue_on_error`;
 - `settle`, `rollback` and `trigger_compensation` (use `terminate` and
   `compensate`).
 
@@ -848,6 +847,9 @@ Also:
 - `dynamic_branching` is ignored, not refused.
 - It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
   since it has no SQLite store.
+- A loop's `continue_on_error` and `collect` work from 2.1.0. 2.0.0 ignored
+  both, and a failed loop item escaped the job: it wasn't saved as `FAILED`,
+  and neither `exceptions` nor the rollback ran.
 - Temporal, the JDBC drivers and Jedis are optional dependencies: the
   application adds the ones its `persistence` names, or the blueprint fails to
   load saying which to add.
