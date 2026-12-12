@@ -510,10 +510,27 @@ done.md.
         says "Java and Python from 2.0.0", blueprint-reference's "Refused
         keys" says what Python did before 2.0.0, and the public docs'
         Python cell becomes "refused at load (from 2.0.0)".
-- [ ] Publish `octopus-live-wire` 2.0.0 (Python). Breaking: refuses
-      `allowed_initiator_roles`, above; the README's "Upgrading to 2.0.0"
-      says what to use instead. Other breaking changes waiting on a major
-      version could go in the same release.
+- [ ] Publish `octopus-live-wire` 2.0.0 (Python; prepared 2026-12-12).
+      Since 1.4.0, `python/` changed only in #81 (and #73's relock of
+      `uv.lock`):
+      - Breaking: `allowed_initiator_roles` (and `allowed_roles`) is
+        refused when the blueprint loads, on both engines, as on the core,
+        Go and Java. Up to 1.4.0 it was checked only on `/execute`, against
+        the caller's own `X-User-Roles` header, so it didn't restrict who
+        could call. The README's "Upgrading to 2.0.0" says to use
+        `BearerAuthAndClaimsMiddleware` with `RoleAuthorizationMiddleware`.
+      - No other API change. The core is unchanged, so the pin stays
+        `octopus-core==0.3.0`; this is an SDK-only release.
+      - `octopus-live-engine` (the old name) stays at 1.3.0: it requires
+        `octopus-live-wire>=1.3.0`, so it installs 2.0.0 too, and the
+        `sdk` job checks that it accepts this version. Capping it below 2
+        would keep old-name users on 1.4.0's header check.
+      `uv.lock` relocked (only the SDK's own version changed).
+
+      Published by `python-wheels` with `publish` on `main`: the `pypi`
+      deployment finds the core's 0.3.0 wheels already there and uploads
+      nothing (it warns), then `pypi-wire` uploads the SDK, then the old
+      name, which is already there.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
