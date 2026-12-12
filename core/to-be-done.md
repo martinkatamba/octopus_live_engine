@@ -483,7 +483,7 @@ done.md.
       `allowed_roles`) in `YamlBlueprintRepository.save`, on both engines;
       the router's header check and `blueprint_to_raw`'s pop are gone.
       `test_refused_keys.py` covers both engines, and conformance case 041
-      checks every engine refuses it. Released with the 2.0.0 item below. Every other SDK refuses it when the blueprint
+      checks every engine refuses it. Released in 2.0.0, below. Every other SDK refuses it when the blueprint
       loads: the core (so .NET and Rust), Go, and Java from 2.0.0. Python
       accepts it, and its check doesn't restrict who can call.
       - What it does: `blueprint_to_raw` drops the key before the core
@@ -510,7 +510,8 @@ done.md.
         says "Java and Python from 2.0.0", blueprint-reference's "Refused
         keys" says what Python did before 2.0.0, and the public docs'
         Python cell becomes "refused at load (from 2.0.0)".
-- [ ] Publish `octopus-live-wire` 2.0.0 (Python; prepared 2026-12-12).
+- [x] Publish `octopus-live-wire` 2.0.0 (Python; published 2026-12-12 from
+      `a774196`).
       Since 1.4.0, `python/` changed only in #81 (and #73's relock of
       `uv.lock`):
       - Breaking: `allowed_initiator_roles` (and `allowed_roles`) is
@@ -531,6 +532,13 @@ done.md.
       deployment finds the core's 0.3.0 wheels already there and uploads
       nothing (it warns), then `pypi-wire` uploads the SDK, then the old
       name, which is already there.
+      Installed from PyPI in a new environment (`octopus-live-wire` 2.0.0
+      with core 0.3.0), the hello world answers its three README requests
+      (200, 200, `{}` with a 400) and serves the visualizer on both
+      engines; a blueprint with `allowed_initiator_roles` fails to load on
+      both, with the middleware message; the conformance cases pass 41/41
+      on that install, on both engines. `pip install octopus-live-engine`
+      gets 1.3.0, `octopus-live-wire` 2.0.0 and core 0.3.0.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
