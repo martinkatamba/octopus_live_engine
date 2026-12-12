@@ -601,6 +601,26 @@ done.md.
       both, with the middleware message; the conformance cases pass 41/41
       on that install, on both engines. `pip install octopus-live-engine`
       gets 1.3.0, `octopus-live-wire` 2.0.0 and core 0.3.0.
+- [ ] Publish `octopus-live-wire` 3.0.0 (Python; prepared 2026-12-13).
+      Since 2.0.0, `python/` changed only in #87:
+      - Breaking: `await_signal` and `human_step` are refused when the
+        blueprint loads, wherever the step is, on both engines, naming
+        D24. Up to 2.0.0 the parser dropped the key, so the job didn't wait
+        and the steps after the wait ran without the signal. The README's
+        "Upgrading to 3.0.0" gives the workaround: end the workflow where
+        it would wait, and start a second one when the signal arrives.
+      - Major, as 2.0.0 was for refusing `allowed_initiator_roles`.
+      - No other API change. The core is unchanged, so the pin stays
+        `octopus-core==0.3.0`; this is an SDK-only release.
+      - `octopus-live-engine` (the old name) stays at 1.3.0: it requires
+        `octopus-live-wire>=1.3.0`, so it installs 3.0.0 too, and the `sdk`
+        job checks that it accepts this version.
+      `uv.lock` relocked (only the SDK's own version changed).
+
+      Published as before: `python-wheels` with `publish` on `main`. The
+      `pypi` deployment finds the core's 0.3.0 wheels already there and
+      uploads nothing (it warns), then `pypi-wire` uploads the SDK, then
+      the old name, which is already there.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
