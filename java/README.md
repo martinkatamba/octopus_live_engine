@@ -28,6 +28,25 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
+### Upgrading to 2.3.0
+
+- **`retry_policy` is applied.** Before 2.3.0 each activity ran once. A step
+  with a `retry_policy` now runs its activity again when it fails, up to
+  `max_attempts`, unless the error has a 4xx status. Check that the
+  activities those steps call are safe to run more than once.
+- **`timeout_seconds` is applied** to each attempt. Past it, the step fails
+  with `ActivityTimeout` (504), and an `exceptions` entry can map it. An
+  activity with a timeout runs on another thread, which is interrupted when
+  the attempt times out. A step without
+  `timeout_seconds` has no limit; 2.2.0 showed 30 seconds in the visualizer
+  but never applied it.
+- **A failed job keeps its error's status.** An activity that throws an
+  `OctopusMiddlewareException`, such as `ValidationException` (400), now
+  fails the job with that status and error type, as in the other SDKs,
+  unless an `exceptions` entry maps it. Before 2.3.0 the HTTP response was
+  500.
+- Each step's trace records its `attempts`.
+
 ### Upgrading to 2.2.0
 
 - **`rule:` conditions are evaluated.** Before 2.2.0 a rule without exactly

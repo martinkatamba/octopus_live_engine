@@ -842,9 +842,8 @@ with these differences:
   wrote nothing.
 
 **Java** runs the conformance suite but doesn't pass all of it yet (from
-2.2.0 it fails 11 cases; 2.1.0 failed 17), and reads fewer keys. It ignores:
+2.3.0 it fails 8 cases; 2.2.0 failed 11), and reads fewer keys. It ignores:
 
-- `retry_policy`, so each activity runs once;
 - `pivot`;
 - `input`;
 - `await_signal` (`human_step` is read);
@@ -853,8 +852,9 @@ with these differences:
 
 Also:
 
-- A step with no `timeout_seconds` gets 30 seconds in Java; elsewhere there's no
-  limit.
+- `retry_policy` and `timeout_seconds` work from 2.3.0, as in the other
+  SDKs (D17). Before 2.3.0 each activity ran once, and a step's own timeout
+  was ignored.
 - `dynamic_branching` is ignored, not refused.
 - It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
   since it has no SQLite store.

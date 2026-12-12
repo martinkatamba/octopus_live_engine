@@ -11,8 +11,9 @@ public class WorkflowStep {
     private String id;
     private String activity;
     private String description;
+    /** The longest one attempt of the activity may take; 0, the default, is no limit (D17). */
     @JsonProperty("timeout_seconds")
-    private int timeoutSeconds = 30;
+    private int timeoutSeconds = 0;
     @JsonProperty("delay_seconds")
     private double delaySeconds = 0.0;
     private String compensation;
