@@ -44,7 +44,29 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: unknown until it has a runner.
+  - [ ] Java: 23/40 (its runner, 2026-12-12; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The 17
+        failing cases, by cause:
+        - Retries and timeouts: `retry_policy` and `timeout_seconds` aren't
+          applied (006, 007, 034): each activity runs once, and a step's
+          own timeout is ignored. Documented.
+        - Conditions: a `conditions` group (004, 015), `and`/`or` in a
+          `rule:` (005), and the long operator names such as
+          `greater_than` (016) don't take the branch they should; a
+          `rule:` that doesn't parse is accepted (029, D2); conditions
+          aren't traced (037, also hit by its `or` rule). The hello world
+          passes: it uses one `field`/`operator`/`value` condition.
+        - Async steps: the activity runs, but its trace stays
+          `ASYNC_DISPATCHED`; nothing sets `ASYNC_COMPLETED` or
+          `ASYNC_FAILED` (022, 023).
+        - Sagas: a compensation's output isn't merged into the job data
+          (014, D4), and `pivot` is ignored (028, D9; documented).
+        - Masked fields are stored in the clear (020; documented).
+        - `exceptions` entries don't match base types (031; documented).
+        - Job IDs are `job_` and 32 hex digits, not the core's
+          `job_<uuid>` (033; documented as differing).
+        - The visualizer, with nothing named, draws the top-level steps,
+          not the first declared route (035, D18).
 - [x] Python's `relational_store.py` and the core's relational store add
       the columns a database created before them lacks (2026-11-26, see
       done.md).
@@ -249,7 +271,12 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Store round trips checked against the stored rows and keys. Needs live
       databases; reuse `../rust/tests/state_store_integration_test.rs`.
 - [ ] Golden cases for the visualizer graph JSON (`compile_x6_diagram`).
-- [ ] A runner for Java. .NET has had one since 2026-11-27.
+- [x] A runner for Java (2026-12-12): `runners/java/Runner.java`, compiled
+      by `run.sh` against the SDK built from `java/`, on its own engine.
+      It compiles each scripted `error_type` with the JDK's compiler, since
+      Java can't make an exception class at run time without a library.
+      23/40, reported only (see "Make the engines conform"). .NET has had
+      one since 2026-11-27.
 - [x] Run `conformance/run.sh --strict` in CI: the `conformance` workflow
       (2026-11-26, #11).
 

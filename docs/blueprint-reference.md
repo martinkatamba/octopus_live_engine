@@ -836,7 +836,8 @@ with these differences:
 - `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
   wrote nothing.
 
-**Java** isn't in the conformance suite yet, and reads fewer keys. It ignores:
+**Java** runs the conformance suite but doesn't pass all of it yet (23 of
+40 cases), and reads fewer keys. It ignores:
 
 - `retry_policy`, so each activity runs once;
 - `pivot`;

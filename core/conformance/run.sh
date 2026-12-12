@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Runs every conformance case on the Go, Rust and Python live engines, on the
-# .NET SDK (which runs on the core), and on octopus-core directly, and writes
-# results/report.md. Pass --strict to exit non-zero on any failure.
+# Runs every conformance case on the Go, Rust, Python and Java live engines,
+# on the .NET SDK (which runs on the core), and on octopus-core directly, and
+# writes results/report.md. Pass --strict to exit non-zero on any failure. The
+# Java engine is reported but not gated until it conforms. MVN picks the Maven
+# to build the Java SDK with (default: mvn).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 results="$here/results"
@@ -18,5 +20,15 @@ python="${PYTHON:-$(command -v "$here/../../../.venv/bin/python" || command -v p
 (cd "$here/runners/dotnet" && dotnet build -c Release -nologo -v quiet) > "$results/dotnet-build.log" 2>> "$results/dotnet-build.stderr"
 (cd "$here/runners/dotnet" && dotnet run -c Release --no-build -- "$here/cases") > "$results/dotnet-core.json" 2> "$results/dotnet-core.stderr"
 
-python3 "$here/check.py" "$results/go.json" "$results/rust.json" "$results/python.json" "$results/dotnet-core.json" "$results/core.json" \
-  --report "$results/report.md" "$@"
+# The Java SDK, built from this checkout; the runner compiles against it.
+java_sdk="$here/../../java"
+java_out="$results/java-classes"
+(cd "$java_sdk" && "${MVN:-mvn}" -B -q -DskipTests compile dependency:build-classpath -Dmdep.outputFile=target/conformance-classpath.txt) \
+  > "$results/java-build.log" 2> "$results/java-build.stderr"
+java_cp="$java_sdk/target/classes:$(cat "$java_sdk/target/conformance-classpath.txt")"
+rm -rf "$java_out" && mkdir -p "$java_out"
+javac -d "$java_out" -cp "$java_cp" "$here/runners/java/Runner.java" >> "$results/java-build.log" 2>> "$results/java-build.stderr"
+java -cp "$java_out:$java_cp" Runner "$here/cases" > "$results/java.json" 2> "$results/java.stderr"
+
+python3 "$here/check.py" "$results/go.json" "$results/rust.json" "$results/python.json" "$results/dotnet-core.json" "$results/java.json" "$results/core.json" \
+  --report "$results/report.md" --report-only java "$@"

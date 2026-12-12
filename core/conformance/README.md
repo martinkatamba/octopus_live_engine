@@ -6,13 +6,18 @@ compares the results with the expectations. The core (`../crates/octopus-core`)
 must pass every case before it replaces an engine.
 
 ```
-./run.sh            # Go, Rust, Python, .NET and the core; writes results/report.md
+./run.sh            # Go, Rust, Python, .NET, Java and the core; writes results/report.md
 ./run.sh --strict   # exit 1 if any documented case fails (for CI)
 ```
 
-Running it needs Go, Cargo, Python 3.11+ and the .NET 8 SDK. The Python
-runner uses the repository's `.venv` when there is one; set `PYTHON=...` to
-pick another interpreter.
+Running it needs Go, Cargo, Python 3.11+, the .NET 8 SDK, and a JDK 17+
+with Maven. The Python runner uses the repository's `.venv` when there is
+one; set `PYTHON=...` to pick another interpreter, and `MVN=...` to pick
+another Maven.
+
+Java has its own engine. Its runner compiles against the SDK built from
+`../../java`, and is reported but not gated (`check.py --report-only java`)
+until it conforms.
 
 The .NET SDK runs on the core through its C ABI (`dotnet-core`), which
 checks the binding as well. It had its own engine until 2026-11-29, when
@@ -25,6 +30,7 @@ cases/NNN_name/blueprint.yaml   an ordinary live-engine blueprint
 cases/NNN_name/case.json        activity scripts, inputs and expectations
 runners/{go,rust,python}/       one small program per engine
 runners/dotnet/                 the .NET SDK, on the core
+runners/java/                   the Java SDK, on its own engine
 runners/core/                   the core directly, with no HTTP host
 check.py                        compares the runners' output with the cases
 run.sh                          runs everything
@@ -125,8 +131,13 @@ run's `{"event", "data"}` when the run asked for them. If the blueprint fails
 to load, the entry is `{"load_error": "..."}` instead, and a `diagram` run's
 entry is `{"diagram": {"nodes": [node IDs]}}`.
 
-A runner for another language (Java, .NET, the core's FFI) only needs to
-produce this output.
+A runner for another language only needs to produce this output.
+
+The Java SDK, like .NET, throws when a run fails; its runner then reports
+the job the engine stored as `state`. Java can't make an exception class at
+run time without a library, so the runner compiles each scripted
+`error_type` (with its `error_bases` as superclasses) with the JDK's
+compiler. The engine's own output goes to stderr.
 
 ## Undocumented behaviour
 
