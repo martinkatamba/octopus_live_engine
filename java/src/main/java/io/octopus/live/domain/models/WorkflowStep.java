@@ -26,6 +26,12 @@ public class WorkflowStep {
     private List<WorkflowStep> thenSteps = new ArrayList<>();
     @JsonProperty("else_steps")
     private List<WorkflowStep> elseSteps = new ArrayList<>();
+    /** Step-level {@code then:}, the short form of {@code then_steps} (D3). */
+    @JsonProperty("then")
+    private List<WorkflowStep> thenShort = new ArrayList<>();
+    /** Step-level {@code else:}, the short form of {@code else_steps} (D3). */
+    @JsonProperty("else")
+    private List<WorkflowStep> elseShort = new ArrayList<>();
     private Map<String, Object> loop;
     @JsonProperty("for_each")
     private Map<String, Object> forEach;
@@ -94,16 +100,20 @@ public class WorkflowStep {
     public void setConditions(ConditionsBlock conditions) { this.conditions = conditions; }
     public List<WorkflowStep> getThenSteps() {
         if (thenSteps != null && !thenSteps.isEmpty()) return thenSteps;
+        if (thenShort != null && !thenShort.isEmpty()) return thenShort;
         if (condition != null && condition.getThenSteps() != null && !condition.getThenSteps().isEmpty()) return condition.getThenSteps();
         return new ArrayList<>();
     }
     public void setThenSteps(List<WorkflowStep> thenSteps) { this.thenSteps = thenSteps; }
     public List<WorkflowStep> getElseSteps() {
         if (elseSteps != null && !elseSteps.isEmpty()) return elseSteps;
+        if (elseShort != null && !elseShort.isEmpty()) return elseShort;
         if (condition != null && condition.getElseSteps() != null && !condition.getElseSteps().isEmpty()) return condition.getElseSteps();
         return new ArrayList<>();
     }
     public void setElseSteps(List<WorkflowStep> elseSteps) { this.elseSteps = elseSteps; }
+    public void setThen(List<WorkflowStep> then) { this.thenShort = then; }
+    public void setElse(List<WorkflowStep> otherwise) { this.elseShort = otherwise; }
     public Map<String, Object> getLoop() { return loop; }
     public void setLoop(Map<String, Object> loop) { this.loop = loop; }
     public Map<String, Object> getForEach() { return forEach; }

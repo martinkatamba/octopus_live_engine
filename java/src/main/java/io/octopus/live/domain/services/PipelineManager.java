@@ -183,34 +183,43 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
             List<WorkflowStep> thenSteps = step.getThenSteps();
             List<WorkflowStep> elseSteps = step.getElseSteps();
-            boolean hasBranches = (thenSteps != null && !thenSteps.isEmpty()) || (elseSteps != null && !elseSteps.isEmpty()) || (step.getBranchingStep() != null && !step.getBranchingStep().isBlank());
+            boolean hasBranches = !thenSteps.isEmpty() || !elseSteps.isEmpty()
+                || step.getCondition() != null || step.getConditions() != null
+                || (step.getBranchingStep() != null && !step.getBranchingStep().isBlank());
 
-            // Condition evaluation & branching
-            if (hasBranches || step.getCondition() != null || step.getConditions() != null) {
+            // Condition evaluation & branching. D1 and D21: a false condition
+            // skips the step's own activity or loop; only the else branch runs.
+            if (hasBranches) {
                 boolean condResult = conditionEvaluator.evaluateStep(step, state.getData());
-                if (!condResult && !hasBranches) {
-                    // Step condition not met: skip executing this step activity
-                    stepIndex++;
-                    continue;
+                List<WorkflowStep> branchSteps = condResult ? thenSteps : elseSteps;
+                boolean runsWork = (step.getActivity() != null && !step.getActivity().isBlank())
+                    || step.getLoop() != null || step.getForEach() != null;
+                boolean skipped = runsWork && !condResult;
+
+                // D20: the condition is traced when it decides a step with no
+                // work of its own, or skips one that has.
+                if (!runsWork || skipped) {
+                    String now = Instant.now().toString();
+                    StepExecutionTrace condTrace = new StepExecutionTrace();
+                    condTrace.setStepId(step.getId());
+                    condTrace.setActivityName("condition");
+                    condTrace.setStatus("COMPLETED");
+                    condTrace.setInputPayload(maskPayload(blueprint, step, conditionEvaluator.conditionFields(step, state.getData())));
+                    Map<String, Object> condOut = new LinkedHashMap<>();
+                    condOut.put("result", condResult);
+                    condOut.put("branch", branchSteps.isEmpty() ? "skip" : (condResult ? "then" : "else"));
+                    if (skipped) condOut.put("skipped", true);
+                    condTrace.setOutputPayload(condOut);
+                    condTrace.setStartedAt(now);
+                    condTrace.setFinishedAt(now);
+                    state.getTraces().add(condTrace);
                 }
 
-                if (condResult) {
-                    if (thenSteps != null && !thenSteps.isEmpty()) {
-                        steps.addAll(stepIndex + 1, thenSteps);
-                        state.setTotalSteps(steps.size());
-                    }
-                } else {
-                    if (elseSteps != null && !elseSteps.isEmpty()) {
-                        steps.addAll(stepIndex + 1, elseSteps);
-                        state.setTotalSteps(steps.size());
-                    }
-                    // D1 and D21: a false condition skips the step's own
-                    // activity or loop; only the else branch runs.
-                    stepIndex++;
-                    continue;
+                if (!branchSteps.isEmpty()) {
+                    steps.addAll(stepIndex + 1, branchSteps);
+                    state.setTotalSteps(steps.size());
                 }
-
-                if ((step.getActivity() == null || step.getActivity().isBlank()) && step.getLoop() == null && step.getForEach() == null) {
+                if (!runsWork || skipped) {
                     stepIndex++;
                     continue;
                 }
