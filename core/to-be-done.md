@@ -903,7 +903,8 @@ Done so far is in done.md.
       dependencies, and answers its three README requests (200, 200, `{}`
       with a 400); the visualizer answers. The conformance runner, built
       against the published jar, gives 29/40 with the same 11 failures.
-- [ ] Publish `octopus-live-wire` 2.3.0 (prepared 2026-12-12). Since 2.2.0,
+- [x] Publish `octopus-live-wire` 2.3.0 (published 2026-12-12 from
+      `d1fcaf0`). Since 2.2.0,
       `java/` changed only in #84: `retry_policy` and `timeout_seconds`
       work as in the other SDKs.
       - `retry_policy` is applied to sync steps and loop items:
@@ -927,8 +928,15 @@ Done so far is in done.md.
       root README still said 2.0.0).
 
       Published as before: `java` with `publish` (module `java`), the
-      `maven` deployment, then *Publish* at central.sonatype.com. The old
-      name stays at 1.0.1.
+      `maven` deployment, then *Publish* at central.sonatype.com; Maven
+      Central served it about 35 minutes after the workflow finished. The
+      old name stays at 1.0.1. Checked after the release: hello_world,
+      copied out of the repo and built with an empty local Maven
+      repository, gets 2.3.0 from Central with none of the optional
+      dependencies, and answers its three README requests (200, 200, `{}`
+      with a 400); the visualizer answers. The conformance runner, built
+      against the published jar, gives 33/41 with the same 8 failures
+      (006, 007 and 034 pass).
 
 ## Phase 6: Go, decide
 
