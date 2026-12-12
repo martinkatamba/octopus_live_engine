@@ -601,7 +601,8 @@ done.md.
       both, with the middleware message; the conformance cases pass 41/41
       on that install, on both engines. `pip install octopus-live-engine`
       gets 1.3.0, `octopus-live-wire` 2.0.0 and core 0.3.0.
-- [ ] Publish `octopus-live-wire` 3.0.0 (Python; prepared 2026-12-13).
+- [x] Publish `octopus-live-wire` 3.0.0 (Python; published 2026-12-12 from
+      `29c7bd9`).
       Since 2.0.0, `python/` changed only in #87:
       - Breaking: `await_signal` and `human_step` are refused when the
         blueprint loads, wherever the step is, on both engines, naming
@@ -621,6 +622,17 @@ done.md.
       `pypi` deployment finds the core's 0.3.0 wheels already there and
       uploads nothing (it warns), then `pypi-wire` uploads the SDK, then
       the old name, which is already there.
+      All 15 jobs passed; the core's step found every 0.3.0 wheel already
+      on PyPI and uploaded nothing. Installed from PyPI in a new
+      environment (`octopus-live-wire` 3.0.0 with core 0.3.0), on both
+      engines:
+      - the hello world answers its three README requests (200, 200,
+        `{}` with a 400) and serves the visualizer;
+      - a blueprint with `await_signal` fails to load with the D24 message,
+        and one with `allowed_initiator_roles` with the middleware message;
+      - the conformance cases pass 41/41 on that install.
+      `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
+      3.0.0 and core 0.3.0.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
