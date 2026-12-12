@@ -105,8 +105,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [ ] Release it: core 0.3.0 with `octopus-live-ffi` 0.3.0 and the Rust
         SDK 1.2.0 (#68, see the crates below), the `octopus-core` wheel
         0.3.0 with `octopus-live-wire` 1.4.0 (#69, see the Python SDK
-        section), OctopusLiveWire 2.1.0 (prepared 2026-12-12, see the .NET
-        section), then `go/v1.2.0` and Java 2.1.0.
+        section), OctopusLiveWire 2.1.0 (#70, see the .NET section),
+        `go/v1.2.0` (prepared 2026-12-12, see Phase 6), then Java 2.1.0.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -618,6 +618,29 @@ Done so far is in done.md.
       its three README requests (200, 200, `{}` with a 400) and serves the
       visualizer; a program with `store: sqlite` writes the file, and a
       second engine reads the job back with its trace.
+- [ ] Release `go/v1.2.0` (prepared 2026-12-12). Since `go/v1.1.0`, `go/`
+      changed only in #67:
+      - `loop.collect` (D22): the loop puts each item's outcome in a data
+        field, `{total, succeeded: [{index, item, output}], failed: [{index,
+        item, error}]}`, also when a failed item stops the loop. v1.1.0
+        ignores the key and writes nothing. Go has its own engine, so this
+        is Go's code, not the core's; it passes the same conformance cases
+        (`039_loop_collect`, `040_loop_collect_stops`).
+      - The condition evaluator's header comment names the right
+        `operators.go`.
+
+      Minor, not patch: a new blueprint key, as in the other SDKs. No API
+      change. The examples need nothing: they use the SDK from this
+      repository. `docs/blueprint-reference.md` says `collect` works from
+      `go/v1.2.0`.
+
+      By hand, on `main` after the merge:
+      ```sh
+      git fetch origin && git tag go/v1.2.0 origin/main && git push origin go/v1.2.0
+      GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.2.0
+      ```
+      If the proxy times out (it did twice for v1.1.0), retry after a few
+      minutes.
 
 ## Phase 7: retire the duplicates
 
