@@ -828,6 +828,32 @@ Done so far is in done.md.
       dependencies, and answers its three README requests (200, 200, `{}`
       with a 400); the visualizer answers. The conformance runner, built
       against the published jar, gives 29/40 with the same 11 failures.
+- [ ] Publish `octopus-live-wire` 2.3.0 (prepared 2026-12-12). Since 2.2.0,
+      `java/` changed only in #84: `retry_policy` and `timeout_seconds`
+      work as in the other SDKs.
+      - `retry_policy` is applied to sync steps and loop items:
+        `max_attempts`, `initial_interval_ms`, `backoff_coefficient` and
+        `maximum_interval_ms`. An error with a 4xx status isn't retried.
+        2.2.0 ran each activity once.
+      - `timeout_seconds` bounds each attempt; past it the step fails with
+        `ActivityTimeout` (504, D17). No limit by default; 2.2.0 showed 30
+        seconds in the visualizer but never applied it.
+      - Traces record `attempts`. A failed job keeps an
+        `OctopusMiddlewareException`'s status and type unless an
+        `exceptions` entry maps it; 2.2.0 answered 500.
+      `RetriesTimeoutsTest` covers it, and the conformance runner gives
+      33/41 (30 with 2.2.0).
+
+      Minor, not major, as for 2.2.0: both keys are documented, and
+      applying them is a fix. A blueprint with `retry_policy` can now run
+      an activity more than once, and a 4xx middleware error now answers
+      with its own status; the README's "Upgrading to 2.3.0" says so. The
+      install snippets, both examples and the root README say 2.3.0 (the
+      root README still said 2.0.0).
+
+      Published as before: `java` with `publish` (module `java`), the
+      `maven` deployment, then *Publish* at central.sonatype.com. The old
+      name stays at 1.0.1.
 
 ## Phase 6: Go, decide
 
