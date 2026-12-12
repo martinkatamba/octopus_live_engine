@@ -28,6 +28,16 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
+### Upgrading to 2.2.0
+
+- **`rule:` conditions are evaluated.** Before 2.2.0 a rule without exactly
+  one `==` or `!=`, such as `amount > 100` or `a == 1 and b == 2`, was always
+  true. Check the steps your rules gate.
+- **A rule that doesn't parse is refused** when the blueprint loads, naming
+  the step and the rule.
+- Step-level `then` and `else`, the long operator names such as
+  `greater_than`, and condition traces now work as in the other SDKs.
+
 ### Upgrading from 1.0.0
 
 - **Add the libraries your blueprints use.** The SDK no longer brings Temporal,

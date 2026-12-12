@@ -81,6 +81,7 @@ public class WorkflowBlueprint {
                 throw new IllegalArgumentException("blueprint \"" + workflowName + "\": " + SQLITE_REFUSED);
             }
         }
+        io.octopus.live.domain.services.ConditionEvaluator.validateBlueprintConditions(this);
     }
 
     /** Why {@code store: sqlite} is refused. */

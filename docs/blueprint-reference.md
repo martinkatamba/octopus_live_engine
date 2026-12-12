@@ -836,14 +836,13 @@ with these differences:
 - `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
   wrote nothing.
 
-**Java** runs the conformance suite but doesn't pass all of it yet (23 of
-40 cases), and reads fewer keys. It ignores:
+**Java** runs the conformance suite but doesn't pass all of it yet (29 of
+40 cases from 2.2.0, 23 before), and reads fewer keys. It ignores:
 
 - `retry_policy`, so each activity runs once;
 - `pivot`;
 - `input`;
 - `await_signal` (`human_step` is read);
-- `then` and `else` (use `then_steps` and `else_steps`);
 - `settle`, `rollback` and `trigger_compensation` (use `terminate` and
   `compensate`).
 
@@ -854,6 +853,12 @@ Also:
 - `dynamic_branching` is ignored, not refused.
 - It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
   since it has no SQLite store.
+- Conditions follow the shared language from 2.2.0: `rule:` with `and`, `or`,
+  `not` and parentheses, a rule that doesn't parse refused at load, the long
+  operator names such as `greater_than`, `conditions` groups, step-level
+  `then` and `else`, and condition traces (D20). Before 2.2.0 a `rule:` without
+  exactly one `==` or `!=` was always true, `then` and `else` were ignored, and
+  conditions weren't traced.
 - A loop's `continue_on_error` and `collect` work from 2.1.0. 2.0.0 ignored
   both, and a failed loop item escaped the job: it wasn't saved as `FAILED`,
   and neither `exceptions` nor the rollback ran.
