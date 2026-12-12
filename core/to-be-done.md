@@ -102,12 +102,14 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       Java; Java also adopted D19 (`continue_on_error`, `failures`), and a
       failed loop item now fails a Java job properly (FAILED, saved,
       exception mapping and rollback) instead of escaping `executeSync`.
-  - [ ] Release it: core 0.3.0 with `octopus-live-ffi` 0.3.0 and the Rust
-        SDK 1.2.0 (#68, see the crates below), the `octopus-core` wheel
-        0.3.0 with `octopus-live-wire` 1.4.0 (#69, see the Python SDK
-        section), OctopusLiveWire 2.1.0 (#70, see the .NET section),
-        `go/v1.2.0` (#71, see Phase 6), and Java 2.1.0 (prepared
-        2026-12-12, see Phase 5).
+  - [x] Release it (2026-12-12): core 0.3.0 with `octopus-live-ffi`
+        0.3.0 and the Rust SDK 1.2.0 (#68, see the crates below), the
+        `octopus-core` wheel 0.3.0 with `octopus-live-wire` 1.4.0 (#69, see
+        the Python SDK section), OctopusLiveWire 2.1.0 (#70, see the .NET
+        section), `go/v1.2.0` (#71, see Phase 6) and Java 2.1.0 (#72, see
+        Phase 5). Each was checked after the release with its hello world,
+        outside the repo, from the registry alone.
+        `docs/blueprint-reference.md` lists the version each SDK needs.
   - [ ] Add `collect` to the public docs' loop page
         (`octopus_workflow_docs/docs/09-live-engine/`).
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
@@ -316,8 +318,8 @@ done.md.
       `opentelemetry-api` changed). A run on `bbd0a46` earlier that day
       uploaded nothing: `main` had no new versions yet, and `publish-sdk`
       stopped, as it should.
-- [ ] Publish `octopus-core` 0.3.0 and `octopus-live-wire` 1.4.0, which pins
-      it (prepared 2026-12-11).
+- [x] Publish `octopus-core` 0.3.0 and `octopus-live-wire` 1.4.0, which pins
+      it (published 2026-12-12 from `07df009`).
       - The wheel is core 0.3.0: `loop.collect` (D22) puts each loop item's
         outcome in a data field, `{total, succeeded: [{index, item,
         output}], failed: [{index, item, error}]}`, also when a failed item
@@ -328,12 +330,16 @@ done.md.
         `core` extra. No other API change.
       - `octopus-live-engine` (the old name) stays at 1.3.0: it requires
         `octopus-live-wire>=1.3.0`, so it installs 1.4.0.
-      - `uv.lock` still says 0.2.0 and 1.3.1, as for 0.2.0: CI doesn't read
-        it. Relock once both are on PyPI.
 
       Published by `python-wheels` with `publish` on `main`: the `pypi`
-      deployment (the core's wheels), then `pypi-wire` (the SDK), which
-      waits for the core.
+      deployment (the core's 7 wheels), then `pypi-wire` (the SDK), then
+      the old name, which was already there and uploaded nothing.
+      Installed from PyPI in a new environment, the hello world answers
+      its three README requests (200, 200, `{}` with a 400) and serves the
+      visualizer on both engines; the conformance cases pass 40/40 on that
+      install's core, `collect` included. `pip install octopus-live-engine`
+      gets 1.4.0 and core 0.3.0. `uv.lock` relocked (only these two
+      changed).
 - [ ] Python engine only: `sqlite_path=` (or `redis_url=`) without
       `state_store=` keeps jobs in memory; the core infers the store.
 - [ ] Delete the Python engine internals (phase 7).
@@ -450,10 +456,11 @@ Done so far is in done.md.
 
         Published by `ffi` with `publish` on `main` (the `nuget`
         deployment), and `cargo publish -p octopus-live-ffi` in `core/`.
-  - [ ] Publish 2.1.0 (prepared 2026-12-12): the package carries core
-        0.3.0's library, so a blueprint's loop can use `collect` (D22):
-        `{total, succeeded: [{index, item, output}], failed: [{index, item,
-        error}]}` in a data field, also when a failed item stops the loop.
+  - [x] Publish 2.1.0 (published 2026-12-12 from `07df009`): the package
+        carries core 0.3.0's library, so a blueprint's loop can use
+        `collect` (D22): `{total, succeeded: [{index, item, output}],
+        failed: [{index, item, error}]}` in a data field, also when a failed
+        item stops the loop.
         - No .NET code change: the SDK hands blueprints to the core, and the
           conformance runner already passes `039_loop_collect` and
           `040_loop_collect_stops` on it (#67). No API change; the C
@@ -461,8 +468,13 @@ Done so far is in done.md.
         - A minor version, not 2.0.3, for the new blueprint key, as the
           Rust SDK (1.2.0) and `octopus-live-wire` (1.4.0) did.
 
-        By hand, after merging: run `ffi` on `main` with `publish`, then
-        approve the `nuget` deployment.
+        Published by `ffi` with `publish` on `main` (the `nuget`
+        deployment); nuget.org listed it about 4 minutes after the push.
+        Checked after the release: `PackageCheck`, outside the repo with an
+        empty package cache, runs the hello world on 2.1.0 from nuget.org,
+        on the package's own library (200, 200, and `{}` with a 400; the
+        visualizer answers). The package carries the library for all five
+        platforms.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
@@ -558,7 +570,8 @@ Done so far is in done.md.
       its three README requests (200, 200, `{}` with a 400); the visualizer
       answers. The old name stays at 1.0.1, relocated to
       `octopus-live-wire` 1.0.0; don't publish it again.
-- [ ] Publish `octopus-live-wire` 2.1.0 (prepared 2026-12-12). Since 2.0.0,
+- [x] Publish `octopus-live-wire` 2.1.0 (published 2026-12-12 from
+      `07df009`; on Maven Central 08:00 UTC). Since 2.0.0,
       `java/` changed only in #67:
       - `loop.collect` (D22): the loop puts each item's outcome in a data
         field, `{total, succeeded: [{index, item, output}], failed: [{index,
@@ -576,8 +589,12 @@ Done so far is in done.md.
       no longer lists `continue_on_error` among the keys Java ignores.
 
       Published as before: `java` with `publish` (module `java`), the
-      `maven` deployment, then *Publish* at central.sonatype.com. The old
-      name stays at 1.0.1.
+      `maven` deployment, then *Publish* at central.sonatype.com; Maven
+      Central served it about 16 minutes later. The old name stays at
+      1.0.1. Checked after the release: hello_world, copied out of the repo
+      and built with an empty local Maven repository, gets 2.1.0 from
+      Central with none of the optional dependencies, and answers its three
+      README requests (200, 200, `{}` with a 400); the visualizer answers.
 
 ## Phase 6: Go, decide
 
@@ -639,7 +656,8 @@ Done so far is in done.md.
       its three README requests (200, 200, `{}` with a 400) and serves the
       visualizer; a program with `store: sqlite` writes the file, and a
       second engine reads the job back with its trace.
-- [ ] Release `go/v1.2.0` (prepared 2026-12-12). Since `go/v1.1.0`, `go/`
+- [x] Release `go/v1.2.0` (released 2026-12-12, on `b868b95`; the proxy
+      serves it as `@latest`). Since `go/v1.1.0`, `go/`
       changed only in #67:
       - `loop.collect` (D22): the loop puts each item's outcome in a data
         field, `{total, succeeded: [{index, item, output}], failed: [{index,
@@ -661,7 +679,9 @@ Done so far is in done.md.
       GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.2.0
       ```
       If the proxy times out (it did twice for v1.1.0), retry after a few
-      minutes.
+      minutes. Checked after the release, outside the repo with an empty
+      module cache: hello_world, on v1.2.0 from the proxy, answers its three
+      README requests (200, 200, `{}` with a 400) and serves the visualizer.
 
 ## Phase 7: retire the duplicates
 
@@ -717,7 +737,8 @@ Done so far is in done.md.
       ```
       Pull `main` first: a checkout without #53 still says 0.1.0, and
       cargo refuses it as already on crates.io (nothing is uploaded).
-- [ ] Publish `octopus_live_engine` 1.1.1 (prepared 2026-12-07): a client
+- [x] Publish `octopus_live_engine` 1.1.1 (prepared 2026-12-07; skipped,
+      never published: 1.2.0 below carries the fix): a client
       that leaves `/stream/<job_id>` ends its subscription.
       - The bug: the stream's two threads (the connection's and the one
         forwarding the core's events) only noticed a closed connection when
@@ -733,11 +754,10 @@ Done so far is in done.md.
       - No API change. The README has a "Require a role" section, as Go's
         and Java's do; `RoleAuthorization` already ran in Rust, from the
         core.
-      - `octopus-live-core` and `octopus-live-ffi` don't change. Not
-        published yet: publish it from `78ffb9f` (`cd rust && cargo
-        publish`), or skip it, since 1.2.0 below has the fix too.
-- [ ] Publish `octopus-live-core` 0.3.0, `octopus-live-ffi` 0.3.0 and
-      `octopus_live_engine` 1.2.0 (prepared 2026-12-11).
+      - `octopus-live-core` and `octopus-live-ffi` don't change.
+- [x] Publish `octopus-live-core` 0.3.0, `octopus-live-ffi` 0.3.0 and
+      `octopus_live_engine` 1.2.0 (published 2026-12-12, all three from
+      `b868b95`).
       - Core 0.3.0: `loop.collect` (D22): a loop can put each item's outcome
         in a data field, `{total, succeeded: [{index, item, output}],
         failed: [{index, item, error}]}`, also when a failed item stops it.
@@ -747,7 +767,7 @@ Done so far is in done.md.
         had gone to 0.2.1 on its own for the unsubscribe fix). The C
         contract stays version 1.
       - Rust SDK 1.2.0: on core 0.3.0, so `collect` works; and 1.1.1's
-        `/stream` fix if 1.1.1 wasn't published.
+        `/stream` fix, since 1.1.1 was never published.
       - The Python wheel (`octopus-core` 0.3.0, with `octopus-live-wire`
         1.4.0) is prepared separately; OctopusLiveWire, Go and Java follow
         in their own releases.
@@ -758,6 +778,10 @@ Done so far is in done.md.
       cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
       cd ../rust && cargo publish
       ```
+      docs.rs built all three. Checked after the release, outside the repo:
+      hello_world, on 1.2.0 from crates.io (which builds core 0.3.0),
+      answers its three README requests (200, 200, `{}` with a 400) and
+      serves the visualizer.
 
 ## The core: visualizer and saga gaps
 

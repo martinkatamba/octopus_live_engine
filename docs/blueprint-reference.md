@@ -112,6 +112,7 @@ root), **route** (an `api:` entry), **step**, **condition**, **loop**,
 | [`backoff_coefficient`](#timeouts-delays-and-retries) | retry | How much the wait grows after each attempt. Default 2. |
 | [`branching_step`](#branches) | step | A label marking the step as a branch. |
 | [`code`](#error-mapping-exceptions) | exception, handler | The HTTP status to answer with. Alias: `status_code`. |
+| [`collect`](#collecting-each-items-outcome) | loop | A data field that gets each item's outcome when the loop ends. |
 | [`compensate`](#sagas-compensation-and-pivot) | step | Stop here and undo the completed steps. Aliases: `rollback`, `trigger_compensation`. |
 | [`compensation`](#sagas-compensation-and-pivot) | step | The function that undoes this step if a later step fails. |
 | [`compensation_mode`](#top-level) | top | `sync` (default) or `async`: run compensations inline, or in the background. |
@@ -392,6 +393,11 @@ changing its input in place (`payload["batch_results"].append(...)`): each
 item's activity gets its own copy of the data, and on the core (Python,
 .NET, Rust) a change to it is lost. Return the item's result instead, and
 read it from the `collect` field.
+
+`collect` needs the Rust SDK 1.2.0, `octopus-live-wire` 1.4.0 for Python
+(with `octopus-core` 0.3.0), OctopusLiveWire 2.1.0 for .NET, `go/v1.2.0`, or
+the Java `octopus-live-wire` 2.1.0. Earlier versions ignore the key and write
+nothing.
 
 ### Timeouts, delays and retries
 
