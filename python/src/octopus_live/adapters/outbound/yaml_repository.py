@@ -429,5 +429,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
             pivot=bool(raw_step.get("pivot")),
             exceptions=parsed_exceptions,
             mask_fields=list(step_mask_fields),
-            masking=step_masking
+            masking=step_masking,
+            await_signal=raw_step.get("await_signal"),
+            human_step=raw_step.get("human_step"),
         )

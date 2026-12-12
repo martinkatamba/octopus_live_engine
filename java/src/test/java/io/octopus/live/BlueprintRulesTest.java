@@ -62,6 +62,56 @@ class BlueprintRulesTest {
     }
 
     @Test
+    void aSignalWaitIsRefused(@TempDir Path dir) throws Exception {
+        // Java doesn't wait for signals yet (D24): before, the job went on and
+        // PayExpense ran without approval.
+        for (String key : List.of("await_signal", "human_step")) {
+            Path sub = Files.createDirectories(dir.resolve(key));
+            Files.writeString(sub.resolve("approval.yaml"), """
+                workflow_name: approval
+                steps:
+                  - id: step_request
+                    activity: RequestExpense
+                  - id: step_wait
+                    %s: manager_approval
+                  - id: step_pay
+                    activity: PayExpense
+                """.formatted(key));
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> new LiveEngine().loadBlueprintsFromDirectory(sub.toString()));
+            assertTrue(e.getMessage().contains("\"approval\", step \"step_wait\": " + key + " is not supported yet"),
+                e.getMessage());
+            assertTrue(e.getMessage().contains("D24"), e.getMessage());
+        }
+    }
+
+    @Test
+    void aSignalWaitInARouteBranchIsRefused(@TempDir Path dir) throws Exception {
+        Files.writeString(dir.resolve("approval.yaml"), """
+            workflow_name: approval
+            api:
+              - route: /api/v1/expenses
+                method: POST
+                steps:
+                  - id: step_gate
+                    condition:
+                      field: amount
+                      operator: greater_than
+                      value: 500
+                      then_steps:
+                        - id: step_wait
+                          await_signal:
+                            name: manager_approval
+                  - id: step_pay
+                    activity: PayExpense
+                    is_output: true
+            """);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+            () -> new LiveEngine().loadBlueprintsFromDirectory(dir.toString()));
+        assertTrue(e.getMessage().contains("step \"step_wait\": await_signal is not supported yet"), e.getMessage());
+    }
+
+    @Test
     void storeSqliteIsRefused() {
         WorkflowBlueprint bp = new WorkflowBlueprint();
         bp.setWorkflowName("lite");

@@ -59,6 +59,10 @@ class WorkflowStep:
     exceptions: List["MiddlewareExceptionConfig"] = dc_field(default_factory=list)
     mask_fields: List[str] = dc_field(default_factory=list)
     masking: Optional["MaskingConfig"] = None
+    # Kept only so validate() can refuse them: the SDK doesn't wait for
+    # signals yet (decision D24).
+    await_signal: Any = None
+    human_step: Any = None
 
 
 @dataclass
@@ -159,6 +163,24 @@ class WorkflowBlueprint:
                 f"blueprint {self.workflow_name!r}: {key} is not supported; use an auth middleware,"
                 " such as BearerAuthAndClaimsMiddleware with RoleAuthorizationMiddleware"
             )
+        for steps in [self.steps] + [ep.steps for ep in self.api or []]:
+            self._refuse_signal_waits(steps)
+
+    def _refuse_signal_waits(self, steps: List[WorkflowStep]) -> None:
+        # Without D24 the job wouldn't wait: the steps after the wait would
+        # run without the signal, so an approval would be skipped silently.
+        for step in steps or []:
+            for key in ("await_signal", "human_step"):
+                if getattr(step, key, None) not in (None, ""):
+                    raise ValueError(
+                        f"blueprint {self.workflow_name!r}, step {step.id!r}: {key} is not supported yet"
+                        " (decision D24): the job wouldn't wait, so the steps after it would run without"
+                        " the signal. Split the workflow at this step instead, and start the second part"
+                        " when the signal arrives"
+                    )
+            if step.condition is not None:
+                self._refuse_signal_waits(step.condition.then_steps)
+                self._refuse_signal_waits(step.condition.else_steps)
 
     def get_mask_config(self, step: Optional[WorkflowStep] = None) -> tuple[List[str], str]:
         mask_value = "********"

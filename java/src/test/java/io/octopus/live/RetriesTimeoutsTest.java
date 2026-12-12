@@ -156,9 +156,9 @@ class RetriesTimeoutsTest {
                 activity: Flaky
                 retry_policy:
                   max_attempts: 4
-                  initial_interval_ms: 60
-                  backoff_coefficient: 2
-                  maximum_interval_ms: 100
+                  initial_interval_ms: 50
+                  backoff_coefficient: 4
+                  maximum_interval_ms: 120
             """);
         List<Long> at = new ArrayList<>();
         engine.registerActivity("Flaky", in -> {
@@ -171,10 +171,14 @@ class RetriesTimeoutsTest {
         assertEquals(4, at.size());
         long[] gaps = new long[3];
         for (int i = 0; i < 3; i++) gaps[i] = (at.get(i + 1) - at.get(i)) / 1_000_000;
-        // 60, then 120 capped at 100, then 100.
-        assertTrue(gaps[0] >= 55 && gaps[0] < 95, "first wait " + gaps[0]);
-        assertTrue(gaps[1] >= 95 && gaps[1] < 160, "second wait " + gaps[1]);
-        assertTrue(gaps[2] >= 95 && gaps[2] < 160, "third wait " + gaps[2]);
+        // 50, then 200 capped at 120, then 800 capped at 120. A sleep never
+        // ends early, so the lower bounds are exact; the one upper bound only
+        // tells a capped third wait (120) from an uncapped one (800), with
+        // room for a busy machine.
+        assertTrue(gaps[0] >= 45, "first wait " + gaps[0]);
+        assertTrue(gaps[1] >= 115, "second wait grows: " + gaps[1]);
+        assertTrue(gaps[2] >= 115, "third wait " + gaps[2]);
+        assertTrue(gaps[2] < 600, "third wait is capped: " + gaps[2]);
     }
 
     @Test

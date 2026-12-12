@@ -264,12 +264,21 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       - `docs/blueprint-reference.md` documents `await_signal` with no
         caveat but Java's, and says Java reads `human_step`.
       - No conformance case covers signals (see "More cases").
-  - [ ] Stop-gap, before D24: Python and Java refuse `await_signal` and
-        `human_step` when the blueprint loads, naming D24, as they do
-        `allowed_initiator_roles`. Today both skip the wait without a word.
-        Breaking for a blueprint that has the key: Python 3.0.0 and Java
-        3.0.0, or minor if it counts as a fix (decide). Correct
-        `blueprint-reference.md` at the same time.
+  - [x] Stop-gap, before D24 (prepared 2026-12-13): Python and Java
+        refuse `await_signal` and `human_step` when the blueprint loads,
+        wherever the step is (route steps and branches too), naming D24,
+        as they do `allowed_initiator_roles`. Before, both skipped the wait
+        without a word.
+        - Python: `WorkflowStep` keeps both keys, and
+          `WorkflowBlueprint.validate()` refuses them on both engines.
+          `test_refused_keys.py` covers it (10 new tests).
+        - Java: `WorkflowBlueprint.validate()` refuses them.
+          `BlueprintRulesTest` covers it (2 new tests).
+        - Breaking for a blueprint that has the key. The docs say Python
+          3.0.0 and Java 3.0.0, as Python 2.0.0 was major for refusing
+          `allowed_initiator_roles`; minor if it counts as a fix (decide at
+          the release). `blueprint-reference.md`, both READMEs and the root
+          README say so.
   - [ ] Decide D24 (drafted 2026-12-12 in
         [conformance/decisions.md](conformance/decisions.md#d24-waiting-for-a-signal)):
         - a person's or a webhook's signal;

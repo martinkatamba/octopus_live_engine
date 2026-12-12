@@ -21,6 +21,9 @@ public class WorkflowStep {
     private String branchingStep;
     @JsonProperty("human_step")
     private String humanStep;
+    /** Read only so the blueprint can be refused: Java doesn't wait for signals yet (D24). */
+    @JsonProperty("await_signal")
+    private Object awaitSignal;
     private StepCondition condition;
     private ConditionsBlock conditions;
     @JsonProperty("then_steps")
@@ -95,6 +98,8 @@ public class WorkflowStep {
     public void setBranchingStep(String branchingStep) { this.branchingStep = branchingStep; }
     public String getHumanStep() { return humanStep; }
     public void setHumanStep(String humanStep) { this.humanStep = humanStep; }
+    public Object getAwaitSignal() { return awaitSignal; }
+    public void setAwaitSignal(Object awaitSignal) { this.awaitSignal = awaitSignal; }
     public StepCondition getCondition() { return condition; }
     public void setCondition(StepCondition condition) { this.condition = condition; }
     public ConditionsBlock getConditions() { return conditions; }
