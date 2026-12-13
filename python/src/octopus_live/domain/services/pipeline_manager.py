@@ -529,15 +529,34 @@ class PipelineManager:
             state.traces.append(exc_trace)
         raise ex
 
+    @staticmethod
+    def _async_payload(step: WorkflowStep, data: Dict[str, Any], blueprint: Optional[WorkflowBlueprint]) -> Dict[str, Any]:
+        """What a background step gets, as in the core: only the fields in
+        its `input` (plus `job_id`), else all the data except the fields
+        masked anywhere in the blueprint, also as `_injected_<field>`."""
+        if step.input:
+            out = {k: data[k] for k in step.input if k in data}
+            if "job_id" in data:
+                out["job_id"] = data["job_id"]
+            return out
+        sensitive = {f.lower() for f in blueprint.all_mask_fields()[0]} if blueprint else set()
+        out = {}
+        for k, v in data.items():
+            stripped = k[len("_injected_"):] if k.startswith("_injected_") else k
+            if k.lower() not in sensitive and stripped.lower() not in sensitive:
+                out[k] = v
+        return out
+
     async def _dispatch_async_activity(self, step: WorkflowStep, state: ExecutionState, blueprint: Optional[WorkflowBlueprint] = None) -> None:
         activity_name = step.activity
         if not activity_name:
             return
 
+        payload_copy = self._async_payload(step, state.data, blueprint)
         trace = StepExecutionTrace(
             step_id=step.id,
             activity_name=activity_name,
-            input_payload=self._mask_payload(dict(state.data), blueprint, step) or {},
+            input_payload=self._mask_payload(dict(payload_copy), blueprint, step) or {},
             status="ASYNC_DISPATCHED",
             is_async=True,
             started_at=datetime.now(timezone.utc).isoformat(),
@@ -548,7 +567,6 @@ class PipelineManager:
 
         # Dispatch without awaiting; the stored job records the outcome as
         # ASYNC_COMPLETED or ASYNC_FAILED (decision D7).
-        payload_copy = dict(state.data)
         async def _run_bg():
             output, bg_err, _ = await self._run_with_retries(step, activity_name, payload_copy)
             if bg_err is not None:

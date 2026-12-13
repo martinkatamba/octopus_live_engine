@@ -202,11 +202,15 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             a `job_id` gets `job_<millis>_<hex>`, not D16's `job_` and a v4
             UUID. The HTTP layer makes the ID, so case 033 still passes. Go
             and Rust follow D16 over HTTP too. Java does from 4.0.0.
-      - [ ] Python (both engines): a step's `input` is dropped at load
+      - [x] Python (both engines): a step's `input` is dropped at load
             (`WorkflowStep` has no such field), so a background step gets
-            all the job's data.
-      - [ ] Python engine only: a background step also gets the masked
+            all the job's data. Fixed for the next Python release
+            (2026-12-13): `WorkflowStep.input`, read at load and passed to
+            the core.
+      - [x] Python engine only: a background step also gets the masked
             fields (`password` reached the activity). On the core it doesn't.
+            Fixed with the above: `_async_payload`, a port of the core's.
+            `test_async_payload.py` covers both, on both engines.
       - [ ] Python engine only: `initiate_async` without a `job_id` returns
             a job that stays `RUNNING`, because the run makes an ID of its
             own. Over HTTP the handler sets the ID first, so `/initiate` is
