@@ -529,7 +529,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         trace.setActivityName(step.getActivity());
         trace.setStatus("ASYNC_DISPATCHED");
         trace.setAsync(true);
-        trace.setInputPayload(maskPayload(blueprint, step, state.getData()));
+        Map<String, Object> dataCopy = asyncPayload(step, state.getData(), blueprint);
+        trace.setInputPayload(maskPayload(blueprint, step, dataCopy));
         Map<String, Object> out = new HashMap<>();
         out.put("async_dispatched", true);
         out.put("dispatcher", asyncDispatcher.getDispatcherType());
@@ -538,7 +539,6 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         trace.setFinishedAt(Instant.now().toString());
         state.getTraces().add(trace);
 
-        Map<String, Object> dataCopy = new HashMap<>(state.getData());
         String actName = step.getActivity();
         asyncDispatcher.dispatch(actName, dataCopy, state.getJobId(), step.getId(), activityExecutor);
     }
@@ -974,6 +974,38 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         synchronized (saveLock) {
             stateStore.saveState(snapshot(state, blueprint));
         }
+    }
+
+    /**
+     * What an async step gets, and a durable dispatcher such as Temporal
+     * stores: only the fields its {@code input} lists, plus {@code job_id};
+     * without {@code input}, all the data except the fields masked anywhere
+     * in the blueprint (also as {@code _injected_<field>}), with masked
+     * fields deeper in the data masked too.
+     */
+    private static Map<String, Object> asyncPayload(WorkflowStep step, Map<String, Object> data, WorkflowBlueprint blueprint) {
+        Map<String, Object> out = new HashMap<>();
+        if (data == null) return out;
+        if (step.getInput() != null && !step.getInput().isEmpty()) {
+            for (String k : step.getInput()) {
+                if (k != null && data.containsKey(k)) out.put(k, data.get(k));
+            }
+            if (data.containsKey("job_id")) out.put("job_id", data.get("job_id"));
+            return out;
+        }
+        if (blueprint == null) {
+            out.putAll(data);
+            return out;
+        }
+        WorkflowBlueprint.MaskConfigResult m = blueprint.allMaskFields();
+        java.util.Set<String> sensitive = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        sensitive.addAll(m.getFields());
+        for (Map.Entry<String, Object> e : data.entrySet()) {
+            String k = e.getKey();
+            String bare = k.regionMatches(true, 0, "_injected_", 0, 10) ? k.substring(10) : k;
+            if (!sensitive.contains(k) && !sensitive.contains(bare)) out.put(k, e.getValue());
+        }
+        return sensitive.isEmpty() ? out : MaskingService.maskPayload(out, m.getFields(), m.getMaskValue());
     }
 
     /**

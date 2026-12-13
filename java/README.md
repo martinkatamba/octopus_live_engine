@@ -72,6 +72,11 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   were checked, so such an error fell through to a 500 or to a later entry.
   An entry naming a broad base, such as `RuntimeException`, now matches
   every error that extends it.
+- **An async step no longer gets masked fields** (nor does Temporal store
+  them). Without `input` it gets all the job's data except the fields the
+  blueprint masks; with `input`, only the fields it lists, plus `job_id`.
+  Up to 3.0.0 it got everything, and `input` was ignored. An async activity
+  that needs a masked field must now list it in `input`.
 - **`POST /initiate` no longer overwrites the job it starts.** It saved the
   job again after starting the run in the background, so a quick job could
   go back to `RUNNING`, or lose its route. The engine now saves it once,
