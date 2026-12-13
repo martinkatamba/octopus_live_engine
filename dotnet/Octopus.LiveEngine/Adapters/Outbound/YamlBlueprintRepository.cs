@@ -63,6 +63,47 @@ public class ApiEndpointsYamlConverter : IYamlTypeConverter
     }
 }
 
+/// <summary>
+/// Reads <c>middlewares:</c>, where an entry is a mapping or a bare name:
+/// <c>- CorrelationIdMiddleware</c> is <c>- name: CorrelationIdMiddleware</c>
+/// with the defaults.
+/// </summary>
+public class MiddlewaresYamlConverter : IYamlTypeConverter
+{
+    private static readonly Lazy<IDeserializer> InnerDeserializer = new(() =>
+        new DeserializerBuilder()
+            .WithNamingConvention(UnderscoredNamingConvention.Instance)
+            .IgnoreUnmatchedProperties()
+            .Build());
+
+    public bool Accepts(Type type) => type == typeof(List<MiddlewareConfig>);
+
+    public object? ReadYaml(IParser parser, Type type)
+    {
+        var list = new List<MiddlewareConfig>();
+        if (!parser.TryConsume<YamlDotNet.Core.Events.SequenceStart>(out _))
+        {
+            parser.SkipThisAndNestedEvents();
+            return list;
+        }
+        while (!parser.TryConsume<YamlDotNet.Core.Events.SequenceEnd>(out _))
+        {
+            if (parser.TryConsume<YamlDotNet.Core.Events.Scalar>(out var name))
+            {
+                list.Add(new MiddlewareConfig { Name = name.Value.Trim() });
+                continue;
+            }
+            var item = InnerDeserializer.Value.Deserialize<MiddlewareConfig>(parser);
+            if (item != null) list.Add(item);
+        }
+        return list;
+    }
+
+    public void WriteYaml(IEmitter emitter, object? value, Type type)
+    {
+    }
+}
+
 public class YamlBlueprintRepository : IBlueprintRepository
 {
     private readonly ConcurrentDictionary<string, WorkflowBlueprint> _blueprints = new();
@@ -79,6 +120,7 @@ public class YamlBlueprintRepository : IBlueprintRepository
         _deserializer = new DeserializerBuilder()
             .WithNamingConvention(UnderscoredNamingConvention.Instance)
             .WithTypeConverter(new ApiEndpointsYamlConverter())
+            .WithTypeConverter(new MiddlewaresYamlConverter())
             .IgnoreUnmatchedProperties()
             .Build();
     }

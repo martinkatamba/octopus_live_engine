@@ -193,9 +193,11 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       probe blueprint, with the same requests sent to each. Most of what it
       found is at the HTTP level, which the conformance runner doesn't reach
       (see the runner contract above).
-      - [ ] .NET: a middleware listed by bare name (`- CorrelationIdMiddleware`)
+      - [x] .NET: a middleware listed by bare name (`- CorrelationIdMiddleware`)
             stops the app at load: "Exception during deserialization". Go,
-            Rust and Python load it. Java does from 4.0.0.
+            Rust and Python load it. Java does from 4.0.0. Fixed for the
+            next .NET release (2026-12-13): `MiddlewaresYamlConverter` reads a bare name
+            as `name:` with the defaults; `BareMiddlewareNameTests`.
       - [ ] Python (both engines) and .NET: a job started over HTTP without
             a `job_id` gets `job_<millis>_<hex>`, not D16's `job_` and a v4
             UUID. The HTTP layer makes the ID, so case 033 still passes. Go
