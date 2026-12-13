@@ -1,6 +1,7 @@
 package io.octopus.live.domain.models;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
@@ -51,6 +52,19 @@ public class MiddlewareConfig {
     private boolean cacheControlHeaders = true;
     @JsonProperty("redis_url")
     private String redisUrl = "127.0.0.1:6379";
+
+    public MiddlewareConfig() {}
+
+    /**
+     * A middleware given by its name alone ({@code - CorrelationIdMiddleware}
+     * in a blueprint's {@code middlewares}), with the defaults.
+     */
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    public static MiddlewareConfig named(String name) {
+        MiddlewareConfig cfg = new MiddlewareConfig();
+        cfg.name = name != null ? name.trim() : null;
+        return cfg;
+    }
 
     public int getTtlSeconds() { return ttlSeconds; }
     public void setTtlSeconds(int ttlSeconds) { this.ttlSeconds = ttlSeconds; }

@@ -134,10 +134,12 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           middleware's generated ID, and `X-Job-ID` is the job's ID (the
           post-middlewares wrote the correlation ID over it). `JobIdTest`
           covers it.
-        - Java refuses a middleware given as a bare name
-          (`- CorrelationIdMiddleware`), which blueprint-reference shows;
-          the blueprint is skipped at load. Use `- name: ...` (found
-          2026-12-13).
+        - [x] Java refused a middleware given as a bare name
+          (`- CorrelationIdMiddleware`), which blueprint-reference shows:
+          the blueprint was skipped at load, so its routes answered 404
+          (found 2026-12-13; fixed for 4.0.0). `MiddlewareConfig.named`, a
+          string creator, reads it with the defaults.
+          `BareMiddlewareNameTest` covers both forms in one list.
         - [x] Visualizer default route (035, D18): fixed for 4.0.0
           (prepared 2026-12-13). With no job, route or method named,
           `VisualizerService` draws the first declared route that has
