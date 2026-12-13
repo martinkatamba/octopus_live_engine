@@ -88,6 +88,20 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             String method,
             Map<String, Object> payload
     ) {
+        return execute(workflowName, endpoint, route, method, payload, null);
+    }
+
+    /** Where a job was started from, recorded on it instead of the route matched (/initiate). */
+    private record Origin(String route, String method, String clientHost) {}
+
+    private ExecutionState execute(
+            String workflowName,
+            WorkflowBlueprint.ApiEndpointConfig endpoint,
+            String route,
+            String method,
+            Map<String, Object> payload,
+            Origin origin
+    ) {
         WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(workflowName);
         if (blueprint == null) {
             throw new IllegalArgumentException("Workflow blueprint '" + workflowName + "' not found.");
@@ -127,6 +141,11 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         String clientHost = payload != null && payload.get("client_host") != null
                 ? payload.get("client_host").toString()
                 : (payload != null && payload.get("client_ip") != null ? payload.get("client_ip").toString() : "127.0.0.1");
+        if (origin != null) {
+            if (origin.route() != null) reqRoute = origin.route();
+            if (origin.method() != null) reqMethod = origin.method();
+            if (origin.clientHost() != null) clientHost = origin.clientHost();
+        }
 
         long startNanos = System.nanoTime();
         ExecutionState state = new ExecutionState();
@@ -754,16 +773,35 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
     @Override
     public ExecutionState initiateAsync(String workflowName, Map<String, Object> payload) {
+        return initiateAsync(workflowName, payload, null, null, null);
+    }
+
+    /**
+     * Saves the job as {@code RUNNING} and runs it in the background, under
+     * the returned job ID. {@code route}, {@code method} and
+     * {@code clientHost}, when given, are recorded on the job from the start;
+     * nothing else saves it after the run has begun, so the run's own saves
+     * are never overwritten.
+     */
+    public ExecutionState initiateAsync(String workflowName, Map<String, Object> payload,
+                                        String route, String method, String clientHost) {
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
                 : JobIds.newJobId();
+        // The run uses the same ID: without it, it would make one of its own.
+        Map<String, Object> runPayload = payload != null ? new HashMap<>(payload) : new HashMap<>();
+        runPayload.put("job_id", jobId);
+        Origin origin = new Origin(route, method, clientHost);
 
         ExecutionState state = new ExecutionState();
         state.setJobId(jobId);
         state.setWorkflowName(workflowName);
         state.setStatus(ExecutionStatus.RUNNING);
         state.setStartedAt(Instant.now().toString());
-        state.setData(payload != null ? new HashMap<>(payload) : new HashMap<>());
+        state.setData(new HashMap<>(runPayload));
+        if (route != null) state.setRoute(route);
+        if (method != null) state.setMethod(method);
+        if (clientHost != null) state.setClientHost(clientHost);
 
         // Masked like every stored job (D5); a missing blueprint fails in
         // executeSync below.
@@ -775,7 +813,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         CompletableFuture.runAsync(() -> {
             try {
-                executeSync(workflowName, payload);
+                execute(workflowName, null, "", "", runPayload, origin);
             } catch (Exception ignored) {}
         });
 
