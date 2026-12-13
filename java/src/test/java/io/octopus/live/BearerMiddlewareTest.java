@@ -6,7 +6,6 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -57,11 +56,10 @@ public class BearerMiddlewareTest {
             LiveEngine engine = new LiveEngine();
             engine.registerActivity("Me", in -> new HashMap<>(Map.of("ok", true)));
             engine.loadBlueprintsFromDirectory(dir.toString());
-            int port;
-            try (ServerSocket s = new ServerSocket(0)) { port = s.getLocalPort(); }
-            engine.startServer(port);
+            engine.startServer(0);
+            int port = engine.getServerPort();
             try {
-                String url = "http://localhost:" + port + "/api/v1.0.0/jwtwf/execute";
+                String url = "http://127.0.0.1:" + port + "/api/v1.0.0/jwtwf/execute";
                 List<String> refused = List.of(
                     "anything-at-all",
                     hs256(Map.of("sub", "mallory", "exp", later), "wrong-secret", "HS256"),
@@ -73,7 +71,7 @@ public class BearerMiddlewareTest {
                 }
                 String good = hs256(Map.of("sub", "alice", "exp", later), "blueprint-secret-1", "HS256");
                 assertEquals(c.getValue() ? 200 : 401, post(url, good));
-                assertEquals(200, http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/health")).build(),
+                assertEquals(200, http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).build(),
                     HttpResponse.BodyHandlers.discarding()).statusCode());
             } finally {
                 engine.stopServer();

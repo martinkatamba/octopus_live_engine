@@ -91,6 +91,11 @@ public class LiveHttpServer {
         }
     }
 
+    /** The port the server listens on: the one asked for, or the one chosen for port 0. */
+    public int getPort() {
+        return server != null ? server.getAddress().getPort() : port;
+    }
+
     private class MainHttpHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {

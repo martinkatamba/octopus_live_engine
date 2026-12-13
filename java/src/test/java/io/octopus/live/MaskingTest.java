@@ -7,7 +7,6 @@ import io.octopus.live.domain.models.LiveEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -155,14 +154,11 @@ class MaskingTest {
     @Test
     void overHttpTheRouteAnswersWithTheTokenAndNothingElseShowsIt() throws Exception {
         LiveEngine engine = engine(new ArrayList<>());
-        int port;
-        try (ServerSocket s = new ServerSocket(0)) {
-            port = s.getLocalPort();
-        }
-        engine.startServer(port);
+        engine.startServer(0);
+        int port = engine.getServerPort();
         try {
             HttpClient http = HttpClient.newHttpClient();
-            String base = "http://localhost:" + port;
+            String base = "http://127.0.0.1:" + port;
             HttpResponse<String> login = http.send(HttpRequest.newBuilder(URI.create(base + "/api/v1/login"))
                     .header("Content-Type", "application/json").header("X-Job-ID", "job_mask_4")
                     .POST(HttpRequest.BodyPublishers.ofString("{\"user\": \"ada\"}")).build(),

@@ -3,7 +3,6 @@ package io.octopus.live;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -40,11 +39,10 @@ public class ApiKeyMiddlewareTest {
             LiveEngine engine = new LiveEngine();
             engine.registerActivity("Ping", in -> new HashMap<>(Map.of("pong", true)));
             engine.loadBlueprintsFromDirectory(dir.toString());
-            int port;
-            try (ServerSocket s = new ServerSocket(0)) { port = s.getLocalPort(); }
-            engine.startServer(port);
+            engine.startServer(0);
+            int port = engine.getServerPort();
             try {
-                String url = "http://localhost:" + port + "/api/v1.0.0/keyed/execute";
+                String url = "http://127.0.0.1:" + port + "/api/v1.0.0/keyed/execute";
                 String accepted = c.getValue();
                 String header = accepted != null ? "X-Partner-Key" : "X-API-Key";
                 for (String old : OLD_BUILT_IN_KEYS) {
@@ -55,7 +53,7 @@ public class ApiKeyMiddlewareTest {
                     assertEquals(200, post(url, "X-Partner-Key", accepted));
                     assertEquals(401, post(url, "X-API-Key", accepted));
                 }
-                assertEquals(200, http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/health")).build(),
+                assertEquals(200, http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/health")).build(),
                     HttpResponse.BodyHandlers.discarding()).statusCode());
             } finally {
                 engine.stopServer();
