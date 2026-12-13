@@ -74,9 +74,15 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           through `LiveEngine.saveExecutionState`, under the same lock, so
           it can't write `ASYNC_DISPATCHED` back. `AsyncStepsTest` covers
           it.
-        - `POST /initiate` saves the job it returns after the run has
-          started in the background, so it can overwrite the run's own
-          saves with `RUNNING` (found 2026-12-13).
+        - [x] `POST /initiate` saved the job it returns after the run had
+          started in the background, overwriting the run's own saves
+          (found 2026-12-13; fixed for 4.0.0). The new
+          `initiateAsync(workflow, payload, route, method, clientHost)`
+          saves the job once, with where it came from, before the run
+          starts, and the run records the same. `initiateAsync` without a
+          `job_id` also ran the job under an ID of its own, so the
+          returned one stayed `RUNNING`; the run now uses the returned ID.
+          `InitiateTest` covers both.
         - An async step gets all the job's data; blueprint-reference says
           it gets everything except masked fields, or only its `input`
           keys (Java ignores `input`; found 2026-12-13).

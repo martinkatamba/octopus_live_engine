@@ -991,13 +991,9 @@ public class LiveHttpServer {
                 String jobId = extractOrCreateJobId(exchange, payload, ctx);
                 payload.put("job_id", jobId);
 
-                ExecutionState state = engine.initiateAsync(wfName, payload);
-                state.setClientHost(ctx.getClientIp());
-                state.setRoute(uri.getPath());
-                state.setMethod(method);
-                if (engine.getStateStore() != null) {
-                    engine.getStateStore().saveState(state);
-                }
+                // The engine saves the job before the run starts; saving it
+                // here could overwrite what the run has saved since.
+                ExecutionState state = engine.initiateAsync(wfName, payload, uri.getPath(), method, ctx.getClientIp());
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
                 sendJson(exchange, 200, Map.of(

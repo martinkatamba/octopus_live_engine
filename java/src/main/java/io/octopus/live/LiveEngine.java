@@ -227,6 +227,15 @@ public class LiveEngine {
     }
 
     /**
+     * Starts a job in the background, recording where it came from on it.
+     * The returned state is the job as first saved; follow it by its job ID.
+     */
+    public ExecutionState initiateAsync(String workflowName, Map<String, Object> payload,
+                                        String route, String method, String clientHost) {
+        return pipelineManager.initiateAsync(workflowName, payload, route, method, clientHost);
+    }
+
+    /**
      * Saves a job after the host changed it, keeping async outcomes that
      * arrived since it was returned (decision D7).
      */

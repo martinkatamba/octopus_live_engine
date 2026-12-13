@@ -72,6 +72,13 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   were checked, so such an error fell through to a 500 or to a later entry.
   An entry naming a broad base, such as `RuntimeException`, now matches
   every error that extends it.
+- **`POST /initiate` no longer overwrites the job it starts.** It saved the
+  job again after starting the run in the background, so a quick job could
+  go back to `RUNNING`, or lose its route. The engine now saves it once,
+  with its route, method and client, before the run starts. And
+  `initiateAsync` without a `job_id` runs the job under the ID it returns;
+  up to 3.0.0 the run made an ID of its own, so the returned job stayed
+  `RUNNING`.
 - **A `job_id` in the request body is used with `CorrelationIdMiddleware`
   too.** Up to 3.0.0 the middleware's generated ID replaced it. The
   `X-Job-ID` response header is always the job's ID.
