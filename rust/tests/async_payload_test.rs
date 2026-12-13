@@ -56,14 +56,21 @@ fn test_background_steps_never_get_masked_fields() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let seen = seen.lock().unwrap();
-    let get = |name: &str| seen.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone()).unwrap();
+    let get = |name: &str| {
+        seen.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, p)| p.clone())
+            .unwrap()
+    };
 
     // Without input: no masked field, at the top or deeper.
     let all = get("CaptureAll");
     assert_eq!(all.get("name").and_then(|v| v.as_str()), Some("Ada"));
     assert!(!all.contains_key("password"));
     assert!(!all.contains_key("_injected_password"));
-    let Some(Value::Object(p)) = all.get("profile") else { panic!("profile: {:?}", all) };
+    let Some(Value::Object(p)) = all.get("profile") else {
+        panic!("profile: {:?}", all)
+    };
     assert_eq!(p.get("password").and_then(|v| v.as_str()), Some("[hidden]"));
     assert_eq!(p.get("city").and_then(|v| v.as_str()), Some("Kampala"));
 
