@@ -841,6 +841,8 @@ pub fn register_live_routes_with_config(
                     }
                     payload.insert("client_host".to_string(), Value::String(client_ip.clone()));
                     payload.insert("client_ip".to_string(), Value::String(client_ip));
+                    // Middleware values win over the body, as on /execute.
+                    extract_injections(c, &mut payload);
                     // The job records where it came from, as a declared route's does.
                     let (route, method) = (c.path.clone(), c.method.clone());
                     match wf_uc.initiate_async_from(&w_name, &route, &method, payload) {

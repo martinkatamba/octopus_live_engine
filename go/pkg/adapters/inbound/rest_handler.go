@@ -696,6 +696,8 @@ func RegisterLiveRoutesWithConfig(
 				}
 				payload["client_host"] = clientIP
 				payload["client_ip"] = clientIP
+				// Middleware values win over the body, as on /execute.
+				extractInjections(c, payload)
 
 				// The job records where it came from, as a declared route's does.
 				var state *models.ExecutionState

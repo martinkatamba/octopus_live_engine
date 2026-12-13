@@ -241,15 +241,18 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             `InitiateAsyncFrom`, .NET `InitiateFromAsync`; every SDK's
             `/initiate` passes its path and method, and Go, Rust and .NET now
             pass the client IP as their `/execute` does. Tests in each.
-      - [ ] Go and Rust: `POST /initiate` skips the injection step their
-            `/execute` runs (found 2026-12-13). A client can send
-            `_injected_<key>` fields and they reach the activities, and what
-            auth middleware sets (the authenticated user) isn't applied, so
-            the client's own `user_id` stands. Shown in Go by a test: on
+      - [x] Go and Rust: `POST /initiate` skipped the injection step their
+            `/execute` runs (found 2026-12-13). A client could send
+            `_injected_<key>` fields and they reached the activities, and what
+            auth middleware sets (the authenticated user) wasn't applied, so
+            the client's own `user_id` stood. Shown in Go by a test: on
             `/execute` the activity saw `user_id=alice` from the middleware;
             on `/initiate`, `user_id=mallory` and `_injected_role=admin` from
-            the body. Rust's handler has no `extract_injections` call either.
-            Python and .NET apply it on `/initiate`.
+            the body. Rust's handler had no `extract_injections` call either.
+            Python and .NET already applied it on `/initiate`. Fixed
+            (prepared 2026-12-13): both handlers now run it, as `/execute`
+            does; declared routes already did. `initiate_injection_test` in
+            each fails without the fix.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was
