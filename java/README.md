@@ -28,6 +28,20 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
+### Upgrading to 4.0.0
+
+- **Masked fields are masked in the job too** (decision D5). Up to 3.0.0
+  the Java SDK hid them only in step traces: the stored job's data and
+  output, the history, the visualizer, live events, the `/execute` answer and
+  the `ExecutionState` that `executeSync` returns all had the real values.
+  Now every one of those shows `mask_value`. Activities still get the real
+  values.
+- **Read a declared route's real output from `getRouteOutput()`.** The HTTP
+  response of an `api:` route still has the real values, so a login route can
+  return the token it issues. A Java caller of `executeEndpointSync` that read
+  such a field from `getOutputData()` now gets `********` there and must read
+  `getRouteOutput()` instead. It's never stored or serialized.
+
 ### Upgrading to 3.0.0
 
 - **`await_signal` and `human_step` are refused** when the blueprint loads,
@@ -195,6 +209,10 @@ System.out.println(state.getStatus() + " " + state.getData());
 
 A `job_id` the client sends is used as the job's ID; leave it out and one is
 generated.
+
+The returned state is masked like the stored job: a field the blueprint
+masks shows `mask_value` in `getData()`, `getOutputData()` and the traces.
+`getRouteOutput()` has the real output, which an `api:` route answers with.
 
 ## Keep jobs in a database
 
