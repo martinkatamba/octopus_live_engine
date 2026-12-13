@@ -52,7 +52,7 @@ public static class LiveEndpointRouteExtensions
             }
             if (string.IsNullOrEmpty(jobId))
             {
-                jobId = $"job_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid():N}";
+                jobId = JobIds.NewJobId();
             }
             return jobId;
         }

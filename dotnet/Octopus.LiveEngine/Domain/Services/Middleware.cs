@@ -350,7 +350,7 @@ public static class MiddlewareErrorResponder
 
                 var effJobId = jobId ?? context.Request.Headers["X-Job-ID"].FirstOrDefault()
                                      ?? context.Request.Headers["X-Request-ID"].FirstOrDefault()
-                                     ?? $"job_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid():N}";
+                                     ?? JobIds.NewJobId();
 
                 var actPayload = new Dictionary<string, object>
                 {
@@ -424,7 +424,7 @@ public static class MiddlewareErrorResponder
 
         var effJobIdOut = jobId ?? context.Request.Headers["X-Job-ID"].FirstOrDefault()
                                 ?? context.Request.Headers["X-Request-ID"].FirstOrDefault()
-                                ?? $"job_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid():N}";
+                                ?? JobIds.NewJobId();
 
         context.Response.Headers["X-Job-ID"] = effJobIdOut;
 

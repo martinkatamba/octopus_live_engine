@@ -6,13 +6,13 @@ import inspect
 import logging
 import time
 import traceback
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from ..models.models import ApiEndpointConfig, ExecutionState, ExecutionStatus, MiddlewareExceptionConfig, StepExecutionTrace, WorkflowBlueprint, WorkflowStep
 from ..ports.outbound import IActivityExecutor, IStateStore
 from .condition_evaluator import ConditionEvaluator
 from .idempotency_manager import IdempotencyManager
+from .job_ids import new_job_id
 from .masking_service import mask_payload
 from .middleware import OctopusMiddlewareException
 from .saga_manager import SagaManager
@@ -170,7 +170,7 @@ class PipelineManager:
         route: Optional[str] = None,
         method: Optional[str] = None
     ) -> ExecutionState:
-        job_id = payload.get("job_id") or f"job_{uuid.uuid4()}"
+        job_id = payload.get("job_id") or new_job_id()
         exec_start_time = time.perf_counter()
         
         # Determine step sequence: endpoint-specific steps take precedence if present

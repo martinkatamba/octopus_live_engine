@@ -3,7 +3,6 @@ import inspect
 import re
 import logging
 import os
-import uuid
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Type, Union
 from fastapi import FastAPI, HTTPException, Request
@@ -48,6 +47,7 @@ from .domain.services.middleware import (
     ValidationMiddleware,
 )
 from .core_backend import CorePipelineManager, CoreStateStore, core_available, engine_choice, new_core_engine
+from .domain.services.job_ids import new_job_id
 from .domain.services.pipeline_manager import PipelineManager
 from .domain.services.replication_manager import DurableReplicationManager
 
@@ -437,7 +437,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         if isinstance(self.pipeline_manager, CorePipelineManager):
             return await self.pipeline_manager.initiate_async(bp, payload)
 
-        job_id = payload.get("job_id") or f"job_{uuid.uuid4()}"
+        job_id = payload.get("job_id") or new_job_id()
         initial_state = ExecutionState(
             job_id=job_id,
             workflow_name=workflow_name,
