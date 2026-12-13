@@ -216,10 +216,13 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             fields (`password` reached the activity). On the core it doesn't.
             Fixed with the above: `_async_payload`, a port of the core's.
             `test_async_payload.py` covers both, on both engines.
-      - [ ] Python engine only: `initiate_async` without a `job_id` returns
+      - [x] Python engine only: `initiate_async` without a `job_id` returns
             a job that stays `RUNNING`, because the run makes an ID of its
             own. Over HTTP the handler sets the ID first, so `/initiate` is
-            fine. On the core it is fine.
+            fine. On the core it is fine. Fixed for the next Python release
+            (2026-12-13), as in the core. Fixing it found that the job it
+            returned, and stored until the run's first save, wasn't masked
+            (`password` came back as sent); it is now. `test_initiate.py`.
       - [ ] Decide, then align: a masked field nested in the data
             (`profile.password`) reaches a background step in the core
             (Rust, .NET, Python on the core), Go and Python. Java 4.0.0
