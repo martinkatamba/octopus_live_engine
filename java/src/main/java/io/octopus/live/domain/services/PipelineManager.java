@@ -22,7 +22,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -43,6 +42,14 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     private final ConditionEvaluator conditionEvaluator;
     private final SagaManager sagaManager;
     private final IdempotencyManager idempotencyManager;
+
+    /** Async outcomes by "jobId|stepId", oldest first; at most MAX_ASYNC_OUTCOMES. */
+    private final LinkedHashMap<String, AsyncOutcome> asyncOutcomes = new LinkedHashMap<>();
+    private static final int MAX_ASYNC_OUTCOMES = 2000;
+    /** Serializes saves, so a finished async step and the running job don't overwrite each other. */
+    private final Object saveLock = new Object();
+
+    private record AsyncOutcome(Map<String, Object> result, String error, String at) {}
 
     public PipelineManager(
             IBlueprintRepository blueprintRepo,
@@ -65,6 +72,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         this.conditionEvaluator = new ConditionEvaluator();
         this.sagaManager = new SagaManager(activityExecutor);
         this.idempotencyManager = new IdempotencyManager();
+        this.asyncDispatcher.setCompletionHook(this::onAsyncDone);
     }
 
     @Override
@@ -87,7 +95,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
-                : "job_" + UUID.randomUUID().toString().replace("-", "");
+                : JobIds.newJobId();
 
         ExecutionState cached = idempotencyManager.get(jobId);
         if (cached != null) {
@@ -180,7 +188,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                     List<SagaManager.SagaAction> actionsCopy = new ArrayList<>(sagaActions);
                     CompletableFuture.runAsync(() -> sagaManager.executeCompensations(actionsCopy));
                 } else {
-                    sagaManager.executeCompensations(sagaActions);
+                    compensate(state, sagaActions);
                 }
 
                 state.setFinishedAt(Instant.now().toString());
@@ -302,6 +310,21 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 }
             }
 
+            // A pivot is the point of no return: once it has run, earlier
+            // steps are no longer compensated if a later step fails (D9).
+            if (step.isPivot() && !sagaActions.isEmpty()) {
+                sagaActions.clear();
+                String now = Instant.now().toString();
+                StepExecutionTrace pivotTrace = new StepExecutionTrace();
+                pivotTrace.setStepId(step.getId() + ".pivot");
+                pivotTrace.setActivityName("pivot");
+                pivotTrace.setStatus("COMPLETED");
+                pivotTrace.setOutputPayload(new HashMap<>(Map.of("compensations_cleared", true)));
+                pivotTrace.setStartedAt(now);
+                pivotTrace.setFinishedAt(now);
+                state.getTraces().add(pivotTrace);
+            }
+
             // Handle jump to step index
             if (step.getJumpToStepIndex() != null && step.getJumpToStepIndex() >= 0 && step.getJumpToStepIndex() < steps.size()) {
                 stepIndex = step.getJumpToStepIndex();
@@ -345,6 +368,16 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         stateStore.publishEvent(jobId, new LiveEvent("workflow_completed", snapshot(state, blueprint)));
 
         return result;
+    }
+
+    /**
+     * Runs the compensations in the request and merges their output into the
+     * job data, so the final state shows what was undone (decision D4).
+     */
+    private void compensate(ExecutionState state, List<SagaManager.SagaAction> sagaActions) {
+        Map<String, Object> output = new HashMap<>();
+        sagaManager.runCompensations(sagaActions, output);
+        state.getData().putAll(output);
     }
 
     /**
@@ -458,7 +491,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                     asyncDispatcher.dispatch(action.getCompensation(), action.getPayload(), jobId, "saga_" + action.getStepId(), activityExecutor);
                 }
             } else {
-                sagaManager.executeCompensations(sagaActions);
+                compensate(state, sagaActions);
             }
             state.setStatus(ExecutionStatus.ROLLED_BACK);
         }
@@ -723,7 +756,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     public ExecutionState initiateAsync(String workflowName, Map<String, Object> payload) {
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
-                : "job_" + UUID.randomUUID().toString().replace("-", "");
+                : JobIds.newJobId();
 
         ExecutionState state = new ExecutionState();
         state.setJobId(jobId);
@@ -768,24 +801,50 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         return stateStore.listStates(workflowName, limit);
     }
 
+    /**
+     * The simple names of the error's class and its base classes (up to, not
+     * including, {@code Throwable}), and the same for each cause it wraps,
+     * such as a failed loop item's error (decision D14).
+     */
+    static java.util.Set<String> exceptionTypeNames(Throwable ex) {
+        java.util.Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable t = ex; t != null && seen.add(t); t = t.getCause()) {
+            for (Class<?> c = t.getClass(); c != null && c != Throwable.class && c != Object.class; c = c.getSuperclass()) {
+                names.add(c.getSimpleName());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Whether an {@code exceptions} entry names the error: its type or one of
+     * its base types (D14), part of its own type's name, or part of its
+     * message, ignoring case (D8).
+     */
+    private static boolean exceptionMatches(String entry, String exType, String exMsg, java.util.Set<String> exTypes) {
+        String e = entry.toLowerCase();
+        String t = exType.toLowerCase();
+        if (exTypes.contains(entry) || t.contains(e) || e.contains(t)) {
+            return true;
+        }
+        return !exMsg.isBlank() && exMsg.toLowerCase().contains(e);
+    }
+
     private MiddlewareExceptionConfig findExceptionConfig(WorkflowStep step, WorkflowBlueprint blueprint, Exception ex) {
         if (ex == null) {
             return null;
         }
         String exType = ex.getClass().getSimpleName();
         String exMsg = ex.getMessage() != null ? ex.getMessage() : "";
+        java.util.Set<String> exTypes = exceptionTypeNames(ex);
 
         // 1. Check step-level declared exceptions first
         if (step != null && step.getExceptions() != null && !step.getExceptions().isEmpty()) {
             for (var ec : step.getExceptions()) {
                 if (ec.getException() == null || ec.getException().isBlank()) continue;
 
-                if (ec.getException().equalsIgnoreCase(exType) ||
-                    exType.toLowerCase().contains(ec.getException().toLowerCase()) ||
-                    ec.getException().toLowerCase().contains(exType.toLowerCase())) {
-                    return ec;
-                }
-                if (!exMsg.isBlank() && exMsg.toLowerCase().contains(ec.getException().toLowerCase())) {
+                if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                     return ec;
                 }
             }
@@ -798,12 +857,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 for (var ec : mw.getExceptions()) {
                     if (ec.getException() == null || ec.getException().isBlank()) continue;
 
-                    if (ec.getException().equalsIgnoreCase(exType) ||
-                        exType.toLowerCase().contains(ec.getException().toLowerCase()) ||
-                        ec.getException().toLowerCase().contains(exType.toLowerCase())) {
-                        return ec;
-                    }
-                    if (!exMsg.isBlank() && exMsg.toLowerCase().contains(ec.getException().toLowerCase())) {
+                    if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                         return ec;
                     }
                 }
@@ -845,6 +899,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      */
     private ExecutionState snapshot(ExecutionState state, WorkflowBlueprint blueprint) {
         ExecutionState cp = state.copyWithoutRouteOutput();
+        applyAsyncOutcomes(cp);
         if (blueprint == null) return cp;
         WorkflowBlueprint.MaskConfigResult m = blueprint.allMaskFields();
         if (m.getFields().isEmpty()) return cp;
@@ -878,7 +933,83 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     }
 
     private void save(ExecutionState state, WorkflowBlueprint blueprint) {
-        stateStore.saveState(snapshot(state, blueprint));
+        synchronized (saveLock) {
+            stateStore.saveState(snapshot(state, blueprint));
+        }
+    }
+
+    /**
+     * Saves a job the host changed after the run (the HTTP server adds the
+     * route, method and client), keeping any async outcome that arrived since
+     * the job was returned. The state is saved as given otherwise; it must
+     * already be masked, as the state execute returns is.
+     */
+    public void saveExecutionState(ExecutionState state) {
+        if (state == null) return;
+        synchronized (saveLock) {
+            ExecutionState cp = state.copyWithoutRouteOutput();
+            applyAsyncOutcomes(cp);
+            stateStore.saveState(cp);
+        }
+    }
+
+    /**
+     * Marks each {@code ASYNC_DISPATCHED} trace whose outcome is known as
+     * {@code ASYNC_COMPLETED} with its output, or {@code ASYNC_FAILED} with
+     * its error (decision D7). {@code st}'s traces must be its own copies.
+     */
+    private void applyAsyncOutcomes(ExecutionState st) {
+        if (st.getTraces() == null || st.getJobId() == null) return;
+        synchronized (asyncOutcomes) {
+            if (asyncOutcomes.isEmpty()) return;
+            for (StepExecutionTrace t : st.getTraces()) {
+                if (t == null || !"ASYNC_DISPATCHED".equals(t.getStatus())) continue;
+                AsyncOutcome o = asyncOutcomes.get(st.getJobId() + "|" + t.getStepId());
+                if (o == null) continue;
+                t.setFinishedAt(o.at());
+                if (o.error() != null) {
+                    t.setStatus("ASYNC_FAILED");
+                    t.setErrorMessage(o.error());
+                } else {
+                    t.setStatus("ASYNC_COMPLETED");
+                    t.setOutputPayload(o.result() != null ? new HashMap<>(o.result()) : new HashMap<>());
+                }
+            }
+        }
+    }
+
+    /**
+     * The dispatcher's completion hook: records an async step's outcome, then
+     * updates the stored job so it shows {@code ASYNC_COMPLETED} or
+     * {@code ASYNC_FAILED} instead of {@code ASYNC_DISPATCHED} forever. If the
+     * job is still running, its next save applies the outcome too.
+     */
+    void onAsyncDone(String jobId, String stepId, Map<String, Object> result, Throwable error) {
+        if (jobId == null || stepId == null) return;
+        String message = null;
+        if (error != null) {
+            Throwable cause = error;
+            while ((cause instanceof java.util.concurrent.CompletionException
+                    || cause instanceof java.util.concurrent.ExecutionException)
+                    && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            message = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+        }
+        synchronized (asyncOutcomes) {
+            asyncOutcomes.remove(jobId + "|" + stepId);
+            asyncOutcomes.put(jobId + "|" + stepId, new AsyncOutcome(
+                result != null ? new HashMap<>(result) : null, message, Instant.now().toString()));
+            while (asyncOutcomes.size() > MAX_ASYNC_OUTCOMES) {
+                asyncOutcomes.remove(asyncOutcomes.keySet().iterator().next());
+            }
+        }
+        synchronized (saveLock) {
+            ExecutionState stored = stateStore.getState(jobId);
+            if (stored == null) return; // the running job applies it on its next save
+            WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(stored.getWorkflowName());
+            stateStore.saveState(snapshot(stored, blueprint));
+        }
     }
 
     private Map<String, Object> maskPayload(

@@ -44,9 +44,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 34/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 7
-        failing cases, by cause:
+  - [ ] Java: 41/41 (its runner, 2026-12-13, with #93–#97 and the
+        visualizer fix). Still reported, not gated, with
+        `check.py --report-only java`: gate it next. The cases that failed,
+        by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
           Go's: `retry_policy` (`max_attempts`, `initial_interval_ms`,
@@ -62,11 +63,35 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           Go's: the `rule:` parser (D2, refused at load), the operator list
           with its aliases (D3), `[i]` paths, step-level `then`/`else`, and
           condition traces (D20).
-        - Async steps: the activity runs, but its trace stays
-          `ASYNC_DISPATCHED`; nothing sets `ASYNC_COMPLETED` or
-          `ASYNC_FAILED` (022, 023).
-        - Sagas: a compensation's output isn't merged into the job data
-          (014, D4), and `pivot` is ignored (028, D9; documented).
+        - [x] Async steps (022, 023, D7): fixed for 4.0.0 (prepared
+          2026-12-13). A port of Go's: `IAsyncActivityDispatcher` gains a
+          default `setCompletionHook`, which the in-memory dispatcher and
+          the Temporal one (its local fallback, or the workflow's result)
+          call when an activity finishes. `PipelineManager` records the
+          outcome by job and step (the last 2000), applies it in
+          `snapshot` so the running job's saves keep it, and saves the
+          stored job again. The HTTP server's save after the run goes
+          through `LiveEngine.saveExecutionState`, under the same lock, so
+          it can't write `ASYNC_DISPATCHED` back. `AsyncStepsTest` covers
+          it.
+        - `POST /initiate` saves the job it returns after the run has
+          started in the background, so it can overwrite the run's own
+          saves with `RUNNING` (found 2026-12-13).
+        - An async step gets all the job's data; blueprint-reference says
+          it gets everything except masked fields, or only its `input`
+          keys (Java ignores `input`; found 2026-12-13).
+        - [x] Sagas (014, D4; 028, D9): fixed for 4.0.0 (prepared
+          2026-12-13). Ports of Go's: `SagaManager.runCompensations`
+          collects the compensations' output, which the sync paths (a
+          failed step, `compensate: true`) merge into the job data; with
+          `compensation_mode: async` it isn't merged (the open detail of D4
+          below). `pivot: true` clears the pending compensations once the
+          step has run and adds a `<step>.pivot` trace; as in Go, a loop
+          step's `pivot` isn't read. `SagaTest` covers it.
+        - `ApiKeyMiddlewareTest.onlyConfiguredKeysPass` failed once in a
+          full `mvn test` (400 where it wants 401) and passed on its own
+          and on the next full run (found 2026-12-13). Perhaps a port
+          reused between tests' servers.
         - [x] Masking (020): fixed for the next release (prepared
           2026-12-13; 4.0.0, since the returned state changes). A port of
           Go's: the running job keeps the real values, which activities
@@ -78,11 +103,31 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           declared route answers with. Up to 3.0.0 only traces were masked.
           `MaskingTest` covers it, over HTTP too; the auth portal example
           reads its token from `getRouteOutput()`.
-        - `exceptions` entries don't match base types (031; documented).
-        - Job IDs are `job_` and 32 hex digits, not the core's
-          `job_<uuid>` (033; documented as differing).
-        - The visualizer, with nothing named, draws the top-level steps,
-          not the first declared route (035, D18).
+        - [x] `exceptions` base types (031, D14): fixed for 4.0.0
+          (prepared 2026-12-13). An entry matches the simple name of the
+          error's class or any superclass below `Throwable`, and of each
+          cause it wraps (a failed loop item's error); D8's substring
+          matching still applies to the error's own type and message, not
+          to its bases. `ExceptionMatchingTest` covers it.
+        - [x] Job IDs (033, D16): fixed for 4.0.0 (prepared 2026-12-13).
+          `JobIds.newJobId()` gives `job_` and a version 4 UUID everywhere
+          Java made one: the engine (32 hex digits before), the HTTP
+          server, a middleware failure's audit activity (`job_<millis>`)
+          and `CorrelationIdMiddleware` (`req_<millis>_<hex>`, which became
+          the job's ID over HTTP). A body `job_id` now ranks above the
+          middleware's generated ID, and `X-Job-ID` is the job's ID (the
+          post-middlewares wrote the correlation ID over it). `JobIdTest`
+          covers it.
+        - Java refuses a middleware given as a bare name
+          (`- CorrelationIdMiddleware`), which blueprint-reference shows;
+          the blueprint is skipped at load. Use `- name: ...` (found
+          2026-12-13).
+        - [x] Visualizer default route (035, D18): fixed for 4.0.0
+          (prepared 2026-12-13). With no job, route or method named,
+          `VisualizerService` draws the first declared route that has
+          steps; with none, the top-level steps. A named job that ran the
+          top-level steps is still drawn with them.
+          `VisualizerDefaultRouteTest` covers it.
 - [x] Python's `relational_store.py` and the core's relational store add
       the columns a database created before them lacks (2026-11-26, see
       done.md).

@@ -190,6 +190,20 @@ public class VisualizerService implements IVisualizerUseCase {
             }
         }
 
+        // 2b. With no job, route or method named, draw the first declared
+        // route that has steps; with none, the top-level steps (D18).
+        boolean nothingNamed = (jobId == null || jobId.isBlank())
+                && (route == null || route.isBlank())
+                && (method == null || method.isBlank());
+        if (selectedEp == null && nothingNamed && bp.getApi() != null) {
+            for (WorkflowBlueprint.ApiEndpointConfig ep : bp.getApi()) {
+                if (ep.getSteps() != null && !ep.getSteps().isEmpty()) {
+                    selectedEp = ep;
+                    break;
+                }
+            }
+        }
+
         // 3. Resolve the step list to render
         List<WorkflowStep> stepsToVisualize;
         if (selectedEp != null && selectedEp.getSteps() != null && !selectedEp.getSteps().isEmpty()) {

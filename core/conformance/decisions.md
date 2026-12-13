@@ -39,8 +39,9 @@ conformed to all nine rules since 2026-10-26, and Go and Python since
 2026-10-28. On D14–D18 the core, Rust, Go and Python conform since
 2026-10-31, and on D19–D21 since 2026-11-01. On D22 the core, Go, Python and Java
 conform since 2026-12-11 (Java, which has no runner, by its own tests; it
-also adopted D19 then). Java conforms to D5 since 2026-12-13 (cases 019
-and 020 by its runner). D9 still needs documenting in the public docs. The conformance report shows
+also adopted D19 then). Java conforms to D4, D5, D7, D9, D14, D16 and D18
+since 2026-12-13 (cases 014, 019, 020, 022, 023, 028, 031, 033 and 035 by
+its runner), so it passes every case. D9 still needs documenting in the public docs. The conformance report shows
 the current state.
 
 ## D24: waiting for a signal

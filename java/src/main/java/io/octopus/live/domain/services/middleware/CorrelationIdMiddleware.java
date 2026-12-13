@@ -1,7 +1,5 @@
 package io.octopus.live.domain.services.middleware;
 
-import java.util.UUID;
-
 public class CorrelationIdMiddleware extends LiveMiddleware {
     private String headerName = "X-Correlation-ID";
 
@@ -35,7 +33,9 @@ public class CorrelationIdMiddleware extends LiveMiddleware {
             corrId = ctx.getHeaders().get("x-job-id");
         }
         if (corrId == null || corrId.isBlank()) {
-            corrId = "req_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 6);
+            // Echoed as X-Job-ID, and the job's ID unless the request names
+            // one, so it has the job ID format (D16).
+            corrId = io.octopus.live.domain.services.JobIds.newJobId();
         }
 
         ctx.setCorrelationId(corrId);

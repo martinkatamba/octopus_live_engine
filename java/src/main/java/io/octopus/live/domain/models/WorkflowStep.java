@@ -57,6 +57,8 @@ public class WorkflowStep {
     private boolean triggerCompensation = false;
     private boolean terminate = false;
     private boolean settle = false;
+    /** The saga's point of no return: once this step has run, earlier steps aren't compensated (D9). */
+    private boolean pivot = false;
     private String reason;
     @JsonProperty("dynamic_branching")
     private Map<String, Object> dynamicBranching;
@@ -142,6 +144,8 @@ public class WorkflowStep {
     public boolean isTerminate() { return terminate || settle; }
     public void setTerminate(boolean terminate) { this.terminate = terminate; }
     public void setSettle(boolean settle) { this.settle = settle; }
+    public boolean isPivot() { return pivot; }
+    public void setPivot(boolean pivot) { this.pivot = pivot; }
     public String getReason() { return reason; }
     public void setReason(String reason) { this.reason = reason; }
     public Map<String, Object> getDynamicBranching() { return dynamicBranching; }

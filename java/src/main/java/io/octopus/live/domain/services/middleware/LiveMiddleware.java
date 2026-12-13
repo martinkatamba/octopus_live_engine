@@ -98,7 +98,7 @@ public abstract class LiveMiddleware {
             if (ctx.getAuthClaims() != null) {
                 activityPayload.put("auth_claims", ctx.getAuthClaims());
             }
-            String jobId = ctx.getHeaders().getOrDefault("x-job-id", "job_" + System.currentTimeMillis());
+            String jobId = ctx.getHeaders().getOrDefault("x-job-id", io.octopus.live.domain.services.JobIds.newJobId());
             activityPayload.put("job_id", jobId);
 
             if (excCfg.isAsync() && asyncDispatcher != null) {

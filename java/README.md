@@ -41,6 +41,40 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   return the token it issues. A Java caller of `executeEndpointSync` that read
   such a field from `getOutputData()` now gets `********` there and must read
   `getRouteOutput()` instead. It's never stored or serialized.
+- **Generated job IDs are `job_` and a UUID**, such as
+  `job_3f2b8c1e-4d5a-4e6f-9a7b-1c2d3e4f5a6b`, as in the other SDKs (decision
+  D16). Up to 3.0.0 they were `job_` and 32 hex digits, and over HTTP with
+  `CorrelationIdMiddleware` they were `req_<milliseconds>_<6 hex digits>`.
+  Treat job IDs as opaque strings.
+- **Async steps record their outcome** (decision D7). The stored job now
+  shows an `async: true` step as `ASYNC_COMPLETED` with its output, or
+  `ASYNC_FAILED` with its error, once it finishes; up to 3.0.0 it stayed
+  `ASYNC_DISPATCHED`. A failed async step still doesn't fail the job. A
+  custom `IAsyncActivityDispatcher` reports outcomes by implementing
+  `setCompletionHook` and calling the hook; one that doesn't leaves its steps
+  `ASYNC_DISPATCHED`, as before.
+- **`pivot: true` works** (decision D9). Once a pivot step has run, a later
+  failure no longer compensates the steps before it, and the job ends
+  `FAILED`, not `ROLLED_BACK`. Up to 3.0.0 the key was ignored, so they were
+  compensated.
+- **A compensation's output is merged into the job data** (decision D4), so
+  the final state shows what was undone. With `compensation_mode: async` the
+  compensations run after the job has returned, and their output isn't
+  merged, as in the other SDKs.
+- **The visualizer opens on the first declared route** (decision D18). With no
+  job or route named, a blueprint with both top-level `steps` and `api:`
+  routes is now drawn with its first route that has steps; up to 3.0.0 it
+  showed the top-level steps. Name the route, or open a job, to see others.
+- **An `exceptions` entry also matches subclasses** of the type it names
+  (decision D14): `exception: PaymentError` now catches a `CardDeclined`
+  that extends `PaymentError`, and a failed loop item's error is matched by
+  its own type. Up to 3.0.0 only the error's own class name and its message
+  were checked, so such an error fell through to a 500 or to a later entry.
+  An entry naming a broad base, such as `RuntimeException`, now matches
+  every error that extends it.
+- **A `job_id` in the request body is used with `CorrelationIdMiddleware`
+  too.** Up to 3.0.0 the middleware's generated ID replaced it. The
+  `X-Job-ID` response header is always the job's ID.
 
 ### Upgrading to 3.0.0
 

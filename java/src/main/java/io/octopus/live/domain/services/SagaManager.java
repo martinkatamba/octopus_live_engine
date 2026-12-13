@@ -30,6 +30,15 @@ public class SagaManager {
     }
 
     public List<Exception> executeCompensations(List<SagaAction> actions) {
+        return runCompensations(actions, null);
+    }
+
+    /**
+     * Runs the compensations newest first, adding each one's output to
+     * {@code output} when it isn't null, so the caller can merge what was
+     * undone into the job data (decision D4). Returns the failures.
+     */
+    public List<Exception> runCompensations(List<SagaAction> actions, Map<String, Object> output) {
         List<Exception> errors = new ArrayList<>();
         for (int i = actions.size() - 1; i >= 0; i--) {
             SagaAction action = actions.get(i);
@@ -38,7 +47,10 @@ public class SagaManager {
             }
             if (activityExecutor.hasActivity(action.getCompensation())) {
                 try {
-                    activityExecutor.executeActivity(action.getCompensation(), action.getPayload());
+                    Map<String, Object> out = activityExecutor.executeActivity(action.getCompensation(), action.getPayload());
+                    if (output != null && out != null) {
+                        output.putAll(out);
+                    }
                 } catch (Exception ex) {
                     errors.add(new RuntimeException("Compensation '" + action.getCompensation() + "' failed for step '" + action.getStepId() + "'", ex));
                 }
