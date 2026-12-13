@@ -14,7 +14,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D2 | `rule:` expressions support `and`, `or`, `==`, `!=`, `<`, `<=`, `>`, `>=`. A rule that does not parse is refused when the blueprint loads; it is never evaluated as true or false. | 005, 029 | — |
 | D3 | Live and Temporal blueprints share one condition language: `condition` (`field`/`variable`, `operator`, `value`, `then_steps`/`else_steps`), `branching_step`, `conditions` groups with `match: all` or `any`, `then`/`else`, and the Temporal engines' operator list (long names, with the short forms such as `gt` and `eq` as aliases). | 004, 015, 016, 018 | — |
 | D4 | A compensation's output is merged into the job data, so the final state shows what was undone. | 014 | — |
-| D5 | A field listed under `masking` is hidden everywhere the engine records or shows a job: the state that execute returns, the stored job's data and output, step traces, history, events, the visualizer, and the generic `/execute`, signal and error responses. Two things get the real value: activities, and the response of a declared `api:` route, which the engine passes to the host separately from the state (refined 2026-10-28, so a login route can return the token it issues). | 019, 020 | .NET, Java |
+| D5 | A field listed under `masking` is hidden everywhere the engine records or shows a job: the state that execute returns, the stored job's data and output, step traces, history, events, the visualizer, and the generic `/execute`, signal and error responses. Two things get the real value: activities, and the response of a declared `api:` route, which the engine passes to the host separately from the state (refined 2026-10-28, so a login route can return the token it issues). | 019, 020 | .NET |
 | D6 | Sending the same `job_id` again replays the stored result of the first run; the steps do not run again. | 021 | — |
 | D7 | The stored job records each async step's outcome: `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error. | 022, 023 | — |
 | D8 | An `exceptions` entry matches an error by its type name or by a case-insensitive substring of its message. | 026 | — |
@@ -39,7 +39,8 @@ conformed to all nine rules since 2026-10-26, and Go and Python since
 2026-10-28. On D14–D18 the core, Rust, Go and Python conform since
 2026-10-31, and on D19–D21 since 2026-11-01. On D22 the core, Go, Python and Java
 conform since 2026-12-11 (Java, which has no runner, by its own tests; it
-also adopted D19 then). D9 still needs documenting in the public docs. The conformance report shows
+also adopted D19 then). Java conforms to D5 since 2026-12-13 (cases 019
+and 020 by its runner). D9 still needs documenting in the public docs. The conformance report shows
 the current state.
 
 ## D24: waiting for a signal

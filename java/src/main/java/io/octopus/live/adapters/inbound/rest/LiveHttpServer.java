@@ -849,7 +849,7 @@ public class LiveHttpServer {
                 state.setMethod(method);
                 state.setDurationMs(durationMs);
                 if (engine.getStateStore() != null) {
-                    engine.getStateStore().saveState(state);
+                    engine.getStateStore().saveState(state.copyWithoutRouteOutput());
                 }
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
@@ -857,7 +857,10 @@ public class LiveHttpServer {
                 exchange.getResponseHeaders().set("X-Execution-Duration-Ms", String.format(Locale.US, "%.2f", durationMs));
 
                 int sc = ep.getStatusCode() > 0 ? ep.getStatusCode() : 200;
-                Object finalPayload = state.getOutputData() != null ? state.getOutputData() : state.getData();
+                // A declared route answers with the real output (D5); the
+                // state itself, and its raw view, are masked.
+                Object finalPayload = state.getRouteOutput() != null ? state.getRouteOutput()
+                        : (state.getOutputData() != null ? state.getOutputData() : state.getData());
                 if (ep.getOutputModel() != null && !ep.getOutputModel().isBlank()) {
                     Class<?> modelCls = engine.getModel(ep.getOutputModel());
                     if (modelCls != null) {
@@ -932,7 +935,7 @@ public class LiveHttpServer {
                     state.setMethod(method);
                     state.setDurationMs(durationMs);
                     if (engine.getStateStore() != null) {
-                        engine.getStateStore().saveState(state);
+                        engine.getStateStore().saveState(state.copyWithoutRouteOutput());
                     }
 
                     exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());

@@ -52,4 +52,21 @@ public class StepExecutionTrace {
     public void setDurationMs(double durationMs) { this.durationMs = durationMs; }
     public Integer getAttempts() { return attempts; }
     public void setAttempts(Integer attempts) { this.attempts = attempts; }
+
+    /** A copy of this trace; the payload maps are shared. */
+    public StepExecutionTrace copy() {
+        StepExecutionTrace cp = new StepExecutionTrace();
+        cp.stepId = stepId;
+        cp.activityName = activityName;
+        cp.status = status;
+        cp.isAsync = isAsync;
+        cp.inputPayload = inputPayload;
+        cp.outputPayload = outputPayload;
+        cp.errorMessage = errorMessage;
+        cp.startedAt = startedAt;
+        cp.finishedAt = finishedAt;
+        cp.durationMs = durationMs;
+        cp.attempts = attempts;
+        return cp;
+    }
 }

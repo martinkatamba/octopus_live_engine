@@ -102,7 +102,8 @@ public class CustomerAuthPortalTest {
             "POST",
             loginPayload
         );
-        String token = (String) loginState.getOutputData().get("access_token");
+        // access_token is masked in the job; the route's real output carries it.
+        String token = (String) loginState.getRouteOutput().get("access_token");
         System.out.println("  Status: " + loginState.getStatus() + " | User: " + loginState.getOutputData().get("user_id") + " | Tier: " + loginState.getOutputData().get("customer_tier"));
 
         // 2. Tagged VIP Checkout
@@ -180,8 +181,10 @@ public class CustomerAuthPortalTest {
         );
 
         assert state.getStatus() == ExecutionStatus.COMPLETED : "Expected COMPLETED status";
-        Map<String, Object> out = state.getOutputData();
+        // The route's real output: access_token is masked in the job itself.
+        Map<String, Object> out = state.getRouteOutput();
         assert out != null : "Output data should not be null";
+        assert "********".equals(state.getOutputData().get("access_token")) : "Token should be masked in the job";
         assert "usr_9988_vip".equals(out.get("user_id")) : "Expected user_id usr_9988_vip";
         assert "VIP".equals(out.get("customer_tier")) : "Expected customer_tier VIP";
         assert out.get("access_token") != null : "Token should be present";

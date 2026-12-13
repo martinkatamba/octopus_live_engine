@@ -133,8 +133,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         state.getData().put("job_id", jobId);
         state.setStartedAt(Instant.now().toString());
 
-        stateStore.saveState(state);
-        stateStore.publishEvent(jobId, new LiveEvent("workflow_started", state));
+        save(state, blueprint);
+        stateStore.publishEvent(jobId, new LiveEvent("workflow_started", snapshot(state, blueprint)));
 
         List<SagaManager.SagaAction> sagaActions = new ArrayList<>();
         List<WorkflowStep> steps = stepsToRun;
@@ -184,8 +184,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 }
 
                 state.setFinishedAt(Instant.now().toString());
-                stateStore.saveState(state);
-                stateStore.publishEvent(jobId, new LiveEvent("workflow_rolled_back", state));
+                save(state, blueprint);
+                stateStore.publishEvent(jobId, new LiveEvent("workflow_rolled_back", snapshot(state, blueprint)));
                 throw new IllegalStateException(reason);
             }
 
@@ -338,12 +338,13 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         }
         state.setFinishedAt(Instant.now().toString());
         state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
-        idempotencyManager.set(jobId, state);
-        stateStore.saveState(state);
+        ExecutionState result = returned(state, blueprint);
+        idempotencyManager.set(jobId, result);
+        save(state, blueprint);
 
-        stateStore.publishEvent(jobId, new LiveEvent("workflow_completed", state));
+        stateStore.publishEvent(jobId, new LiveEvent("workflow_completed", snapshot(state, blueprint)));
 
-        return state;
+        return result;
     }
 
     /**
@@ -465,8 +466,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         state.setFinishedAt(Instant.now().toString());
         state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
 
-        stateStore.saveState(state);
-        stateStore.publishEvent(jobId, new LiveEvent("workflow_failed", state));
+        save(state, blueprint);
+        stateStore.publishEvent(jobId, new LiveEvent("workflow_failed", snapshot(state, blueprint)));
         return new RuntimeException(ex);
     }
 
@@ -729,8 +730,14 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         state.setWorkflowName(workflowName);
         state.setStatus(ExecutionStatus.RUNNING);
         state.setStartedAt(Instant.now().toString());
-        state.setData(payload != null ? payload : new HashMap<>());
+        state.setData(payload != null ? new HashMap<>(payload) : new HashMap<>());
 
+        // Masked like every stored job (D5); a missing blueprint fails in
+        // executeSync below.
+        WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(workflowName);
+        if (blueprint != null) {
+            state = snapshot(state, blueprint);
+        }
         stateStore.saveState(state);
 
         CompletableFuture.runAsync(() -> {
@@ -829,6 +836,49 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         }
 
         return null;
+    }
+
+    /**
+     * A copy of the job for storage and events, with every field the
+     * blueprint masks hidden in its data, output and traces (decision D5).
+     * The running job keeps the real values, which activities receive.
+     */
+    private ExecutionState snapshot(ExecutionState state, WorkflowBlueprint blueprint) {
+        ExecutionState cp = state.copyWithoutRouteOutput();
+        if (blueprint == null) return cp;
+        WorkflowBlueprint.MaskConfigResult m = blueprint.allMaskFields();
+        if (m.getFields().isEmpty()) return cp;
+        cp.setData(MaskingService.maskPayload(state.getData(), m.getFields(), m.getMaskValue()));
+        if (state.getOutputData() != null) {
+            cp.setOutputData(MaskingService.maskPayload(state.getOutputData(), m.getFields(), m.getMaskValue()));
+        }
+        for (StepExecutionTrace t : cp.getTraces()) {
+            if (t == null) continue;
+            if (t.getInputPayload() != null) {
+                t.setInputPayload(MaskingService.maskPayload(t.getInputPayload(), m.getFields(), m.getMaskValue()));
+            }
+            if (t.getOutputPayload() != null) {
+                t.setOutputPayload(MaskingService.maskPayload(t.getOutputPayload(), m.getFields(), m.getMaskValue()));
+            }
+        }
+        return cp;
+    }
+
+    /**
+     * What execute hands back: masked like the stored job (D5), plus the real
+     * output in {@link ExecutionState#getRouteOutput()} for a declared route's
+     * response.
+     */
+    private ExecutionState returned(ExecutionState state, WorkflowBlueprint blueprint) {
+        ExecutionState cp = snapshot(state, blueprint);
+        if (state.getOutputData() != null) {
+            cp.setRouteOutput(new HashMap<>(state.getOutputData()));
+        }
+        return cp;
+    }
+
+    private void save(ExecutionState state, WorkflowBlueprint blueprint) {
+        stateStore.saveState(snapshot(state, blueprint));
     }
 
     private Map<String, Object> maskPayload(

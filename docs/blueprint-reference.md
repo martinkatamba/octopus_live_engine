@@ -848,7 +848,8 @@ with these differences:
   wrote nothing.
 
 **Java** runs the conformance suite but doesn't pass all of it yet (from
-2.3.0 it fails 8 cases; 2.2.0 failed 11), and reads fewer keys. It ignores:
+4.0.0 it fails 7 cases; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
+keys. It ignores:
 
 - `pivot`;
 - `input`;
@@ -860,6 +861,9 @@ Also:
 - `retry_policy` and `timeout_seconds` work from 2.3.0, as in the other
   SDKs (D17). Before 2.3.0 each activity ran once, and a step's own timeout
   was ignored.
+- Masked fields are hidden everywhere from 4.0.0 (D5). Up to 3.0.0 only the
+  step traces were masked: the stored job, history, visualizer, events and
+  the returned state had the real values.
 - `dynamic_branching` is ignored, not refused.
 - It refuses `allowed_initiator_roles` too (from 2.0.0), and `store: sqlite`,
   since it has no SQLite store.

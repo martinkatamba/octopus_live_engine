@@ -280,6 +280,35 @@ public class WorkflowBlueprint {
         return new MaskConfigResult(new ArrayList<>(fieldSet), maskVal);
     }
 
+    /**
+     * Every field masked anywhere in the blueprint: the blueprint-wide lists
+     * plus each step's own, in branches and declared routes too, with the
+     * blueprint-wide mask value. The stored job, its events and the state
+     * that execute returns are masked with these (decision D5).
+     */
+    public MaskConfigResult allMaskFields() {
+        MaskConfigResult global = getMaskConfig(null);
+        java.util.Set<String> fieldSet = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        fieldSet.addAll(global.getFields());
+        collectStepMaskFields(steps, fieldSet);
+        if (api != null) {
+            for (ApiEndpointConfig ep : api) {
+                if (ep != null) collectStepMaskFields(ep.getSteps(), fieldSet);
+            }
+        }
+        return new MaskConfigResult(new ArrayList<>(fieldSet), global.getMaskValue());
+    }
+
+    private void collectStepMaskFields(List<WorkflowStep> stepList, java.util.Set<String> fieldSet) {
+        if (stepList == null) return;
+        for (WorkflowStep step : stepList) {
+            if (step == null) continue;
+            fieldSet.addAll(getMaskConfig(step).getFields());
+            collectStepMaskFields(step.getThenSteps(), fieldSet);
+            collectStepMaskFields(step.getElseSteps(), fieldSet);
+        }
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class ApiEndpointConfig {
         private String route;

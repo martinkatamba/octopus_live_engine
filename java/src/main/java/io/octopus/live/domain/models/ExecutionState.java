@@ -1,5 +1,6 @@
 package io.octopus.live.domain.models;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,6 +39,13 @@ public class ExecutionState {
     private Integer errorCode;
     @JsonProperty("error_type")
     private String errorType;
+    /**
+     * The real (unmasked) output a declared {@code api:} route responds with
+     * (decision D5). Only the state that execute returns carries it; it is
+     * never serialized, stored or published.
+     */
+    @JsonIgnore
+    private Map<String, Object> routeOutput;
 
     public String getJobId() { return jobId; }
     public void setJobId(String jobId) { this.jobId = jobId; }
@@ -75,4 +83,39 @@ public class ExecutionState {
     public void setErrorCode(Integer errorCode) { this.errorCode = errorCode; }
     public String getErrorType() { return errorType; }
     public void setErrorType(String errorType) { this.errorType = errorType; }
+    @JsonIgnore
+    public Map<String, Object> getRouteOutput() { return routeOutput; }
+    @JsonIgnore
+    public void setRouteOutput(Map<String, Object> routeOutput) { this.routeOutput = routeOutput; }
+
+    /**
+     * A copy of this state with its own trace list and trace objects, but
+     * without the route output. The data maps are shared; callers that change
+     * them replace them instead.
+     */
+    public ExecutionState copyWithoutRouteOutput() {
+        ExecutionState cp = new ExecutionState();
+        cp.jobId = jobId;
+        cp.workflowName = workflowName;
+        cp.status = status;
+        cp.route = route;
+        cp.method = method;
+        cp.currentStepId = currentStepId;
+        cp.currentIndex = currentIndex;
+        cp.totalSteps = totalSteps;
+        cp.data = data;
+        cp.outputData = outputData;
+        cp.traces = new ArrayList<>(traces != null ? traces.size() : 0);
+        if (traces != null) {
+            for (StepExecutionTrace t : traces) cp.traces.add(t != null ? t.copy() : null);
+        }
+        cp.startedAt = startedAt;
+        cp.finishedAt = finishedAt;
+        cp.clientHost = clientHost;
+        cp.durationMs = durationMs;
+        cp.error = error;
+        cp.errorCode = errorCode;
+        cp.errorType = errorType;
+        return cp;
+    }
 }
