@@ -44,8 +44,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 37/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 4
+  - [ ] Java: 38/41 (its runner, 2026-12-13; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The 3
         failing cases, by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
@@ -92,7 +92,12 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           declared route answers with. Up to 3.0.0 only traces were masked.
           `MaskingTest` covers it, over HTTP too; the auth portal example
           reads its token from `getRouteOutput()`.
-        - `exceptions` entries don't match base types (031; documented).
+        - [x] `exceptions` base types (031, D14): fixed for 4.0.0
+          (prepared 2026-12-13). An entry matches the simple name of the
+          error's class or any superclass below `Throwable`, and of each
+          cause it wraps (a failed loop item's error); D8's substring
+          matching still applies to the error's own type and message, not
+          to its bases. `ExceptionMatchingTest` covers it.
         - [x] Job IDs (033, D16): fixed for 4.0.0 (prepared 2026-12-13).
           `JobIds.newJobId()` gives `job_` and a version 4 UUID everywhere
           Java made one: the engine (32 hex digits before), the HTTP
