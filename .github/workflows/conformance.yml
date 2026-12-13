@@ -1,8 +1,7 @@
 # The conformance suite (core/conformance): every case on the Go, Rust,
 # Python and Java live engines, on the .NET SDK (on the core), and on
 # octopus-core, checked against the documented behaviour. Fails on any case
-# an engine gets wrong, except on Java, which is reported only until it
-# conforms.
+# any engine gets wrong.
 name: conformance
 
 on:

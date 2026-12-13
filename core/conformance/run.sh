@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs every conformance case on the Go, Rust, Python and Java live engines,
 # on the .NET SDK (which runs on the core), and on octopus-core directly, and
-# writes results/report.md. Pass --strict to exit non-zero on any failure. The
-# Java engine is reported but not gated until it conforms. MVN picks the Maven
-# to build the Java SDK with (default: mvn).
+# writes results/report.md. Pass --strict to exit non-zero on any failure, on
+# any engine (Java too, since it conforms from 2026-12-13). MVN picks the
+# Maven to build the Java SDK with (default: mvn).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 results="$here/results"
@@ -31,4 +31,4 @@ javac -d "$java_out" -cp "$java_cp" "$here/runners/java/Runner.java" >> "$result
 java -cp "$java_out:$java_cp" Runner "$here/cases" > "$results/java.json" 2> "$results/java.stderr"
 
 python3 "$here/check.py" "$results/go.json" "$results/rust.json" "$results/python.json" "$results/dotnet-core.json" "$results/java.json" "$results/core.json" \
-  --report "$results/report.md" --report-only java "$@"
+  --report "$results/report.md" "$@"
