@@ -1242,14 +1242,21 @@ public class LiveHttpServer {
             if (jobId == null || jobId.isBlank()) {
                 jobId = exchange.getRequestHeaders().getFirst("X-Correlation-ID");
             }
-            if ((jobId == null || jobId.isBlank()) && ctx != null && ctx.getCorrelationId() != null) {
-                jobId = ctx.getCorrelationId();
-            }
             if ((jobId == null || jobId.isBlank()) && payload != null && payload.get("job_id") != null) {
                 jobId = payload.get("job_id").toString();
             }
+            // A correlation ID from a custom header, or the one the
+            // CorrelationIdMiddleware generated (a job ID too, D16).
+            if ((jobId == null || jobId.isBlank()) && ctx != null && ctx.getCorrelationId() != null) {
+                jobId = ctx.getCorrelationId();
+            }
             if (jobId == null || jobId.isBlank()) {
-                jobId = "job_" + UUID.randomUUID().toString().replace("-", "");
+                jobId = io.octopus.live.domain.services.JobIds.newJobId();
+            }
+            if (ctx != null) {
+                // The post-middlewares re-apply these headers; a correlation
+                // ID set earlier must not replace the job's ID.
+                ctx.getResponseHeaders().put("X-Job-ID", jobId);
             }
             return jobId;
         }

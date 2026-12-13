@@ -41,6 +41,14 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   return the token it issues. A Java caller of `executeEndpointSync` that read
   such a field from `getOutputData()` now gets `********` there and must read
   `getRouteOutput()` instead. It's never stored or serialized.
+- **Generated job IDs are `job_` and a UUID**, such as
+  `job_3f2b8c1e-4d5a-4e6f-9a7b-1c2d3e4f5a6b`, as in the other SDKs (decision
+  D16). Up to 3.0.0 they were `job_` and 32 hex digits, and over HTTP with
+  `CorrelationIdMiddleware` they were `req_<milliseconds>_<6 hex digits>`.
+  Treat job IDs as opaque strings.
+- **A `job_id` in the request body is used with `CorrelationIdMiddleware`
+  too.** Up to 3.0.0 the middleware's generated ID replaced it. The
+  `X-Job-ID` response header is always the job's ID.
 
 ### Upgrading to 3.0.0
 
