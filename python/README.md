@@ -22,9 +22,11 @@ installs this one. The import is `octopus_live` under either name.
   `job_id`), as blueprint-reference says and the other SDKs do. Up to 3.0.0
   the SDK dropped `input` when the blueprint loaded, so the step got all the
   job's data. On the Python engine (`engine="python"`), a step without
-  `input` also got the masked fields; now, as on the core, it gets all the
-  data except them. An activity that needs a field it no longer gets: list
-  it in the step's `input`. A masked field listed there is sent.
+  `input` also got the masked fields; now it gets all the data except them,
+  and a masked field deeper in the data (`profile.password`) arrives masked,
+  on both engines (decision D25). An activity that needs a field it no
+  longer gets: list it in the step's `input`. A field listed there is sent
+  as it is, masked or not.
 - **A job started over HTTP without a `job_id`** gets `job_` and a random
   UUID (decision D16), as the engine and the other SDKs make them. Up to
   3.0.0 it was `job_<milliseconds>_<8 hex digits>`. Job IDs are opaque:

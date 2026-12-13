@@ -1,5 +1,6 @@
 """What a background (`async: true`) step gets: only its `input` fields
-(plus `job_id`), else all the data except masked fields. Both engines."""
+(plus `job_id`), else all the data except masked fields, which are masked
+deeper in the data (D25). Both engines."""
 
 import asyncio
 import threading
@@ -22,7 +23,7 @@ steps:
   - id: step_input
     activity: CaptureInput
     async: true
-    input: [name, password]
+    input: [name, password, profile]
 """
 
 ENGINES = ["python", pytest.param("core", marks=pytest.mark.skipif(
@@ -54,7 +55,7 @@ def _engine(mode, tmp_path):
 def test_input_is_read_from_the_blueprint(tmp_path):
     e, _, _ = _engine("python", tmp_path)
     steps = {s.id: s for s in e.get_blueprint("async_payload").steps}
-    assert steps["step_input"].input == ["name", "password"]
+    assert steps["step_input"].input == ["name", "password", "profile"]
     assert steps["step_all"].input == []
 
 
@@ -69,6 +70,7 @@ def test_background_steps_get_input_or_unmasked_data(mode, tmp_path):
             "password": "pw1",
             "_injected_password": "pw2",
             "city": "Kampala",
+            "profile": {"password": "s3cret", "city": "Kampala"},
         })
         for _ in range(100):
             if done.is_set():
@@ -85,10 +87,16 @@ def test_background_steps_get_input_or_unmasked_data(mode, tmp_path):
     assert seen["all"]["job_id"] == f"job_async_payload_{mode}"
     assert "password" not in seen["all"]
     assert "_injected_password" not in seen["all"]
+    assert seen["all"]["profile"] == {"password": "********", "city": "Kampala"}
 
     # With input: only those fields plus job_id. A masked field listed in
     # input is sent: listing it is the opt-in.
-    assert seen["input"] == {"name": "Ada", "password": "pw1", "job_id": f"job_async_payload_{mode}"}
+    assert seen["input"] == {
+        "name": "Ada",
+        "password": "pw1",
+        "profile": {"password": "s3cret", "city": "Kampala"},
+        "job_id": f"job_async_payload_{mode}",
+    }
 
     # The traces record what was sent, masked.
     traces = {t.step_id: t for t in state.traces}

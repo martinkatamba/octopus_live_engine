@@ -442,7 +442,7 @@ of attempts.
 | Key | Type | Meaning |
 |---|---|---|
 | `async` | bool | Run the activity in the background; the job doesn't wait for it. In hybrid mode it goes to Temporal. The stored job records `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error (D7). Alias: `is_async`. |
-| `input` | list | The only data fields (plus `job_id`) a background step gets. Without it, the step gets all the data except [masked](#masking) fields. On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
+| `input` | list | The only data fields (plus `job_id`) a background step gets, as they are. Without it, the step gets all the data except [masked](#masking) fields, and a masked field deeper in the data is masked (D25). On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
 | `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. Waits in the core, Go and Rust; refused by Python and Java from 3.0.0; .NET pauses but can't send the signal yet (D24). |
 | `timeout_seconds` | number | On an `await_signal` step: how long to wait. When it passes, the job resumes with `signal.timed_out: true`. |
 
