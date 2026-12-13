@@ -949,6 +949,24 @@ Done so far is in done.md.
       with a 400); the visualizer answers. The conformance runner, built
       against the published jar, gives 33/41 with the same 8 failures
       (006, 007 and 034 pass).
+- [ ] Publish `octopus-live-wire` 3.0.0 (prepared 2026-12-13). Since 2.3.0,
+      `java/` changed only in #87:
+      - Breaking: `await_signal` and `human_step` are refused when the
+        blueprint loads, wherever the step is, naming D24. Up to 2.3.0
+        Java ignored them, so the job didn't wait and the steps after the
+        wait ran without the signal. The README's "Upgrading to 3.0.0"
+        gives the workaround: end the workflow where it would wait, and
+        start a second one when the signal arrives.
+      - Major, as for Python 3.0.0 and Java 2.0.0's refused keys.
+      - `RetriesTimeoutsTest`'s backoff test no longer sets upper bounds
+        on sleeps (tests only).
+      `BlueprintRulesTest` covers the refusal; the conformance runner
+      still gives 33/41. The install snippets, both examples and the root
+      README say 3.0.0.
+
+      Published as before: `java` with `publish` (module `java`), the
+      `maven` deployment, then *Publish* at central.sonatype.com. The old
+      name stays at 1.0.1.
 
 ## Phase 6: Go, decide
 
