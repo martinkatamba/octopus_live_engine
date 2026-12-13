@@ -437,18 +437,20 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         if isinstance(self.pipeline_manager, CorePipelineManager):
             return await self.pipeline_manager.initiate_async(bp, payload)
 
-        job_id = payload.get("job_id") or new_job_id()
+        # As in the core: the run uses the job ID returned here, and the job
+        # is stored and returned masked (decision D5).
+        data = dict(payload)
+        data["job_id"] = data.get("job_id") or new_job_id()
         initial_state = ExecutionState(
-            job_id=job_id,
+            job_id=data["job_id"],
             workflow_name=workflow_name,
             status=ExecutionStatus.RUNNING,
-            data=dict(payload)
+            data=data
         )
-        await self.state_store.save_state(initial_state)
-
-        # Spawn in background task
-        asyncio.create_task(self.pipeline_manager.execute(bp, payload))
-        return initial_state
+        pm = self.pipeline_manager
+        await pm._save(initial_state, bp)
+        pm._spawn(pm.execute(bp, dict(data)))
+        return pm._snapshot(initial_state, bp)
 
     async def get_execution_state(self, job_id: str) -> Optional[ExecutionState]:
         if self.durable_store:

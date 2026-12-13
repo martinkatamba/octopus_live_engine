@@ -29,6 +29,10 @@ installs this one. The import is `octopus_live` under either name.
   UUID (decision D16), as the engine and the other SDKs make them. Up to
   3.0.0 it was `job_<milliseconds>_<8 hex digits>`. Job IDs are opaque:
   don't parse them. A `job_id` you send is still used.
+- **`initiate_async` on the Python engine** (`engine="python"`) without a
+  `job_id` runs the job under the ID it returns. Up to 3.0.0 the run made an
+  ID of its own, so the returned job stayed `RUNNING`. The job it returns,
+  and stores before the run starts, is now masked like every other.
 
 ### Upgrading to 3.0.0
 
