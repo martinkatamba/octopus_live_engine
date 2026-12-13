@@ -25,6 +25,10 @@ installs this one. The import is `octopus_live` under either name.
   `input` also got the masked fields; now, as on the core, it gets all the
   data except them. An activity that needs a field it no longer gets: list
   it in the step's `input`. A masked field listed there is sent.
+- **A job started over HTTP without a `job_id`** gets `job_` and a random
+  UUID (decision D16), as the engine and the other SDKs make them. Up to
+  3.0.0 it was `job_<milliseconds>_<8 hex digits>`. Job IDs are opaque:
+  don't parse them. A `job_id` you send is still used.
 
 ### Upgrading to 3.0.0
 

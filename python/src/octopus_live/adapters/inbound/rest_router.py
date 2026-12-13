@@ -3,7 +3,6 @@ import hmac
 import json
 import logging
 import time
-import uuid
 
 logger = logging.getLogger(__name__)
 from typing import Any, Dict, List, Optional, Type
@@ -13,6 +12,7 @@ from pydantic import BaseModel
 
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
+from ...domain.services.job_ids import new_job_id
 from .tooling_access import ToolingGuard
 from .visualizer_html import VisualizerHtmlRenderer
 
@@ -46,7 +46,7 @@ def create_live_router(
         if not job_id:
             job_id = request.query_params.get("job_id")
         if not job_id:
-            job_id = f"job_{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}"
+            job_id = new_job_id()
         return str(job_id)
 
     def extract_client_host(request: Request) -> str:

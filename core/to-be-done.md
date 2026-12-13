@@ -200,10 +200,13 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             Rust and Python load it. Java does from 4.0.0. Fixed for the
             next .NET release (2026-12-13): `MiddlewaresYamlConverter` reads a bare name
             as `name:` with the defaults; `BareMiddlewareNameTests`.
-      - [ ] Python (both engines) and .NET: a job started over HTTP without
+      - [x] Python (both engines) and .NET: a job started over HTTP without
             a `job_id` gets `job_<millis>_<hex>`, not D16's `job_` and a v4
             UUID. The HTTP layer makes the ID, so case 033 still passes. Go
-            and Rust follow D16 over HTTP too. Java does from 4.0.0.
+            and Rust follow D16 over HTTP too. Java does from 4.0.0. Fixed
+            for the next Python and .NET releases (2026-12-13): Python's
+            `new_job_id()` and .NET's `JobIds.NewJobId()`, also for .NET's
+            middleware audit activities; `test_job_ids.py`, `JobIdTests`.
       - [x] Python (both engines): a step's `input` is dropped at load
             (`WorkflowStep` has no such field), so a background step gets
             all the job's data. Fixed for the next Python release
