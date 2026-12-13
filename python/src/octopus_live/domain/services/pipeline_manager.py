@@ -533,19 +533,21 @@ class PipelineManager:
     def _async_payload(step: WorkflowStep, data: Dict[str, Any], blueprint: Optional[WorkflowBlueprint]) -> Dict[str, Any]:
         """What a background step gets, as in the core: only the fields in
         its `input` (plus `job_id`), else all the data except the fields
-        masked anywhere in the blueprint, also as `_injected_<field>`."""
+        masked anywhere in the blueprint, also as `_injected_<field>`; such a
+        field deeper in the data is masked (D25)."""
         if step.input:
             out = {k: data[k] for k in step.input if k in data}
             if "job_id" in data:
                 out["job_id"] = data["job_id"]
             return out
-        sensitive = {f.lower() for f in blueprint.all_mask_fields()[0]} if blueprint else set()
+        fields, mask_value = blueprint.all_mask_fields() if blueprint else ([], "********")
+        sensitive = {f.lower() for f in fields}
         out = {}
         for k, v in data.items():
             stripped = k[len("_injected_"):] if k.startswith("_injected_") else k
             if k.lower() not in sensitive and stripped.lower() not in sensitive:
                 out[k] = v
-        return out
+        return mask_payload(out, fields, mask_value) if fields else out
 
     async def _dispatch_async_activity(self, step: WorkflowStep, state: ExecutionState, blueprint: Optional[WorkflowBlueprint] = None) -> None:
         activity_name = step.activity

@@ -1079,7 +1079,7 @@ func (p *PipelineManager) onAsyncDone(jobID, stepID, activity string, result map
 
 // asyncPayload is what an async step receives (and a durable dispatcher
 // stores): only the keys in step.Input when set, otherwise everything except
-// fields declared sensitive.
+// fields declared sensitive, which are masked deeper in the data (D25).
 func (p *PipelineManager) asyncPayload(step *models.WorkflowStep, data map[string]interface{}, bp *models.WorkflowBlueprint) map[string]interface{} {
 	out := make(map[string]interface{})
 	if len(step.Input) > 0 {
@@ -1093,7 +1093,7 @@ func (p *PipelineManager) asyncPayload(step *models.WorkflowStep, data map[strin
 		}
 		return out
 	}
-	fields, _ := bp.AllMaskFields()
+	fields, maskValue := bp.AllMaskFields()
 	sensitive := make(map[string]bool, len(fields))
 	for _, f := range fields {
 		sensitive[strings.ToLower(f)] = true
@@ -1103,7 +1103,10 @@ func (p *PipelineManager) asyncPayload(step *models.WorkflowStep, data map[strin
 			out[k] = v
 		}
 	}
-	return out
+	if len(fields) == 0 {
+		return out
+	}
+	return MaskPayload(out, fields, maskValue)
 }
 
 // NewJobID returns an unguessable execution id.

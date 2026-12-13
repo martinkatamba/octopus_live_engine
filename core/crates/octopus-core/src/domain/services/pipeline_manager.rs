@@ -1203,9 +1203,9 @@ impl PipelineManager {
             }
             return out;
         }
-        let (fields, _) = bp.all_mask_fields();
+        let (fields, mask_value) = bp.all_mask_fields();
         let sensitive: std::collections::HashSet<String> =
-            fields.into_iter().map(|f| f.to_lowercase()).collect();
+            fields.iter().map(|f| f.to_lowercase()).collect();
         for (k, v) in data {
             let k_lower = k.to_lowercase();
             let stripped = k.strip_prefix("_injected_").unwrap_or(k).to_lowercase();
@@ -1213,7 +1213,12 @@ impl PipelineManager {
                 out.insert(k.clone(), v.clone());
             }
         }
-        out
+        // A masked field deeper in the data is masked, not sent (D25).
+        if fields.is_empty() {
+            out
+        } else {
+            mask_payload(&out, &fields, &mask_value)
+        }
     }
 
     fn suspend(

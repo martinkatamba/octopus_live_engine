@@ -221,12 +221,15 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             (2026-12-13), as in the core. Fixing it found that the job it
             returned, and stored until the run's first save, wasn't masked
             (`password` came back as sent); it is now. `test_initiate.py`.
-      - [ ] Decide, then align: a masked field nested in the data
+      - [x] Decide, then align: a masked field nested in the data
             (`profile.password`) reaches a background step in the core
             (Rust, .NET, Python on the core), Go and Python. Java 4.0.0
             masks it. blueprint-reference says such a step gets "all the
             data except masked fields", and masking applies "at any depth",
-            which reads like Java's behaviour.
+            which reads like Java's behaviour. Decided 2026-12-13: mask it
+            (D25). The core, Go and the Python engine do from their next
+            releases; tests in each (`async_payload_test.rs`,
+            `async_payload_test.go`, `test_async_payload.py`).
       - [ ] Decide, then align: a job started by `POST /initiate` has an
             empty `route` and `method` in the core, Go and Python. Java
             4.0.0 records them, as a declared route's job does everywhere.
