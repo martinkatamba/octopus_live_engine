@@ -44,9 +44,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 40/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The
-        failing case, and the ones fixed, by cause:
+  - [ ] Java: 41/41 (its runner, 2026-12-13, with #93–#97 and the
+        visualizer fix). Still reported, not gated, with
+        `check.py --report-only java`: gate it next. The cases that failed,
+        by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
           Go's: `retry_policy` (`max_attempts`, `initial_interval_ms`,
@@ -121,8 +122,12 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           (`- CorrelationIdMiddleware`), which blueprint-reference shows;
           the blueprint is skipped at load. Use `- name: ...` (found
           2026-12-13).
-        - The visualizer, with nothing named, draws the top-level steps,
-          not the first declared route (035, D18).
+        - [x] Visualizer default route (035, D18): fixed for 4.0.0
+          (prepared 2026-12-13). With no job, route or method named,
+          `VisualizerService` draws the first declared route that has
+          steps; with none, the top-level steps. A named job that ran the
+          top-level steps is still drawn with them.
+          `VisualizerDefaultRouteTest` covers it.
 - [x] Python's `relational_store.py` and the core's relational store add
       the columns a database created before them lacks (2026-11-26, see
       done.md).

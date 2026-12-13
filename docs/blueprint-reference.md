@@ -847,9 +847,8 @@ with these differences:
 - `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
   wrote nothing.
 
-**Java** runs the conformance suite but doesn't pass all of it yet (from
-4.0.0 it fails 1 case; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
-keys. It ignores:
+**Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
+2.2.0 failed 11), but reads fewer keys. It ignores:
 
 - `pivot` up to 3.0.0 (it works from 4.0.0);
 - `input`;
@@ -861,6 +860,8 @@ Also:
 - `retry_policy` and `timeout_seconds` work from 2.3.0, as in the other
   SDKs (D17). Before 2.3.0 each activity ran once, and a step's own timeout
   was ignored.
+- With no job or route named, the visualizer draws the first declared route
+  that has steps from 4.0.0 (D18); up to 3.0.0 it drew the top-level steps.
 - A compensation's output is merged into the job data from 4.0.0 (D4), with
   `compensation_mode: sync`. Up to 3.0.0 it was dropped.
 - An `exceptions` entry matches an error's base classes from 4.0.0 (D14).

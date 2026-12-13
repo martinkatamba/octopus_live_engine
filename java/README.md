@@ -61,6 +61,10 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   the final state shows what was undone. With `compensation_mode: async` the
   compensations run after the job has returned, and their output isn't
   merged, as in the other SDKs.
+- **The visualizer opens on the first declared route** (decision D18). With no
+  job or route named, a blueprint with both top-level `steps` and `api:`
+  routes is now drawn with its first route that has steps; up to 3.0.0 it
+  showed the top-level steps. Name the route, or open a job, to see others.
 - **An `exceptions` entry also matches subclasses** of the type it names
   (decision D14): `exception: PaymentError` now catches a `CardDeclined`
   that extends `PaymentError`, and a failed loop item's error is matched by
