@@ -83,9 +83,13 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           `job_id` also ran the job under an ID of its own, so the
           returned one stayed `RUNNING`; the run now uses the returned ID.
           `InitiateTest` covers both.
-        - An async step gets all the job's data; blueprint-reference says
-          it gets everything except masked fields, or only its `input`
-          keys (Java ignores `input`; found 2026-12-13).
+        - [x] An async step got all the job's data, masked fields
+          included, and `input` was ignored (found 2026-12-13; fixed for
+          4.0.0). A port of Go's `asyncPayload`: with `input`, only those
+          fields plus `job_id`; without it, everything but the fields
+          masked anywhere in the blueprint (also as `_injected_<field>`).
+          Java also masks such fields deeper in the data, which Go passes
+          through. `AsyncPayloadTest` covers it.
         - [x] Sagas (014, D4; 028, D9): fixed for 4.0.0 (prepared
           2026-12-13). Ports of Go's: `SagaManager.runCompensations`
           collects the compensations' output, which the sync paths (a

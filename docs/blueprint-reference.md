@@ -850,8 +850,8 @@ with these differences:
 **Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
 2.2.0 failed 11), but reads fewer keys. It ignores:
 
-- `pivot` up to 3.0.0 (it works from 4.0.0);
-- `input`;
+- `pivot` and `input` up to 3.0.0 (both work from 4.0.0; before, an async
+  step got all the job's data, masked fields included);
 - `settle`, `rollback` and `trigger_compensation` (use `terminate` and
   `compensate`).
 
