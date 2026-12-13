@@ -849,7 +849,7 @@ public class LiveHttpServer {
                 state.setMethod(method);
                 state.setDurationMs(durationMs);
                 if (engine.getStateStore() != null) {
-                    engine.getStateStore().saveState(state.copyWithoutRouteOutput());
+                    engine.saveExecutionState(state);
                 }
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
@@ -935,7 +935,7 @@ public class LiveHttpServer {
                     state.setMethod(method);
                     state.setDurationMs(durationMs);
                     if (engine.getStateStore() != null) {
-                        engine.getStateStore().saveState(state.copyWithoutRouteOutput());
+                        engine.saveExecutionState(state);
                     }
 
                     exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
@@ -1220,7 +1220,7 @@ public class LiveHttpServer {
                 failedState.setErrorCode(sc);
 
                 if (engine.getStateStore() != null) {
-                    engine.getStateStore().saveState(failedState);
+                    engine.saveExecutionState(failedState);
                 }
             }
 

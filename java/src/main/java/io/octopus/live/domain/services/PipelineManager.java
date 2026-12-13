@@ -43,6 +43,14 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     private final SagaManager sagaManager;
     private final IdempotencyManager idempotencyManager;
 
+    /** Async outcomes by "jobId|stepId", oldest first; at most MAX_ASYNC_OUTCOMES. */
+    private final LinkedHashMap<String, AsyncOutcome> asyncOutcomes = new LinkedHashMap<>();
+    private static final int MAX_ASYNC_OUTCOMES = 2000;
+    /** Serializes saves, so a finished async step and the running job don't overwrite each other. */
+    private final Object saveLock = new Object();
+
+    private record AsyncOutcome(Map<String, Object> result, String error, String at) {}
+
     public PipelineManager(
             IBlueprintRepository blueprintRepo,
             IActivityExecutor activityExecutor,
@@ -64,6 +72,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         this.conditionEvaluator = new ConditionEvaluator();
         this.sagaManager = new SagaManager(activityExecutor);
         this.idempotencyManager = new IdempotencyManager();
+        this.asyncDispatcher.setCompletionHook(this::onAsyncDone);
     }
 
     @Override
@@ -844,6 +853,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      */
     private ExecutionState snapshot(ExecutionState state, WorkflowBlueprint blueprint) {
         ExecutionState cp = state.copyWithoutRouteOutput();
+        applyAsyncOutcomes(cp);
         if (blueprint == null) return cp;
         WorkflowBlueprint.MaskConfigResult m = blueprint.allMaskFields();
         if (m.getFields().isEmpty()) return cp;
@@ -877,7 +887,83 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     }
 
     private void save(ExecutionState state, WorkflowBlueprint blueprint) {
-        stateStore.saveState(snapshot(state, blueprint));
+        synchronized (saveLock) {
+            stateStore.saveState(snapshot(state, blueprint));
+        }
+    }
+
+    /**
+     * Saves a job the host changed after the run (the HTTP server adds the
+     * route, method and client), keeping any async outcome that arrived since
+     * the job was returned. The state is saved as given otherwise; it must
+     * already be masked, as the state execute returns is.
+     */
+    public void saveExecutionState(ExecutionState state) {
+        if (state == null) return;
+        synchronized (saveLock) {
+            ExecutionState cp = state.copyWithoutRouteOutput();
+            applyAsyncOutcomes(cp);
+            stateStore.saveState(cp);
+        }
+    }
+
+    /**
+     * Marks each {@code ASYNC_DISPATCHED} trace whose outcome is known as
+     * {@code ASYNC_COMPLETED} with its output, or {@code ASYNC_FAILED} with
+     * its error (decision D7). {@code st}'s traces must be its own copies.
+     */
+    private void applyAsyncOutcomes(ExecutionState st) {
+        if (st.getTraces() == null || st.getJobId() == null) return;
+        synchronized (asyncOutcomes) {
+            if (asyncOutcomes.isEmpty()) return;
+            for (StepExecutionTrace t : st.getTraces()) {
+                if (t == null || !"ASYNC_DISPATCHED".equals(t.getStatus())) continue;
+                AsyncOutcome o = asyncOutcomes.get(st.getJobId() + "|" + t.getStepId());
+                if (o == null) continue;
+                t.setFinishedAt(o.at());
+                if (o.error() != null) {
+                    t.setStatus("ASYNC_FAILED");
+                    t.setErrorMessage(o.error());
+                } else {
+                    t.setStatus("ASYNC_COMPLETED");
+                    t.setOutputPayload(o.result() != null ? new HashMap<>(o.result()) : new HashMap<>());
+                }
+            }
+        }
+    }
+
+    /**
+     * The dispatcher's completion hook: records an async step's outcome, then
+     * updates the stored job so it shows {@code ASYNC_COMPLETED} or
+     * {@code ASYNC_FAILED} instead of {@code ASYNC_DISPATCHED} forever. If the
+     * job is still running, its next save applies the outcome too.
+     */
+    void onAsyncDone(String jobId, String stepId, Map<String, Object> result, Throwable error) {
+        if (jobId == null || stepId == null) return;
+        String message = null;
+        if (error != null) {
+            Throwable cause = error;
+            while ((cause instanceof java.util.concurrent.CompletionException
+                    || cause instanceof java.util.concurrent.ExecutionException)
+                    && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+            message = cause.getMessage() != null ? cause.getMessage() : cause.toString();
+        }
+        synchronized (asyncOutcomes) {
+            asyncOutcomes.remove(jobId + "|" + stepId);
+            asyncOutcomes.put(jobId + "|" + stepId, new AsyncOutcome(
+                result != null ? new HashMap<>(result) : null, message, Instant.now().toString()));
+            while (asyncOutcomes.size() > MAX_ASYNC_OUTCOMES) {
+                asyncOutcomes.remove(asyncOutcomes.keySet().iterator().next());
+            }
+        }
+        synchronized (saveLock) {
+            ExecutionState stored = stateStore.getState(jobId);
+            if (stored == null) return; // the running job applies it on its next save
+            WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(stored.getWorkflowName());
+            stateStore.saveState(snapshot(stored, blueprint));
+        }
     }
 
     private Map<String, Object> maskPayload(

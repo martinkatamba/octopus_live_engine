@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 public class InMemoryAsyncActivityDispatcher implements IAsyncActivityDispatcher {
 
     private final ExecutorService executor;
+    private volatile CompletionHook completionHook;
 
     public InMemoryAsyncActivityDispatcher() {
         this.executor = Executors.newCachedThreadPool(r -> {
@@ -43,12 +44,28 @@ public class InMemoryAsyncActivityDispatcher implements IAsyncActivityDispatcher
 
         Map<String, Object> payloadCopy = payload != null ? new HashMap<>(payload) : new HashMap<>();
         CompletableFuture.runAsync(() -> {
+            Map<String, Object> result = null;
+            Throwable error = null;
             try {
-                localExecutor.executeActivity(activityName, payloadCopy);
+                result = localExecutor.executeActivity(activityName, payloadCopy);
             } catch (Exception ex) {
+                error = ex;
                 System.err.println("⚡ [InMemoryAsyncDispatcher] Background activity '" + activityName + "' (job=" + jobId + ", step=" + stepId + ") failed: " + ex.getMessage());
             }
+            CompletionHook hook = completionHook;
+            if (hook != null) {
+                try {
+                    hook.onDone(jobId, stepId, result, error);
+                } catch (Exception hookEx) {
+                    System.err.println("⚡ [InMemoryAsyncDispatcher] Recording the outcome of '" + activityName + "' (job=" + jobId + ") failed: " + hookEx.getMessage());
+                }
+            }
         }, executor);
+    }
+
+    @Override
+    public void setCompletionHook(CompletionHook hook) {
+        this.completionHook = hook;
     }
 
     @Override

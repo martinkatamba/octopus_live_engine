@@ -39,6 +39,7 @@ public class TemporalAsyncActivityDispatcher implements IAsyncActivityDispatcher
     private final double retryBackoffCoefficient;
 
     private final ScheduledExecutorService fallbackPool;
+    private volatile CompletionHook completionHook;
     private final List<Map<String, Object>> dispatchedTasksHistory = new CopyOnWriteArrayList<>();
     private final Set<String> registeredActivities = ConcurrentHashMap.newKeySet();
 
@@ -191,7 +192,41 @@ public class TemporalAsyncActivityDispatcher implements IAsyncActivityDispatcher
         // If worker is not started or SDK dispatch failed, fallback to local pool execution
         if (!workerStarted || !dispatchedViaSdk) {
             executeWithRetryFallback(activityName, payloadCopy, jobId, stepId, localExecutor, taskRecord, 0, retryInitialIntervalMs);
+        } else if (completionHook != null) {
+            // Only the Temporal workflow runs it: report its result.
+            try {
+                IOctopusWorkflow stub = workflowClient.newWorkflowStub(IOctopusWorkflow.class, temporalWorkflowId);
+                io.temporal.client.WorkflowStub.fromTyped(stub).getResultAsync(Map.class)
+                    .whenComplete((result, error) -> {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> out = (Map<String, Object>) result;
+                        notifyDone(jobId, stepId, out, error != null ? rootCause(error) : null);
+                    });
+            } catch (Exception ex) {
+                logger.warning("⚠️ [TEMPORAL DISPATCH] Can't follow '" + temporalWorkflowId + "' for its outcome: " + ex.getMessage());
+            }
         }
+    }
+
+    @Override
+    public void setCompletionHook(CompletionHook hook) {
+        this.completionHook = hook;
+    }
+
+    private void notifyDone(String jobId, String stepId, Map<String, Object> result, Throwable error) {
+        CompletionHook hook = completionHook;
+        if (hook == null) return;
+        try {
+            hook.onDone(jobId, stepId, result, error);
+        } catch (Exception ex) {
+            logger.warning("⚠️ [TEMPORAL DISPATCH] Recording the outcome of job " + jobId + ", step " + stepId + " failed: " + ex.getMessage());
+        }
+    }
+
+    private static Throwable rootCause(Throwable t) {
+        Throwable c = t;
+        while (c.getCause() != null && c.getCause() != c) c = c.getCause();
+        return c;
     }
 
     private void executeWithRetryFallback(
@@ -215,6 +250,7 @@ public class TemporalAsyncActivityDispatcher implements IAsyncActivityDispatcher
                         taskRecord.put("result", result);
                     }
                     logger.info("✅ [FALLBACK WORKER] Activity '" + activityName + "' completed durably (attempt " + (attempt + 1) + ")");
+                    notifyDone(jobId, stepId, result, null);
                 }
             } catch (Exception ex) {
                 int nextAttempt = attempt + 1;
@@ -228,6 +264,7 @@ public class TemporalAsyncActivityDispatcher implements IAsyncActivityDispatcher
                     taskRecord.put("error", ex.getMessage());
                     taskRecord.put("failed_at", Instant.now().toString());
                     logger.severe("❌ [FALLBACK WORKER] Activity '" + activityName + "' exhausted all " + maxRetries + " retries: " + ex.getMessage());
+                    notifyDone(jobId, stepId, null, ex);
                 }
             }
         }, delayMs, TimeUnit.MILLISECONDS);

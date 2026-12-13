@@ -46,6 +46,13 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   D16). Up to 3.0.0 they were `job_` and 32 hex digits, and over HTTP with
   `CorrelationIdMiddleware` they were `req_<milliseconds>_<6 hex digits>`.
   Treat job IDs as opaque strings.
+- **Async steps record their outcome** (decision D7). The stored job now
+  shows an `async: true` step as `ASYNC_COMPLETED` with its output, or
+  `ASYNC_FAILED` with its error, once it finishes; up to 3.0.0 it stayed
+  `ASYNC_DISPATCHED`. A failed async step still doesn't fail the job. A
+  custom `IAsyncActivityDispatcher` reports outcomes by implementing
+  `setCompletionHook` and calling the hook; one that doesn't leaves its steps
+  `ASYNC_DISPATCHED`, as before.
 - **A `job_id` in the request body is used with `CorrelationIdMiddleware`
   too.** Up to 3.0.0 the middleware's generated ID replaced it. The
   `X-Job-ID` response header is always the job's ID.

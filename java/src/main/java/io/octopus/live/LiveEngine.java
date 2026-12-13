@@ -226,6 +226,14 @@ public class LiveEngine {
         return pipelineManager.initiateAsync(workflowName, payload);
     }
 
+    /**
+     * Saves a job after the host changed it, keeping async outcomes that
+     * arrived since it was returned (decision D7).
+     */
+    public void saveExecutionState(ExecutionState state) {
+        pipelineManager.saveExecutionState(state);
+    }
+
     public ILiveWorkflowUseCase getWorkflowUseCase() {
         return pipelineManager;
     }
