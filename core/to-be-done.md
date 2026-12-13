@@ -44,10 +44,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 41/41 (its runner, 2026-12-13, with #93–#97 and the
-        visualizer fix). Still reported, not gated, with
-        `check.py --report-only java`: gate it next. The cases that failed,
-        by cause:
+  - [x] Java: 41/41 (its runner, 2026-12-13, with #93–#98), and gated:
+        `run.sh` no longer passes `--report-only java`, so the
+        `conformance` workflow fails on a Java case as on any other. The
+        cases that failed, by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
           Go's: `retry_policy` (`max_attempts`, `initial_interval_ms`,

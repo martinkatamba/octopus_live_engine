@@ -16,8 +16,8 @@ one; set `PYTHON=...` to pick another interpreter, and `MVN=...` to pick
 another Maven.
 
 Java has its own engine. Its runner compiles against the SDK built from
-`../../java`, and is reported but not gated (`check.py --report-only java`)
-until it conforms.
+`../../java`, and is gated like the others since it conforms (2026-12-13;
+before then it was `check.py --report-only java`).
 
 The .NET SDK runs on the core through its C ABI (`dotnet-core`), which
 checks the binding as well. It had its own engine until 2026-11-29, when
