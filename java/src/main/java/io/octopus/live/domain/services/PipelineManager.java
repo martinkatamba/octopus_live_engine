@@ -22,7 +22,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -87,7 +86,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
-                : "job_" + UUID.randomUUID().toString().replace("-", "");
+                : JobIds.newJobId();
 
         ExecutionState cached = idempotencyManager.get(jobId);
         if (cached != null) {
@@ -723,7 +722,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     public ExecutionState initiateAsync(String workflowName, Map<String, Object> payload) {
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
-                : "job_" + UUID.randomUUID().toString().replace("-", "");
+                : JobIds.newJobId();
 
         ExecutionState state = new ExecutionState();
         state.setJobId(jobId);

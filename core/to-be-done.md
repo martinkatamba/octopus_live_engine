@@ -44,8 +44,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 34/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 7
+  - [ ] Java: 35/41 (its runner, 2026-12-13; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The 6
         failing cases, by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
@@ -79,8 +79,19 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           `MaskingTest` covers it, over HTTP too; the auth portal example
           reads its token from `getRouteOutput()`.
         - `exceptions` entries don't match base types (031; documented).
-        - Job IDs are `job_` and 32 hex digits, not the core's
-          `job_<uuid>` (033; documented as differing).
+        - [x] Job IDs (033, D16): fixed for 4.0.0 (prepared 2026-12-13).
+          `JobIds.newJobId()` gives `job_` and a version 4 UUID everywhere
+          Java made one: the engine (32 hex digits before), the HTTP
+          server, a middleware failure's audit activity (`job_<millis>`)
+          and `CorrelationIdMiddleware` (`req_<millis>_<hex>`, which became
+          the job's ID over HTTP). A body `job_id` now ranks above the
+          middleware's generated ID, and `X-Job-ID` is the job's ID (the
+          post-middlewares wrote the correlation ID over it). `JobIdTest`
+          covers it.
+        - Java refuses a middleware given as a bare name
+          (`- CorrelationIdMiddleware`), which blueprint-reference shows;
+          the blueprint is skipped at load. Use `- name: ...` (found
+          2026-12-13).
         - The visualizer, with nothing named, draws the top-level steps,
           not the first declared route (035, D18).
 - [x] Python's `relational_store.py` and the core's relational store add

@@ -848,7 +848,7 @@ with these differences:
   wrote nothing.
 
 **Java** runs the conformance suite but doesn't pass all of it yet (from
-4.0.0 it fails 7 cases; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
+4.0.0 it fails 6 cases; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
 keys. It ignores:
 
 - `pivot`;
