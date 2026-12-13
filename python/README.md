@@ -16,6 +16,16 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading from 3.0.0
+
+- **A background step (`async: true`) gets only its `input` fields** (plus
+  `job_id`), as blueprint-reference says and the other SDKs do. Up to 3.0.0
+  the SDK dropped `input` when the blueprint loaded, so the step got all the
+  job's data. On the Python engine (`engine="python"`), a step without
+  `input` also got the masked fields; now, as on the core, it gets all the
+  data except them. An activity that needs a field it no longer gets: list
+  it in the step's `input`. A masked field listed there is sent.
+
 ### Upgrading to 3.0.0
 
 - **`await_signal` and `human_step` are refused** when the blueprint loads,

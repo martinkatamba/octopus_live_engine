@@ -391,6 +391,11 @@ class YamlBlueprintRepository(IBlueprintRepository):
         if isinstance(step_mask_fields, str):
             step_mask_fields = [step_mask_fields]
 
+        step_input = raw_step.get("input") or []
+        if isinstance(step_input, str):
+            step_input = [step_input]
+        step_input = [k for k in step_input if isinstance(k, str)]
+
         step_masking = None
         raw_step_masking = raw_step.get("masking")
         if raw_step_masking:
@@ -427,6 +432,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
             dynamic_branching=raw_step.get("dynamic_branching"),
             is_output=is_output,
             pivot=bool(raw_step.get("pivot")),
+            input=step_input,
             exceptions=parsed_exceptions,
             mask_fields=list(step_mask_fields),
             masking=step_masking,

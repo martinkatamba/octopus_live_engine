@@ -56,6 +56,9 @@ class WorkflowStep:
     # A pivot is the point of no return: once it has run, earlier steps are
     # no longer compensated if a later step fails (decision D9).
     pivot: bool = False
+    # The only data fields (plus job_id) a background step gets. Empty: all
+    # the data except masked fields.
+    input: List[str] = dc_field(default_factory=list)
     exceptions: List["MiddlewareExceptionConfig"] = dc_field(default_factory=list)
     mask_fields: List[str] = dc_field(default_factory=list)
     masking: Optional["MaskingConfig"] = None
