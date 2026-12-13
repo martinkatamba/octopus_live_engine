@@ -142,6 +142,10 @@ internal static unsafe partial class NativeMethods
     internal static partial int octopus_initiate_async(IntPtr engine, string workflow, string? inputJson, uint flags, out OctopusBuf output);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_initiate_async_from(
+        IntPtr engine, string workflow, string? route, string? method, string? inputJson, uint flags, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_save_state(IntPtr engine, string stateJson);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

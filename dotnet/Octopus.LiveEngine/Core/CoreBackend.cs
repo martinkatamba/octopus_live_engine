@@ -17,6 +17,14 @@ public interface IEndpointWorkflowUseCase : ILiveWorkflowUseCase
     Task<ExecutionState> ExecuteEndpointSyncAsync(
         string workflowName, ApiEndpointConfig? endpoint, string? route, string? method,
         Dictionary<string, object> payload, CancellationToken cancellationToken = default);
+
+    /// <summary>Starts the workflow in the background, recording where the request came
+    /// from (<c>POST /initiate</c>'s path and method) on the job, as a declared route's
+    /// job records its own.</summary>
+    Task<ExecutionState> InitiateFromAsync(
+        string workflowName, string? route, string? method,
+        Dictionary<string, object> payload, CancellationToken cancellationToken = default) =>
+        InitiateAsync(workflowName, payload, cancellationToken);
 }
 
 /// <summary>The workflows run on the core.</summary>
@@ -155,11 +163,16 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
         return await Task.Run(() => Core.Execute(workflowName, input, index, reqRoute, reqMethod), CancellationToken.None);
     }
 
-    public async Task<ExecutionState> InitiateAsync(string workflowName, Dictionary<string, object> payload, CancellationToken cancellationToken = default)
+    public Task<ExecutionState> InitiateAsync(string workflowName, Dictionary<string, object> payload, CancellationToken cancellationToken = default) =>
+        InitiateFromAsync(workflowName, null, null, payload, cancellationToken);
+
+    public async Task<ExecutionState> InitiateFromAsync(
+        string workflowName, string? route, string? method,
+        Dictionary<string, object> payload, CancellationToken cancellationToken = default)
     {
         await Blueprint(workflowName, cancellationToken);
         var input = new Dictionary<string, object>(payload);
-        return await Task.Run(() => Core.InitiateAsync(workflowName, input), CancellationToken.None);
+        return await Task.Run(() => Core.InitiateAsync(workflowName, input, route, method), CancellationToken.None);
     }
 
     public Task<ExecutionState?> GetExecutionStateAsync(string jobId, CancellationToken cancellationToken = default) =>

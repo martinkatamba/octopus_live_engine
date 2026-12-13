@@ -140,12 +140,7 @@ func (p *PipelineManager) ExecuteEndpointSync(
 		reqMethod = endpoint.Method
 	}
 
-	clientHost := "127.0.0.1"
-	if ch, ok := payload["client_host"].(string); ok && ch != "" {
-		clientHost = ch
-	} else if ci, ok := payload["client_ip"].(string); ok && ci != "" {
-		clientHost = ci
-	}
+	clientHost := clientHostOf(payload)
 
 	state := &models.ExecutionState{
 		JobID:        jobID,
@@ -838,6 +833,16 @@ func (p *PipelineManager) InitiateAsync(
 	workflowName string,
 	payload map[string]interface{},
 ) (*models.ExecutionState, error) {
+	return p.InitiateAsyncFrom(ctx, workflowName, "", "", payload)
+}
+
+// InitiateAsyncFrom is InitiateAsync recording the request's route and method
+// on the job; the client host comes from the payload, as for ExecuteSync.
+func (p *PipelineManager) InitiateAsyncFrom(
+	ctx context.Context,
+	workflowName, route, method string,
+	payload map[string]interface{},
+) (*models.ExecutionState, error) {
 	bp, err := p.blueprintRepo.GetBlueprint(ctx, workflowName)
 	if err != nil {
 		return nil, fmt.Errorf("workflow blueprint '%s' not found: %w", workflowName, err)
@@ -855,13 +860,17 @@ func (p *PipelineManager) InitiateAsync(
 		JobID:        jobID,
 		WorkflowName: workflowName,
 		Status:       models.StatusRunning,
+		Route:        route,
+		Method:       method,
+		ClientHost:   clientHostOf(data),
 		StartedAt:    models.NowUTC(),
 		Data:         data,
 	}
 	_ = p.save(ctx, state, bp)
 
+	// The run records the same origin, so its saves keep it.
 	go func() {
-		_, _ = p.ExecuteSync(context.Background(), workflowName, copyMap(data))
+		_, _ = p.ExecuteEndpointSync(context.Background(), workflowName, nil, route, method, copyMap(data))
 	}()
 	return p.snapshot(state, bp), nil
 }
@@ -877,6 +886,18 @@ func (p *PipelineManager) GetExecutionState(ctx context.Context, jobID string) (
 
 func (p *PipelineManager) ListExecutionStates(ctx context.Context, workflowName string, limit int) ([]*models.ExecutionState, error) {
 	return p.stateStore.ListStates(ctx, workflowName, limit)
+}
+
+// clientHostOf is where a request came from, as the host put it in the
+// payload (client_host, else client_ip); 127.0.0.1 when it didn't.
+func clientHostOf(payload map[string]interface{}) string {
+	if ch, ok := payload["client_host"].(string); ok && ch != "" {
+		return ch
+	}
+	if ci, ok := payload["client_ip"].(string); ok && ci != "" {
+		return ci
+	}
+	return "127.0.0.1"
 }
 
 func copyMap(m map[string]interface{}) map[string]interface{} {

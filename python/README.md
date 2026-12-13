@@ -35,6 +35,9 @@ installs this one. The import is `octopus_live` under either name.
   `job_id` runs the job under the ID it returns. Up to 3.0.0 the run made an
   ID of its own, so the returned job stayed `RUNNING`. The job it returns,
   and stores before the run starts, is now masked like every other.
+- **A job started by `POST /initiate` records its route, method and
+  client**, as a declared route's job does (decision D26). Up to 3.0.0 they
+  were empty. `initiate_async` takes `route=` and `method=` for the same.
 
 ### Upgrading to 3.0.0
 

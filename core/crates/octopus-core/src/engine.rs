@@ -345,6 +345,20 @@ impl Engine {
         self.pipeline_manager.initiate_async(workflow_name, payload)
     }
 
+    /// As [`initiate_async`](Self::initiate_async), recording the request's
+    /// route and method on the job (the client host comes from the payload,
+    /// as for a declared route).
+    pub fn initiate_async_from(
+        &self,
+        workflow_name: &str,
+        route: &str,
+        method: &str,
+        payload: ValueMap,
+    ) -> Result<ExecutionState, String> {
+        self.pipeline_manager
+            .initiate_async_from(workflow_name, route, method, payload)
+    }
+
     pub fn signal(
         &self,
         job_id: &str,

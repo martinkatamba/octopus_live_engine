@@ -154,6 +154,63 @@ fn executes_with_a_host_activity_and_reads_the_job_back() {
 }
 
 #[test]
+fn initiate_from_records_the_route_method_and_client() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    unsafe {
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        let status = octopus_initiate_async_from(
+            engine,
+            c("greet").as_ptr(),
+            c("/api/v1.0.0/greet/initiate").as_ptr(),
+            c("POST").as_ptr(),
+            c(r#"{"name": "Ada", "client_ip": "10.0.0.7"}"#).as_ptr(),
+            0,
+            &mut out,
+        );
+        assert_eq!(status, OCTOPUS_OK);
+        let state = take_json(out);
+        assert_eq!(field(&state, "route").as_str(), Some("/api/v1.0.0/greet/initiate"));
+        assert_eq!(field(&state, "method").as_str(), Some("POST"));
+        assert_eq!(field(&state, "client_host").as_str(), Some("10.0.0.7"));
+
+        // The run keeps them.
+        let job_id = c(field(&state, "job_id").as_str().unwrap());
+        let mut stored = Value::Null;
+        for _ in 0..150 {
+            let mut out = OctopusBuf::from_vec(Vec::new());
+            assert_eq!(octopus_get_state(engine, job_id.as_ptr(), 0, &mut out), OCTOPUS_OK);
+            stored = take_json(out);
+            if field(&stored, "status").as_str() != Some("RUNNING") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(field(&stored, "status").as_str(), Some("COMPLETED"));
+        assert_eq!(field(&stored, "route").as_str(), Some("/api/v1.0.0/greet/initiate"));
+        assert_eq!(field(&stored, "method").as_str(), Some("POST"));
+        assert_eq!(field(&stored, "client_host").as_str(), Some("10.0.0.7"));
+
+        // Null route and method: none recorded, as octopus_initiate_async.
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        let status = octopus_initiate_async_from(
+            engine,
+            c("greet").as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            c(r#"{"name": "Bo"}"#).as_ptr(),
+            0,
+            &mut out,
+        );
+        assert_eq!(status, OCTOPUS_OK);
+        let plain = take_json(out);
+        assert!(plain.get("route").and_then(|v| v.as_str()).unwrap_or("").is_empty());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        octopus_engine_free(engine);
+    }
+}
+
+#[test]
 fn states_can_leave_the_trace_payloads_out() {
     let calls = AtomicUsize::new(0);
     let engine = new_engine(&calls);

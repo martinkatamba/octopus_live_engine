@@ -232,6 +232,13 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         return Workflows.InitiateAsync(workflowName, payload, cancellationToken);
     }
 
+    /// <summary>As <see cref="InitiateAsync"/>, recording the request's route and method on
+    /// the job, as <c>POST /initiate</c> does.</summary>
+    public Task<ExecutionState> InitiateFromAsync(string workflowName, string? route, string? method, Dictionary<string, object> payload, CancellationToken cancellationToken = default)
+    {
+        return Workflows.InitiateFromAsync(workflowName, route, method, payload, cancellationToken);
+    }
+
     /// <summary>
     /// The visualizer's graph of a workflow, as <c>GET .../diagram/x6</c> answers it; null
     /// when the core has no such workflow. With no job, route or method named, it draws

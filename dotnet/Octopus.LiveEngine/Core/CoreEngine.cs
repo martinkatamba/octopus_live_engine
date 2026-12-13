@@ -157,9 +157,9 @@ internal sealed unsafe class CoreEngine : IDisposable
         throw LastError(status, state);
     }
 
-    public ExecutionState InitiateAsync(string workflow, Dictionary<string, object> payload)
+    public ExecutionState InitiateAsync(string workflow, Dictionary<string, object> payload, string? route = null, string? method = null)
     {
-        var status = NativeMethods.octopus_initiate_async(Ptr, workflow, CoreJson.Write(payload), 0, out var buf);
+        var status = NativeMethods.octopus_initiate_async_from(Ptr, workflow, route, method, CoreJson.Write(payload), 0, out var buf);
         var text = NativeMethods.Take(buf);
         GC.KeepAlive(this);
         Check(status);

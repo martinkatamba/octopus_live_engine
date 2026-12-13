@@ -22,6 +22,7 @@ classes stay in Python.
 import asyncio
 import concurrent.futures
 import dataclasses
+import functools
 import inspect
 import os
 import threading
@@ -353,13 +354,24 @@ class CorePipelineManager:
 
         return state_from_core(await loop.run_in_executor(None, run))
 
-    async def initiate_async(self, blueprint: WorkflowBlueprint, payload: Dict[str, Any]) -> ExecutionState:
+    async def initiate_async(
+        self,
+        blueprint: WorkflowBlueprint,
+        payload: Dict[str, Any],
+        route: Optional[str] = None,
+        method: Optional[str] = None,
+    ) -> ExecutionState:
         self.sync_blueprint(blueprint)
         loop = asyncio.get_running_loop()
         self._bridge.loop = loop
         # Off the loop: the core saves the job, maybe in a Python store.
         return state_from_core(
-            await loop.run_in_executor(None, self.core.initiate_async, blueprint.workflow_name, dict(payload))
+            await loop.run_in_executor(
+                None,
+                functools.partial(
+                    self.core.initiate_async, blueprint.workflow_name, dict(payload), route=route, method=method
+                ),
+            )
         )
 
 

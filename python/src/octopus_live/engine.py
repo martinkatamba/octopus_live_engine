@@ -429,27 +429,35 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             raise ValueError(f"Workflow blueprint '{workflow_name}' not found")
         return await self.pipeline_manager.execute(bp, payload, endpoint=endpoint, route=route, method=method)
 
-    async def initiate_async(self, workflow_name: str, payload: Dict[str, Any]) -> ExecutionState:
+    async def initiate_async(
+        self, workflow_name: str, payload: Dict[str, Any], route: Optional[str] = None, method: Optional[str] = None
+    ) -> ExecutionState:
+        """Starts the workflow in the background. `route` and `method`: where
+        the request came from (`POST /initiate` passes its own), recorded on
+        the job as a declared route's job records its own."""
         bp = self.blueprint_repo.get(workflow_name)
         if not bp:
             raise ValueError(f"Workflow blueprint '{workflow_name}' not found")
 
         if isinstance(self.pipeline_manager, CorePipelineManager):
-            return await self.pipeline_manager.initiate_async(bp, payload)
+            return await self.pipeline_manager.initiate_async(bp, payload, route=route, method=method)
 
-        # As in the core: the run uses the job ID returned here, and the job
-        # is stored and returned masked (decision D5).
+        # As in the core: the run uses the job ID returned here, records the
+        # same origin, and the job is stored and returned masked (decision D5).
         data = dict(payload)
         data["job_id"] = data.get("job_id") or new_job_id()
         initial_state = ExecutionState(
             job_id=data["job_id"],
             workflow_name=workflow_name,
             status=ExecutionStatus.RUNNING,
+            route=route,
+            method=method,
+            client_host=str(data.get("_client_host") or data.get("client_ip") or data.get("client_host") or "127.0.0.1"),
             data=data
         )
         pm = self.pipeline_manager
         await pm._save(initial_state, bp)
-        pm._spawn(pm.execute(bp, dict(data)))
+        pm._spawn(pm.execute(bp, dict(data), route=route, method=method))
         return pm._snapshot(initial_state, bp)
 
     async def get_execution_state(self, job_id: str) -> Optional[ExecutionState]:

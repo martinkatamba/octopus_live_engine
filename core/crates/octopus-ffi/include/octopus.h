@@ -241,6 +241,21 @@ int32_t octopus_initiate_async(const struct OctopusEngine *engine,
                                uint32_t flags,
                                struct OctopusBuf *out);
 
+// As [`octopus_initiate_async`], recording the request's `route` and
+// `method` on the job, as a declared route's job records its own. Either may
+// be null or empty. The client host comes from the input's `client_host` or
+// `client_ip`, as for a declared route.
+//
+// # Safety
+// As [`octopus_execute`].
+int32_t octopus_initiate_async_from(const struct OctopusEngine *engine,
+                                    const char *workflow,
+                                    const char *route,
+                                    const char *method,
+                                    const char *input_json,
+                                    uint32_t flags,
+                                    struct OctopusBuf *out);
+
 // Sends a signal to a job waiting on `await_signal`, resumes it and writes
 // its state. `data_json` and `by_json` may be null.
 //
