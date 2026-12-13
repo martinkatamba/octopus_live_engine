@@ -949,7 +949,8 @@ Done so far is in done.md.
       with a 400); the visualizer answers. The conformance runner, built
       against the published jar, gives 33/41 with the same 8 failures
       (006, 007 and 034 pass).
-- [ ] Publish `octopus-live-wire` 3.0.0 (prepared 2026-12-13). Since 2.3.0,
+- [x] Publish `octopus-live-wire` 3.0.0 (Java; published 2026-12-13 from
+      f03afea). Since 2.3.0,
       `java/` changed only in #87:
       - Breaking: `await_signal` and `human_step` are refused when the
         blueprint loads, wherever the step is, naming D24. Up to 2.3.0
@@ -965,8 +966,16 @@ Done so far is in done.md.
       README say 3.0.0.
 
       Published as before: `java` with `publish` (module `java`), the
-      `maven` deployment, then *Publish* at central.sonatype.com. The old
-      name stays at 1.0.1.
+      `maven` deployment, then *Publish* at central.sonatype.com; the
+      workflow finished at 08:42 UTC and Maven Central served the jar from
+      08:50. The old name stays at 1.0.1. Checked after the release:
+      hello_world, copied out of the repo and built with an empty local
+      Maven repository, gets 3.0.0 from Central with none of the optional
+      dependencies, and answers its three README requests (200, 200, `{}`
+      with a 400); the visualizer answers. A blueprint with
+      `await_signal` fails to load with the D24 message. The conformance
+      runner, built against the published jar, gives 33/41 with the same
+      8 failures as 2.3.0.
 
 ## Phase 6: Go, decide
 
