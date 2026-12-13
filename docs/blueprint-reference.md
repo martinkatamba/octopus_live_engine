@@ -848,7 +848,7 @@ with these differences:
   wrote nothing.
 
 **Java** runs the conformance suite but doesn't pass all of it yet (from
-4.0.0 it fails 4 cases; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
+4.0.0 it fails 3 cases; 2.3.0 failed 8 and 2.2.0 failed 11), and reads fewer
 keys. It ignores:
 
 - `pivot`;
@@ -861,6 +861,8 @@ Also:
 - `retry_policy` and `timeout_seconds` work from 2.3.0, as in the other
   SDKs (D17). Before 2.3.0 each activity ran once, and a step's own timeout
   was ignored.
+- An `exceptions` entry matches an error's base classes from 4.0.0 (D14).
+  Up to 3.0.0 only its own class name and its message.
 - An async step's outcome, `ASYNC_COMPLETED` or `ASYNC_FAILED`, is recorded
   on the stored job from 4.0.0 (D7). Up to 3.0.0 the step stayed
   `ASYNC_DISPATCHED`.

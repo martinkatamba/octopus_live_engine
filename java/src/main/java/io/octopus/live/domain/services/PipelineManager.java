@@ -776,24 +776,50 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         return stateStore.listStates(workflowName, limit);
     }
 
+    /**
+     * The simple names of the error's class and its base classes (up to, not
+     * including, {@code Throwable}), and the same for each cause it wraps,
+     * such as a failed loop item's error (decision D14).
+     */
+    static java.util.Set<String> exceptionTypeNames(Throwable ex) {
+        java.util.Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Throwable t = ex; t != null && seen.add(t); t = t.getCause()) {
+            for (Class<?> c = t.getClass(); c != null && c != Throwable.class && c != Object.class; c = c.getSuperclass()) {
+                names.add(c.getSimpleName());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * Whether an {@code exceptions} entry names the error: its type or one of
+     * its base types (D14), part of its own type's name, or part of its
+     * message, ignoring case (D8).
+     */
+    private static boolean exceptionMatches(String entry, String exType, String exMsg, java.util.Set<String> exTypes) {
+        String e = entry.toLowerCase();
+        String t = exType.toLowerCase();
+        if (exTypes.contains(entry) || t.contains(e) || e.contains(t)) {
+            return true;
+        }
+        return !exMsg.isBlank() && exMsg.toLowerCase().contains(e);
+    }
+
     private MiddlewareExceptionConfig findExceptionConfig(WorkflowStep step, WorkflowBlueprint blueprint, Exception ex) {
         if (ex == null) {
             return null;
         }
         String exType = ex.getClass().getSimpleName();
         String exMsg = ex.getMessage() != null ? ex.getMessage() : "";
+        java.util.Set<String> exTypes = exceptionTypeNames(ex);
 
         // 1. Check step-level declared exceptions first
         if (step != null && step.getExceptions() != null && !step.getExceptions().isEmpty()) {
             for (var ec : step.getExceptions()) {
                 if (ec.getException() == null || ec.getException().isBlank()) continue;
 
-                if (ec.getException().equalsIgnoreCase(exType) ||
-                    exType.toLowerCase().contains(ec.getException().toLowerCase()) ||
-                    ec.getException().toLowerCase().contains(exType.toLowerCase())) {
-                    return ec;
-                }
-                if (!exMsg.isBlank() && exMsg.toLowerCase().contains(ec.getException().toLowerCase())) {
+                if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                     return ec;
                 }
             }
@@ -806,12 +832,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 for (var ec : mw.getExceptions()) {
                     if (ec.getException() == null || ec.getException().isBlank()) continue;
 
-                    if (ec.getException().equalsIgnoreCase(exType) ||
-                        exType.toLowerCase().contains(ec.getException().toLowerCase()) ||
-                        ec.getException().toLowerCase().contains(exType.toLowerCase())) {
-                        return ec;
-                    }
-                    if (!exMsg.isBlank() && exMsg.toLowerCase().contains(ec.getException().toLowerCase())) {
+                    if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                         return ec;
                     }
                 }

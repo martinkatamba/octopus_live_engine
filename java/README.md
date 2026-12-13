@@ -53,6 +53,13 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   custom `IAsyncActivityDispatcher` reports outcomes by implementing
   `setCompletionHook` and calling the hook; one that doesn't leaves its steps
   `ASYNC_DISPATCHED`, as before.
+- **An `exceptions` entry also matches subclasses** of the type it names
+  (decision D14): `exception: PaymentError` now catches a `CardDeclined`
+  that extends `PaymentError`, and a failed loop item's error is matched by
+  its own type. Up to 3.0.0 only the error's own class name and its message
+  were checked, so such an error fell through to a 500 or to a later entry.
+  An entry naming a broad base, such as `RuntimeException`, now matches
+  every error that extends it.
 - **A `job_id` in the request body is used with `CorrelationIdMiddleware`
   too.** Up to 3.0.0 the middleware's generated ID replaced it. The
   `X-Job-ID` response header is always the job's ID.
