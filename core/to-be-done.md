@@ -187,6 +187,41 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Open detail of D3: an unknown operator name is false in the live
       engines. The Temporal engines fall back to `equals` instead. Pick one,
       or refuse unknown operators at load, like D2.
+- [ ] Audit of the other SDKs for the bugs fixed in Java for 4.0.0 (done
+      2026-12-13). The published Go v1.2.0, Rust 1.2.0, .NET 2.1.0 and
+      Python 3.0.0 (on the core, and on its own engine) each served one
+      probe blueprint, with the same requests sent to each. Most of what it
+      found is at the HTTP level, which the conformance runner doesn't reach
+      (see the runner contract above).
+      - [ ] .NET: a middleware listed by bare name (`- CorrelationIdMiddleware`)
+            stops the app at load: "Exception during deserialization". Go,
+            Rust and Python load it. Java does from 4.0.0.
+      - [ ] Python (both engines) and .NET: a job started over HTTP without
+            a `job_id` gets `job_<millis>_<hex>`, not D16's `job_` and a v4
+            UUID. The HTTP layer makes the ID, so case 033 still passes. Go
+            and Rust follow D16 over HTTP too. Java does from 4.0.0.
+      - [ ] Python (both engines): a step's `input` is dropped at load
+            (`WorkflowStep` has no such field), so a background step gets
+            all the job's data.
+      - [ ] Python engine only: a background step also gets the masked
+            fields (`password` reached the activity). On the core it doesn't.
+      - [ ] Python engine only: `initiate_async` without a `job_id` returns
+            a job that stays `RUNNING`, because the run makes an ID of its
+            own. Over HTTP the handler sets the ID first, so `/initiate` is
+            fine. On the core it is fine.
+      - [ ] Decide, then align: a masked field nested in the data
+            (`profile.password`) reaches a background step in the core
+            (Rust, .NET, Python on the core), Go and Python. Java 4.0.0
+            masks it. blueprint-reference says such a step gets "all the
+            data except masked fields", and masking applies "at any depth",
+            which reads like Java's behaviour.
+      - [ ] Decide, then align: a job started by `POST /initiate` has an
+            empty `route` and `method` in the core, Go and Python. Java
+            4.0.0 records them, as a declared route's job does everywhere.
+      - Not found elsewhere: `/initiate` saving the job again after the run
+        starts; a generated correlation ID becoming the job ID, or
+        overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was
+        stored.
 - [x] A batch loop had no clean way to hand each item's success or failure
       to later steps (2026-12-11, D22, cases 039 and 040). Activities
       accumulated results by appending to a list in their input
