@@ -44,9 +44,9 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 38/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 3
-        failing cases, by cause:
+  - [ ] Java: 40/41 (its runner, 2026-12-13; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The
+        failing case, and the ones fixed, by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
           Go's: `retry_policy` (`max_attempts`, `initial_interval_ms`,
@@ -79,8 +79,18 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         - An async step gets all the job's data; blueprint-reference says
           it gets everything except masked fields, or only its `input`
           keys (Java ignores `input`; found 2026-12-13).
-        - Sagas: a compensation's output isn't merged into the job data
-          (014, D4), and `pivot` is ignored (028, D9; documented).
+        - [x] Sagas (014, D4; 028, D9): fixed for 4.0.0 (prepared
+          2026-12-13). Ports of Go's: `SagaManager.runCompensations`
+          collects the compensations' output, which the sync paths (a
+          failed step, `compensate: true`) merge into the job data; with
+          `compensation_mode: async` it isn't merged (the open detail of D4
+          below). `pivot: true` clears the pending compensations once the
+          step has run and adds a `<step>.pivot` trace; as in Go, a loop
+          step's `pivot` isn't read. `SagaTest` covers it.
+        - `ApiKeyMiddlewareTest.onlyConfiguredKeysPass` failed once in a
+          full `mvn test` (400 where it wants 401) and passed on its own
+          and on the next full run (found 2026-12-13). Perhaps a port
+          reused between tests' servers.
         - [x] Masking (020): fixed for the next release (prepared
           2026-12-13; 4.0.0, since the returned state changes). A port of
           Go's: the running job keeps the real values, which activities

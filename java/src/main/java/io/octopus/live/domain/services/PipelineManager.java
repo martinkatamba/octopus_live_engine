@@ -188,7 +188,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                     List<SagaManager.SagaAction> actionsCopy = new ArrayList<>(sagaActions);
                     CompletableFuture.runAsync(() -> sagaManager.executeCompensations(actionsCopy));
                 } else {
-                    sagaManager.executeCompensations(sagaActions);
+                    compensate(state, sagaActions);
                 }
 
                 state.setFinishedAt(Instant.now().toString());
@@ -310,6 +310,21 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 }
             }
 
+            // A pivot is the point of no return: once it has run, earlier
+            // steps are no longer compensated if a later step fails (D9).
+            if (step.isPivot() && !sagaActions.isEmpty()) {
+                sagaActions.clear();
+                String now = Instant.now().toString();
+                StepExecutionTrace pivotTrace = new StepExecutionTrace();
+                pivotTrace.setStepId(step.getId() + ".pivot");
+                pivotTrace.setActivityName("pivot");
+                pivotTrace.setStatus("COMPLETED");
+                pivotTrace.setOutputPayload(new HashMap<>(Map.of("compensations_cleared", true)));
+                pivotTrace.setStartedAt(now);
+                pivotTrace.setFinishedAt(now);
+                state.getTraces().add(pivotTrace);
+            }
+
             // Handle jump to step index
             if (step.getJumpToStepIndex() != null && step.getJumpToStepIndex() >= 0 && step.getJumpToStepIndex() < steps.size()) {
                 stepIndex = step.getJumpToStepIndex();
@@ -353,6 +368,16 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         stateStore.publishEvent(jobId, new LiveEvent("workflow_completed", snapshot(state, blueprint)));
 
         return result;
+    }
+
+    /**
+     * Runs the compensations in the request and merges their output into the
+     * job data, so the final state shows what was undone (decision D4).
+     */
+    private void compensate(ExecutionState state, List<SagaManager.SagaAction> sagaActions) {
+        Map<String, Object> output = new HashMap<>();
+        sagaManager.runCompensations(sagaActions, output);
+        state.getData().putAll(output);
     }
 
     /**
@@ -466,7 +491,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                     asyncDispatcher.dispatch(action.getCompensation(), action.getPayload(), jobId, "saga_" + action.getStepId(), activityExecutor);
                 }
             } else {
-                sagaManager.executeCompensations(sagaActions);
+                compensate(state, sagaActions);
             }
             state.setStatus(ExecutionStatus.ROLLED_BACK);
         }

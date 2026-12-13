@@ -53,6 +53,14 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   custom `IAsyncActivityDispatcher` reports outcomes by implementing
   `setCompletionHook` and calling the hook; one that doesn't leaves its steps
   `ASYNC_DISPATCHED`, as before.
+- **`pivot: true` works** (decision D9). Once a pivot step has run, a later
+  failure no longer compensates the steps before it, and the job ends
+  `FAILED`, not `ROLLED_BACK`. Up to 3.0.0 the key was ignored, so they were
+  compensated.
+- **A compensation's output is merged into the job data** (decision D4), so
+  the final state shows what was undone. With `compensation_mode: async` the
+  compensations run after the job has returned, and their output isn't
+  merged, as in the other SDKs.
 - **An `exceptions` entry also matches subclasses** of the type it names
   (decision D14): `exception: PaymentError` now catches a `CardDeclined`
   that extends `PaymentError`, and a failed loop item's error is matched by
