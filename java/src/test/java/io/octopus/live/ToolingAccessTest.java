@@ -3,7 +3,6 @@ package io.octopus.live;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -58,12 +57,9 @@ public class ToolingAccessTest {
             }
             engine.registerActivity("Ping", in -> new HashMap<>(Map.of("pong", true)));
             engine.loadBlueprintsFromDirectory(dir.toString());
-            int port;
-            try (ServerSocket s = new ServerSocket(0)) {
-                port = s.getLocalPort();
-            }
-            engine.startServer(port);
-            base = "http://localhost:" + port;
+            engine.startServer(0);
+            int port = engine.getServerPort();
+            base = "http://127.0.0.1:" + port;
         }
 
         @Override

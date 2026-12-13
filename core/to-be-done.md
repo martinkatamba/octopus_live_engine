@@ -98,10 +98,16 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           below). `pivot: true` clears the pending compensations once the
           step has run and adds a `<step>.pivot` trace; as in Go, a loop
           step's `pivot` isn't read. `SagaTest` covers it.
-        - `ApiKeyMiddlewareTest.onlyConfiguredKeysPass` failed once in a
+        - [x] `ApiKeyMiddlewareTest.onlyConfiguredKeysPass` failed once in a
           full `mvn test` (400 where it wants 401) and passed on its own
-          and on the next full run (found 2026-12-13). Perhaps a port
-          reused between tests' servers.
+          and on the next full run (found 2026-12-13). Neither the engine
+          nor the middleware answers 400 there, so another process had the
+          port: the tests found a free port, closed it, then bound it, and
+          bound `0.0.0.0` while connecting to `localhost`, which can be
+          `::1`. Fixed: `startServer(0)` binds a free port with no gap,
+          `LiveEngine.getServerPort()` gives it, and the 8 server tests use
+          both and connect to `127.0.0.1` (`LiveEngineTest` used the fixed
+          port 19188).
         - [x] Masking (020): fixed for the next release (prepared
           2026-12-13; 4.0.0, since the returned state changes). A port of
           Go's: the running job keeps the real values, which activities

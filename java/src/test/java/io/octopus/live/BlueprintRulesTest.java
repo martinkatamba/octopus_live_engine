@@ -217,11 +217,8 @@ class BlueprintRulesTest {
         LiveEngine engine = new LiveEngine();
         engine.registerActivity("Echo", in -> Map.of("echo", "hi"));
         engine.loadBlueprintsFromDirectory(dir.toString());
-        int port;
-        try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
-            port = s.getLocalPort();
-        }
-        engine.startServer(port);
+        engine.startServer(0);
+        int port = engine.getServerPort();
         try {
             var http = java.net.http.HttpClient.newHttpClient();
             java.util.function.Function<java.net.http.HttpRequest, java.net.http.HttpResponse<String>> send = req -> {
@@ -231,7 +228,7 @@ class BlueprintRulesTest {
                     throw new RuntimeException(e);
                 }
             };
-            var post = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/api/v1/limited"))
+            var post = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/v1/limited"))
                 .header("Content-Type", "application/json")
                 .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}")).build();
             assertEquals(200, send.apply(post).statusCode());
@@ -239,7 +236,7 @@ class BlueprintRulesTest {
             assertEquals(429, send.apply(post).statusCode(), "the third request in the window is over the limit of 2");
 
             // The cache (in memory here: there's no Redis) hits on the second GET.
-            var get = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://localhost:" + port + "/api/v1/cached")).GET().build();
+            var get = java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/v1/cached")).GET().build();
             var first = send.apply(get);
             var second = send.apply(get);
             assertEquals("MISS", first.headers().firstValue("X-Cache").orElse(""), first.body());

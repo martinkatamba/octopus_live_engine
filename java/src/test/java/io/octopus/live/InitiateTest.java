@@ -7,7 +7,6 @@ import io.octopus.live.domain.models.ExecutionStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -67,16 +66,13 @@ class InitiateTest {
     @Test
     void overHttpAQuickJobStaysCompletedAndKeepsItsOrigin() throws Exception {
         LiveEngine engine = engine();
-        int port;
-        try (ServerSocket s = new ServerSocket(0)) {
-            port = s.getLocalPort();
-        }
-        engine.startServer(port);
+        engine.startServer(0);
+        int port = engine.getServerPort();
         try {
             HttpClient http = HttpClient.newHttpClient();
             for (int i = 0; i < 20; i++) {
                 HttpResponse<String> resp = http.send(HttpRequest.newBuilder(
-                        URI.create("http://localhost:" + port + "/api/v1.0.0/quick/initiate"))
+                        URI.create("http://127.0.0.1:" + port + "/api/v1.0.0/quick/initiate"))
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
                     HttpResponse.BodyHandlers.ofString());

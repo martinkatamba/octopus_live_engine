@@ -287,12 +287,21 @@ public class LiveEngine {
         asyncDispatcher.startWorker(activityExecutor);
     }
 
+    /**
+     * Starts the HTTP server on {@code port}; with 0, on a free port the
+     * system picks, which {@link #getServerPort()} then gives.
+     */
     public void startServer(int port) throws IOException {
         if (embeddedWorkerEnabled) {
             asyncDispatcher.startWorker(activityExecutor);
         }
         httpServer = new LiveHttpServer(this, port);
         httpServer.start();
+    }
+
+    /** The port the HTTP server listens on, or -1 when it isn't started. */
+    public int getServerPort() {
+        return httpServer != null ? httpServer.getPort() : -1;
     }
 
     public void stopServer() {

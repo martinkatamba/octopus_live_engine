@@ -5,7 +5,6 @@ import io.octopus.live.domain.services.JobIds;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -77,14 +76,11 @@ class JobIdTest {
     void overHttpWithAndWithoutTheCorrelationMiddleware() throws Exception {
         for (boolean correlation : new boolean[] {false, true}) {
             LiveEngine engine = engine(correlation);
-            int port;
-            try (ServerSocket s = new ServerSocket(0)) {
-                port = s.getLocalPort();
-            }
-            engine.startServer(port);
+            engine.startServer(0);
+            int port = engine.getServerPort();
             try {
                 HttpClient http = HttpClient.newHttpClient();
-                URI execute = URI.create("http://localhost:" + port + "/api/v1.0.0/ids/execute");
+                URI execute = URI.create("http://127.0.0.1:" + port + "/api/v1.0.0/ids/execute");
 
                 HttpResponse<String> none = http.send(HttpRequest.newBuilder(execute)
                         .header("Content-Type", "application/json")

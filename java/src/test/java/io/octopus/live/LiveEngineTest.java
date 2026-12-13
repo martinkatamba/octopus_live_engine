@@ -342,8 +342,8 @@ public class LiveEngineTest {
         assertEquals(216.0, ((Number) state1.getOutputData().get("total_amount")).doubleValue(), 0.001);
 
         // 5. Test Live HTTP Server with declarative routes and headers
-        int port = 19188;
-        engine.startServer(port);
+        engine.startServer(0);
+        int port = engine.getServerPort();
 
         try {
             java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
@@ -351,7 +351,7 @@ public class LiveEngineTest {
             // Test 5A: POST /api/v1/checkout/tax
             String jsonBody = "{\"amount\": 300.0, \"country\": \"EU\"}";
             java.net.http.HttpRequest reqPost = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create("http://localhost:" + port + "/api/v1/checkout/tax"))
+                    .uri(java.net.URI.create("http://127.0.0.1:" + port + "/api/v1/checkout/tax"))
                     .header("Content-Type", "application/json")
                     .header("X-Job-ID", "job_java_http_tax_100")
                     .POST(java.net.http.HttpRequest.BodyPublishers.ofString(jsonBody))
@@ -368,7 +368,7 @@ public class LiveEngineTest {
 
             // Test 5B: POST /api/v1/checkout/validate (Status 201)
             java.net.http.HttpRequest reqVal = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create("http://localhost:" + port + "/api/v1/checkout/validate"))
+                    .uri(java.net.URI.create("http://127.0.0.1:" + port + "/api/v1/checkout/validate"))
                     .header("Content-Type", "application/json")
                     .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}"))
                     .build();
@@ -380,7 +380,7 @@ public class LiveEngineTest {
 
             // Test 5C: GET /openapi.json
             java.net.http.HttpRequest reqDocs = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create("http://localhost:" + port + "/openapi.json"))
+                    .uri(java.net.URI.create("http://127.0.0.1:" + port + "/openapi.json"))
                     .GET()
                     .build();
             java.net.http.HttpResponse<String> respDocs = client.send(reqDocs, java.net.http.HttpResponse.BodyHandlers.ofString());
