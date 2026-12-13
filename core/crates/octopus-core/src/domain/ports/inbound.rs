@@ -21,6 +21,19 @@ pub trait IWorkflowEngine: Send + Sync {
         &self,
         workflow_name: &str,
         payload: ValueMap,
+    ) -> Result<ExecutionState, String> {
+        self.initiate_async_from(workflow_name, "", "", payload)
+    }
+
+    /// Starts the workflow in the background, recording where the request
+    /// came from (`POST /initiate`'s path and method) on the job, as a
+    /// declared route's job records its own.
+    fn initiate_async_from(
+        &self,
+        workflow_name: &str,
+        route: &str,
+        method: &str,
+        payload: ValueMap,
     ) -> Result<ExecutionState, String>;
 
     fn signal(

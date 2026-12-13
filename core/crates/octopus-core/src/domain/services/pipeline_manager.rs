@@ -1550,18 +1550,7 @@ impl IWorkflowEngine for PipelineManager {
             String::new()
         };
 
-        let client_host = payload
-            .get("client_host")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                payload
-                    .get("client_ip")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-            })
-            .unwrap_or("127.0.0.1")
-            .to_string();
+        let client_host = client_host_of(&payload);
 
         let mut data = payload;
         data.insert("job_id".to_string(), Value::String(job_id.clone()));
@@ -1610,9 +1599,11 @@ impl IWorkflowEngine for PipelineManager {
         }
     }
 
-    fn initiate_async(
+    fn initiate_async_from(
         &self,
         workflow_name: &str,
+        route: &str,
+        method: &str,
         payload: ValueMap,
     ) -> Result<ExecutionState, String> {
         let bp = self
@@ -1633,8 +1624,8 @@ impl IWorkflowEngine for PipelineManager {
             job_id,
             workflow_name: workflow_name.to_string(),
             status: ExecutionStatus::Running,
-            route: String::new(),
-            method: String::new(),
+            route: route.to_string(),
+            method: method.to_string(),
             current_step_id: String::new(),
             current_index: 0,
             total_steps: 0,
@@ -1643,7 +1634,7 @@ impl IWorkflowEngine for PipelineManager {
             traces: Vec::new(),
             started_at: now_utc(),
             finished_at: None,
-            client_host: "127.0.0.1".to_string(),
+            client_host: client_host_of(&data),
             duration_ms: 0.0,
             error: None,
             error_code: None,
@@ -1655,8 +1646,10 @@ impl IWorkflowEngine for PipelineManager {
 
         let pm_clone = self.clone_handle();
         let wf = workflow_name.to_string();
+        let (route, method) = (route.to_string(), method.to_string());
+        // The run records the same origin, so its saves keep it.
         crate::workers::spawn(move || {
-            let _ = pm_clone.execute_sync(&wf, data);
+            let _ = pm_clone.execute_endpoint_sync(&wf, None, &route, &method, data);
         });
 
         Ok(snap)
@@ -1736,4 +1729,15 @@ impl LoopCollector {
             }),
         );
     }
+}
+
+/// Where a request came from, as the host put it in the payload
+/// (`client_host`, else `client_ip`); `127.0.0.1` when it didn't.
+fn client_host_of(payload: &ValueMap) -> String {
+    ["client_host", "client_ip"]
+        .iter()
+        .filter_map(|k| payload.get(*k).and_then(|v| v.as_str()))
+        .find(|s| !s.is_empty())
+        .unwrap_or("127.0.0.1")
+        .to_string()
 }

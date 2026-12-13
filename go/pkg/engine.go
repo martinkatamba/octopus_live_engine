@@ -266,6 +266,16 @@ func (e *OctopusLiveEngine) InitiateAsync(
 	return e.PipelineManager.InitiateAsync(ctx, workflowName, payload)
 }
 
+// InitiateAsyncFrom is InitiateAsync recording the request's route and method
+// on the job, as POST /initiate does.
+func (e *OctopusLiveEngine) InitiateAsyncFrom(
+	ctx context.Context,
+	workflowName, route, method string,
+	payload map[string]interface{},
+) (*models.ExecutionState, error) {
+	return e.PipelineManager.InitiateAsyncFrom(ctx, workflowName, route, method, payload)
+}
+
 func (e *OctopusLiveEngine) GetExecutionState(ctx context.Context, jobID string) (*models.ExecutionState, error) {
 	return e.PipelineManager.GetExecutionState(ctx, jobID)
 }

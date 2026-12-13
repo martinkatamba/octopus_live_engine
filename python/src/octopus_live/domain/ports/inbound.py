@@ -12,8 +12,11 @@ class ILiveWorkflowUseCase(ABC):
         pass
 
     @abstractmethod
-    async def initiate_async(self, workflow_name: str, payload: Dict[str, Any]) -> ExecutionState:
-        """Start workflow execution asynchronously in-memory."""
+    async def initiate_async(
+        self, workflow_name: str, payload: Dict[str, Any], route: Optional[str] = None, method: Optional[str] = None
+    ) -> ExecutionState:
+        """Start workflow execution in the background. `route` and `method`:
+        where the request came from (`POST /initiate`), recorded on the job."""
         pass
 
     @abstractmethod

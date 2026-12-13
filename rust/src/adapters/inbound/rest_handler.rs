@@ -835,7 +835,15 @@ pub fn register_live_routes_with_config(
                     };
                     let job_id = extract_or_create_job_id(c, &payload, &opts);
                     payload.insert("job_id".to_string(), Value::String(job_id));
-                    match wf_uc.initiate_async(&w_name, payload) {
+                    let mut client_ip = c.client_ip();
+                    if client_ip.is_empty() {
+                        client_ip = "127.0.0.1".to_string();
+                    }
+                    payload.insert("client_host".to_string(), Value::String(client_ip.clone()));
+                    payload.insert("client_ip".to_string(), Value::String(client_ip));
+                    // The job records where it came from, as a declared route's does.
+                    let (route, method) = (c.path.clone(), c.method.clone());
+                    match wf_uc.initiate_async_from(&w_name, &route, &method, payload) {
                         Ok(state) => {
                             c.header("X-Job-ID", &state.job_id);
                             c.json(

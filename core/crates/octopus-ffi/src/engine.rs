@@ -704,6 +704,41 @@ pub unsafe extern "C" fn octopus_initiate_async(
     })
 }
 
+/// As [`octopus_initiate_async`], recording the request's `route` and
+/// `method` on the job, as a declared route's job records its own. Either may
+/// be null or empty. The client host comes from the input's `client_host` or
+/// `client_ip`, as for a declared route.
+///
+/// # Safety
+/// As [`octopus_execute`].
+#[no_mangle]
+pub unsafe extern "C" fn octopus_initiate_async_from(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    route: *const c_char,
+    method: *const c_char,
+    input_json: *const c_char,
+    flags: u32,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let route = opt_text(route, "route")?.unwrap_or("");
+        let method = opt_text(method, "method")?.unwrap_or("");
+        let input = object(json_arg(input_json, "input_json")?, "input_json")?;
+        let payloads = trace_payloads(flags)?;
+        let state = e
+            .engine
+            .read()
+            .unwrap()
+            .initiate_async_from(workflow, route, method, input)
+            .map_err(|m| workflow_error(None, &m))?;
+        write_json(out, &state_value(&state, payloads))?;
+        Ok(OCTOPUS_OK)
+    })
+}
+
 /// Sends a signal to a job waiting on `await_signal`, resumes it and writes
 /// its state. `data_json` and `by_json` may be null.
 ///

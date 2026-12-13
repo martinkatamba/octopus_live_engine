@@ -34,6 +34,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D22 | A loop with `collect: <field>` puts each item's outcome in that data field when the loop ends: `{"total", "succeeded": [{"index", "item", "output"}], "failed": [{"index", "item", "error"}]}`, in item order, the lists empty rather than missing. `total` counts the items run; `error` is the item's message as in its `_error`. Without `continue_on_error`, the field is written before the step fails, with the failed item in `failed`. `<step_id>_results` and the trace are unchanged. Decided 2026-12-11. | 039, 040 | — |
 | D24 | **Proposed 2026-12-12, not decided.** A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
 | D25 | A background step (`async: true`) with `input` gets only those fields, plus `job_id`, as they are: listing a masked field is the opt-in. Without `input` it gets all the data except the fields masked anywhere in the blueprint (also as `_injected_<field>`), and a masked field deeper in the data is masked, as in a stored job. Decided 2026-12-13. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
+| D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -42,7 +43,7 @@ conformed to all nine rules since 2026-10-26, and Go and Python since
 conform since 2026-12-11 (Java, which has no runner, by its own tests; it
 also adopted D19 then). Java conforms to D4, D5, D7, D9, D14, D16 and D18
 since 2026-12-13 (cases 014, 019, 020, 022, 023, 028, 031, 033 and 035 by
-its runner), so it passes every case. D9 still needs documenting in the public docs. On D25 every engine conforms
+its runner), so it passes every case. D9 still needs documenting in the public docs. On D25 and D26 every engine conforms
 from 2026-12-13, by its own tests: Java from 4.0.0, and the core (so Rust,
 .NET and Python on the core), Go and the Python engine from their next
 releases. The conformance report shows the current state.

@@ -554,15 +554,25 @@ impl Engine {
             .map_err(PyValueError::new_err)
     }
 
-    #[pyo3(signature = (workflow, payload = None))]
+    /// `route` and `method`: where the request came from (`POST /initiate`),
+    /// recorded on the job.
+    #[pyo3(signature = (workflow, payload = None, route = None, method = None))]
     fn initiate_async(
         &self,
         py: Python<'_>,
         workflow: &str,
         payload: Option<&Bound<'_, PyAny>>,
+        route: Option<&str>,
+        method: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
         let input = opt_map(payload)?;
-        let res = py.detach(|| self.inner.read().unwrap().initiate_async(workflow, input));
+        let (route, method) = (route.unwrap_or(""), method.unwrap_or(""));
+        let res = py.detach(|| {
+            self.inner
+                .read()
+                .unwrap()
+                .initiate_async_from(workflow, route, method, input)
+        });
         run_result(py, res.map_err(|m| (None, m)))
     }
 

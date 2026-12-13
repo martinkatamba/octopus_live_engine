@@ -230,9 +230,24 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             (D25). The core, Go and the Python engine do from their next
             releases; tests in each (`async_payload_test.rs`,
             `async_payload_test.go`, `test_async_payload.py`).
-      - [ ] Decide, then align: a job started by `POST /initiate` has an
+      - [x] Decide, then align: a job started by `POST /initiate` has an
             empty `route` and `method` in the core, Go and Python. Java
             4.0.0 records them, as a declared route's job does everywhere.
+            Decided 2026-12-13: record them, and the client (D26). The core
+            has `initiate_async_from` (C ABI `octopus_initiate_async_from`,
+            Python `initiate_async(..., route=, method=)`), Go
+            `InitiateAsyncFrom`, .NET `InitiateFromAsync`; every SDK's
+            `/initiate` passes its path and method, and Go, Rust and .NET now
+            pass the client IP as their `/execute` does. Tests in each.
+      - [ ] Go and Rust: `POST /initiate` skips the injection step their
+            `/execute` runs (found 2026-12-13). A client can send
+            `_injected_<key>` fields and they reach the activities, and what
+            auth middleware sets (the authenticated user) isn't applied, so
+            the client's own `user_id` stands. Shown in Go by a test: on
+            `/execute` the activity saw `user_id=alice` from the middleware;
+            on `/initiate`, `user_id=mallory` and `_injected_role=admin` from
+            the body. Rust's handler has no `extract_injections` call either.
+            Python and .NET apply it on `/initiate`.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was

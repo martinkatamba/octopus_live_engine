@@ -14,6 +14,13 @@ type ILiveWorkflowUseCase interface {
 	ListExecutionStates(ctx context.Context, workflowName string, limit int) ([]*models.ExecutionState, error)
 }
 
+// IInitiateFromUseCase starts a workflow in the background and records where
+// the request came from (POST /initiate's path and method) on the job, as a
+// declared route's job records its own.
+type IInitiateFromUseCase interface {
+	InitiateAsyncFrom(ctx context.Context, workflowName, route, method string, payload map[string]interface{}) (*models.ExecutionState, error)
+}
+
 // ISignalUseCase resumes workflows paused at await_signal steps.
 type ISignalUseCase interface {
 	Signal(ctx context.Context, jobID, name string, data, by map[string]interface{}) (*models.ExecutionState, error)

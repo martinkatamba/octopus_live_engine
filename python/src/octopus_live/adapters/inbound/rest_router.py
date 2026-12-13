@@ -299,7 +299,10 @@ def create_live_router(
                 payload["job_id"] = job_id
                 extract_injections(request, payload)
 
-                state = await workflow_use_case.initiate_async(w_name, payload)
+                # The job records where it came from, as a declared route's does.
+                state = await workflow_use_case.initiate_async(
+                    w_name, payload, route=request.url.path, method=request.method
+                )
                 response.headers["X-Job-ID"] = state.job_id
                 return {
                     "status": "INITIATED",

@@ -690,8 +690,21 @@ func RegisterLiveRoutesWithConfig(
 				}
 				jobID := extractOrCreateJobID(c, payload)
 				payload["job_id"] = jobID
+				clientIP := c.ClientIP()
+				if clientIP == "" {
+					clientIP = "127.0.0.1"
+				}
+				payload["client_host"] = clientIP
+				payload["client_ip"] = clientIP
 
-				state, err := workflowUseCase.InitiateAsync(c.Request.Context(), wName, payload)
+				// The job records where it came from, as a declared route's does.
+				var state *models.ExecutionState
+				var err error
+				if from, ok := workflowUseCase.(ports.IInitiateFromUseCase); ok {
+					state, err = from.InitiateAsyncFrom(c.Request.Context(), wName, c.Request.URL.Path, c.Request.Method, payload)
+				} else {
+					state, err = workflowUseCase.InitiateAsync(c.Request.Context(), wName, payload)
+				}
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 					return

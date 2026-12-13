@@ -727,9 +727,14 @@ public static class LiveEndpointRouteExtensions
                 if (!CheckAuth(ctx)) return Results.Unauthorized();
                 var jobId = ExtractOrCreateJobId(ctx, payload);
                 payload["job_id"] = jobId;
+                var clientIp = ExtractClientIp(ctx);
+                payload["client_ip"] = clientIp;
+                payload["client_host"] = clientIp;
                 InjectAuthContext(ctx, payload);
 
-                var state = await workflowUseCase.InitiateAsync(wfName, payload, ctx.RequestAborted);
+                // The job records where it came from, as a declared route's does.
+                var state = await workflowUseCase.InitiateFromAsync(
+                    wfName, ctx.Request.Path.Value, ctx.Request.Method, payload, ctx.RequestAborted);
                 ctx.Response.Headers["X-Job-ID"] = state.JobId;
                 return Results.Ok(new
                 {
