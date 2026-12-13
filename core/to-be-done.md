@@ -44,8 +44,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] Python: 29/29 (see done.md).
   - [x] .NET: 40/40 on the core (its runner, 2026-11-27, see below; the
         SDK has had no engine of its own since 2.0.0).
-  - [ ] Java: 35/41 (its runner, 2026-12-13; reported, not gated, with
-        `check.py --report-only java`). Gate it once it passes. The 6
+  - [ ] Java: 37/41 (its runner, 2026-12-13; reported, not gated, with
+        `check.py --report-only java`). Gate it once it passes. The 4
         failing cases, by cause:
         - [x] Retries and timeouts (006, 007, 034): fixed for 2.3.0
           (prepared 2026-12-12). `PipelineManager.runActivity` is a port of
@@ -62,9 +62,23 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           Go's: the `rule:` parser (D2, refused at load), the operator list
           with its aliases (D3), `[i]` paths, step-level `then`/`else`, and
           condition traces (D20).
-        - Async steps: the activity runs, but its trace stays
-          `ASYNC_DISPATCHED`; nothing sets `ASYNC_COMPLETED` or
-          `ASYNC_FAILED` (022, 023).
+        - [x] Async steps (022, 023, D7): fixed for 4.0.0 (prepared
+          2026-12-13). A port of Go's: `IAsyncActivityDispatcher` gains a
+          default `setCompletionHook`, which the in-memory dispatcher and
+          the Temporal one (its local fallback, or the workflow's result)
+          call when an activity finishes. `PipelineManager` records the
+          outcome by job and step (the last 2000), applies it in
+          `snapshot` so the running job's saves keep it, and saves the
+          stored job again. The HTTP server's save after the run goes
+          through `LiveEngine.saveExecutionState`, under the same lock, so
+          it can't write `ASYNC_DISPATCHED` back. `AsyncStepsTest` covers
+          it.
+        - `POST /initiate` saves the job it returns after the run has
+          started in the background, so it can overwrite the run's own
+          saves with `RUNNING` (found 2026-12-13).
+        - An async step gets all the job's data; blueprint-reference says
+          it gets everything except masked fields, or only its `input`
+          keys (Java ignores `input`; found 2026-12-13).
         - Sagas: a compensation's output isn't merged into the job data
           (014, D4), and `pivot` is ignored (028, D9; documented).
         - [x] Masking (020): fixed for the next release (prepared

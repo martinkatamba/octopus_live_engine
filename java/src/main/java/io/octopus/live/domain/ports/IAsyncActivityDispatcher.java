@@ -40,4 +40,21 @@ public interface IAsyncActivityDispatcher {
 
     /** Stops the dispatcher's worker and connections, if it has any. */
     default void shutdown() {}
+
+    /**
+     * Called once with a dispatched activity's outcome, so the engine can
+     * record it on the stored job: {@code ASYNC_COMPLETED} or
+     * {@code ASYNC_FAILED} (decision D7).
+     */
+    @FunctionalInterface
+    interface CompletionHook {
+        /** {@code error} is null when the activity succeeded. */
+        void onDone(String jobId, String stepId, Map<String, Object> result, Throwable error);
+    }
+
+    /**
+     * Sets the hook the dispatcher calls when a dispatched activity finishes.
+     * A dispatcher that can't tell leaves its steps {@code ASYNC_DISPATCHED}.
+     */
+    default void setCompletionHook(CompletionHook hook) {}
 }
