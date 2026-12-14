@@ -1176,7 +1176,8 @@ Done so far is in done.md.
       `await_signal` fails to load with the D24 message. The conformance
       runner, built against the published jar, gives 33/41 with the same
       8 failures as 2.3.0.
-- [ ] Publish `octopus-live-wire` 4.0.0 (Java; prepared 2026-12-14). Since
+- [x] Publish `octopus-live-wire` 4.0.0 (Java; published 2026-12-14 from
+      `909c6fe`). Since
       3.0.0, `java/` changed in #93–#104, the conformance fixes and the bugs
       they turned up:
       - Breaking: masked fields are masked in the stored job, history,
@@ -1201,6 +1202,14 @@ Done so far is in done.md.
       Publish as before: `java` with `publish` (module `java`), the `maven`
       deployment, then *Publish* at central.sonatype.com. The old name stays
       at 1.0.1.
+      The `java` workflow finished at 07:30 UTC and Maven Central served
+      the jar from 07:35. The first push run after the merge failed on
+      JDK 17 when Central answered 429; a rerun passed, and #117 gave the
+      workflow a Maven cache that falls back and longer retries. Checked
+      after the release: hello_world, copied out of the repo and built
+      with an empty local Maven repository, gets 4.0.0 from Central and
+      answers its three README requests (200, 200, `{}` with a 400); the
+      visualizer answers.
 
 ## Phase 6: Go, decide
 
@@ -1388,8 +1397,9 @@ Done so far is in done.md.
       hello_world, on 1.2.0 from crates.io (which builds core 0.3.0),
       answers its three README requests (200, 200, `{}` with a 400) and
       serves the visualizer.
-- [ ] Publish `octopus-live-core` 0.4.0, `octopus-live-ffi` 0.4.0 and
-      `octopus_live_engine` 2.0.0 (prepared 2026-12-14).
+- [x] Publish `octopus-live-core` 0.4.0, `octopus-live-ffi` 0.4.0 and
+      `octopus_live_engine` 2.0.0 (published 2026-12-14, all three from
+      `701cc9b`).
       - Core 0.4.0:
         - D25 (#110): a background step without `input` gets a masked field
           deeper in the data masked, as the stored job shows it.
@@ -1415,6 +1425,10 @@ Done so far is in done.md.
       cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
       cd ../rust && cargo publish
       ```
+      Published between 10:42 and 10:47 UTC. Checked after the release,
+      outside the repo: hello_world, on 2.0.0 from crates.io (which builds
+      core 0.4.0 from crates.io too), answers its three README requests
+      (200, 200, `{}` with a 400) and serves the visualizer.
 
 ## The core: visualizer and saga gaps
 
