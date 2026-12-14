@@ -38,6 +38,20 @@ installs this one. The import is `octopus_live` under either name.
 - **A job started by `POST /initiate` records its route, method and
   client**, as a declared route's job does (decision D26). Up to 3.0.0 they
   were empty. `initiate_async` takes `route=` and `method=` for the same.
+- **What auth middleware sets wins over the request** (security fix), on
+  `/execute`, `/initiate` and declared routes, on both engines, as in the
+  other SDKs. Up to 3.0.0 a value in the body or query, such as `user_id`,
+  replaced the one the middleware took from the token, so a signed-in user
+  could act as someone else. Now:
+  - an injected value always wins, and the token's `user_id`, `tenant_id`
+    and `customer_tier` claims win over the request unless the claims
+    mapper set them;
+  - `_injected_*` and `_auth_claims` sent by a client are dropped, so an
+    activity can trust them;
+  - `client_ip` and `client_host` are the caller's address. A client can no
+    longer set them in the body, and `X-Forwarded-For` / `X-Real-IP` count
+    only from `trusted_proxies`, as this README already said. Behind a
+    proxy, list it there, or every job shows the proxy's address.
 
 ### Upgrading to 3.0.0
 

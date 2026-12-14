@@ -29,7 +29,6 @@ def create_live_router(
     only, or the API key when one is set."""
     router = APIRouter()
     models = model_registry or {}
-    tooling = [Depends(tooling_guard or ToolingGuard(api_key=api_key))]
 
     def check_auth(request: Request):
         # With an API key set, a request must carry exactly that key (X-API-Key, or
@@ -49,44 +48,41 @@ def create_live_router(
             job_id = new_job_id()
         return str(job_id)
 
+    guard = tooling_guard or ToolingGuard(api_key=api_key)
+    tooling = [Depends(guard)]
+
     def extract_client_host(request: Request) -> str:
-        fwd = request.headers.get("X-Forwarded-For") or request.headers.get("x-forwarded-for")
-        if fwd:
-            return fwd.split(",")[0].strip()
-        real_ip = request.headers.get("X-Real-IP") or request.headers.get("x-real-ip")
-        if real_ip:
-            return real_ip.strip()
-        if request.client and request.client.host:
-            return request.client.host
-        return "127.0.0.1"
+        # The TCP peer; X-Forwarded-For / X-Real-IP only from a trusted proxy.
+        return guard.client_ip(request)
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
-        # 1. Injected workflow claims from Bearer/Auth middlewares
-        injections = getattr(request.state, "workflow_injections", None)
-        if isinstance(injections, dict):
-            for k, v in injections.items():
-                if k not in payload:
-                    payload[k] = v
-                payload[f"_injected_{k}"] = v
+        """What trusted middleware set wins over the request, as in the core's
+        `apply_injections`: a client can't send `_injected_*`, `_auth_claims`
+        or its own address, and can't replace an injected value."""
+        for k in [k for k in payload if isinstance(k, str) and (k.startswith("_injected_") or k == "_auth_claims")]:
+            del payload[k]
 
-        # 2. Raw auth claims
+        # 1. Values from auth middlewares (BearerAuthAndClaimsMiddleware maps claims to them)
+        injections = getattr(request.state, "workflow_injections", None)
+        if not isinstance(injections, dict):
+            injections = {}
+        for k, v in injections.items():
+            payload[k] = v
+            payload[f"_injected_{k}"] = v
+
+        # 2. Raw auth claims; a few well-known ones fill in what the mapper left out
         claims = getattr(request.state, "auth_claims", None)
         if isinstance(claims, dict):
             payload["_auth_claims"] = claims
-            if "customer_tier" in claims and "customer_tier" not in payload:
-                payload["customer_tier"] = claims["customer_tier"]
-            if "tenant_id" in claims and "tenant_id" not in payload:
-                payload["tenant_id"] = claims["tenant_id"]
-            if "user_id" in claims and "user_id" not in payload:
-                payload["user_id"] = claims["user_id"]
+            for key in ("customer_tier", "tenant_id", "user_id"):
+                if key in claims and key not in injections:
+                    payload[key] = claims[key]
 
-        # 3. Source Client IP
+        # 3. The client's address
         client_host = extract_client_host(request)
         payload["_client_host"] = client_host
-        if "client_ip" not in payload:
-            payload["client_ip"] = client_host
-        if "client_host" not in payload:
-            payload["client_host"] = client_host
+        payload["client_ip"] = client_host
+        payload["client_host"] = client_host
 
 
     def _map_error_status_code(error_str: Optional[str]) -> int:

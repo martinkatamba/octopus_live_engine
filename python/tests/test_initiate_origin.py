@@ -48,7 +48,7 @@ def test_initiate_records_route_method_and_client(mode, tmp_path):
 
     # While the run waits in its activity, and once it has finished.
     st = stored()
-    assert (st.route, st.method, st.client_host) == (PATH, "POST", "testclient")
+    assert (st.route, st.method, st.client_host) == (PATH, "POST", "127.0.0.1")
     release.set()
     for _ in range(150):
         st = stored()
@@ -56,7 +56,7 @@ def test_initiate_records_route_method_and_client(mode, tmp_path):
             break
         asyncio.run(asyncio.sleep(0.02))
     assert st.status.value == "COMPLETED"
-    assert (st.route, st.method, st.client_host) == (PATH, "POST", "testclient")
+    assert (st.route, st.method, st.client_host) == (PATH, "POST", "127.0.0.1")
 
 
 @pytest.mark.parametrize("mode", ENGINES)

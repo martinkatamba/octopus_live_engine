@@ -249,10 +249,43 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             `/execute` the activity saw `user_id=alice` from the middleware;
             on `/initiate`, `user_id=mallory` and `_injected_role=admin` from
             the body. Rust's handler had no `extract_injections` call either.
-            Python and .NET already applied it on `/initiate`. Fixed
-            (prepared 2026-12-13): both handlers now run it, as `/execute`
-            does; declared routes already did. `initiate_injection_test` in
-            each fails without the fix.
+            Python and .NET ran their own injection step on `/initiate`,
+            though that step was wrong too (next item). Fixed (#112): both
+            handlers now run it, as `/execute` does; declared routes already
+            did. `initiate_injection_test` in each fails without the fix.
+      - [ ] Python, .NET and Java: the injection step itself is weaker than
+            the core's `apply_injections` (found 2026-12-14, preparing Java
+            4.0.0; the audit had only compared `/initiate` with `/execute`).
+            The same forged request (`user_id=mallory`, `_injected_role`,
+            `_injected_user_id`, `_auth_claims`, `client_ip`) was sent to
+            `/execute`, `/initiate` and a declared route, with and without a
+            middleware injecting `user_id=alice`:
+            - [x] Python, both engines, every route: the body's `user_id`
+              beat the injected one (`if k not in payload`), so a signed-in
+              user could act as another; client `_injected_*` and
+              `_auth_claims` reached the activity; `client_ip` and
+              `client_host` came from the body, and `X-Forwarded-For` was
+              trusted from anyone, against the README. Fixed (prepared
+              2026-12-14): `extract_injections` follows `apply_injections`,
+              the token's `user_id` / `tenant_id` / `customer_tier` claims
+              win unless the mapper set them, and the address comes from
+              the tooling guard's `client_ip` (`trusted_proxies`, or the
+              core). `test_injections.py`; 12 of its cases fail without the
+              fix.
+            - [ ] .NET (`InjectAuthContext`): the injected user wins and the
+              address can't be set, but client `_injected_*` and
+              `_auth_claims` reach the activity on every route, and
+              `_injected_<key>` is never set, so a forged
+              `_injected_user_id=mallory` sits beside `user_id=alice`.
+            - [ ] Java (from the code: `LiveHttpServer` lines 840, 926, 992):
+              as .NET. Java never writes `_injected_*` or `_auth_claims`
+              itself, so its own activities are less exposed.
+            - Go, Rust and the core: none of these.
+            - Proposed: write the rule down as a decision, so all five
+              follow it.
+      - [ ] Python accepts the API key as `?api_key=` by default; Go and
+            Rust only with `AllowAPIKeyInQuery` (a key in a URL ends up in
+            logs). Found 2026-12-14, not changed.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was
