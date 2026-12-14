@@ -436,7 +436,8 @@ async def test_jobs_list_view_and_telemetry_endpoints():
         ]
     )
 
-    engine = OctopusLiveEngine()
+    # X-Forwarded-For counts only from a trusted proxy: here, the test client.
+    engine = OctopusLiveEngine(trusted_proxies=["127.0.0.1"])
     engine.blueprint_repo.save(bp)
     engine.register_activities(MockActivities())
 
