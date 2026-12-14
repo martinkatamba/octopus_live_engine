@@ -833,6 +833,35 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       3.0.0 and core 0.3.0.
+- [ ] Publish `octopus-core` 0.4.0 and `octopus-live-wire` 4.0.0, which pins
+      it (Python; prepared 2026-12-14).
+      - The wheel is core 0.4.0, as on crates.io: a background step without
+        `input` gets nested masked fields masked (D25), and `initiate_async`
+        takes `route=` and `method=` (D26). Otherwise the binding's Python
+        API is unchanged.
+      - The SDK, since 3.0.0 (#107–#111, #113, #118):
+        - Breaking: a background step gets only its `input` (the parser
+          used to drop it), and on the Python engine never the masked
+          fields; HTTP job IDs are `job_` and a UUID (D16); `?api_key=`
+          counts only with `allow_api_key_in_query=True` (D28);
+          `X-Forwarded-For` counts only from `trusted_proxies`.
+        - Security: what auth middleware sets wins over the request, and
+          answers leave out `_injected_*` and `_auth_claims` (D27).
+        - Also: `initiate_async` runs the job it returns, masked; a job
+          started by `POST /initiate` records its route, method and client
+          (D26).
+      - Major. The README's "Upgrading to 4.0.0" covers each. It pins
+        `octopus-core==0.4.0`, both as the platform dependency and in the
+        `core` extra.
+      - `octopus-live-engine` (the old name) stays at 1.3.0: it requires
+        `octopus-live-wire>=1.3.0`, so it installs 4.0.0 too.
+      `uv.lock` is relocked after publishing, as for 0.3.0: it can't
+      resolve `octopus-core` 0.4.0 before it's on PyPI, and CI doesn't
+      read it.
+
+      Publish as before: `python-wheels` with `publish` on `main`. The
+      `pypi` deployment uploads the core's wheels, then `pypi-wire` the
+      SDK, then the old name, which is already there.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see

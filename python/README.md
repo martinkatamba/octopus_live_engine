@@ -16,7 +16,9 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
-### Upgrading from 3.0.0
+### Upgrading to 4.0.0
+
+4.0.0 runs on `octopus-core` 0.4.0, which pip installs with it.
 
 - **A background step (`async: true`) gets only its `input` fields** (plus
   `job_id`), as blueprint-reference says and the other SDKs do. Up to 3.0.0
