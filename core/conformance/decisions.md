@@ -12,8 +12,8 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 |---|---|---|---|
 | D1 | A step with both an `activity` and a `condition` runs its activity only when the condition holds. A false condition skips the step; the steps around it still run. | 002 | — |
 | D2 | `rule:` expressions support `and`, `or`, `==`, `!=`, `<`, `<=`, `>`, `>=`. A rule that does not parse is refused when the blueprint loads; it is never evaluated as true or false. | 005, 029 | — |
-| D3 | Live and Temporal blueprints share one condition language: `condition` (`field`/`variable`, `operator`, `value`, `then_steps`/`else_steps`), `branching_step`, `conditions` groups with `match: all` or `any`, `then`/`else`, and the Temporal engines' operator list (long names, with the short forms such as `gt` and `eq` as aliases). | 004, 015, 016, 018 | — |
-| D4 | A compensation's output is merged into the job data, so the final state shows what was undone. | 014 | — |
+| D3 | Live and Temporal blueprints share one condition language: `condition` (`field`/`variable`, `operator`, `value`, `then_steps`/`else_steps`), `branching_step`, `conditions` groups with `match: all` or `any`, `then`/`else`, and the Temporal engines' operator list (long names, with the short forms such as `gt` and `eq` as aliases). An operator name not on that list is refused when the blueprint loads, as D2 refuses a rule that doesn't parse; until 2026-12-14 the live engines treated it as false and the Temporal engines as `equals` (decided 2026-12-14). | 004, 015, 016, 018 | all (unknown operators) |
+| D4 | A compensation's output is merged into the job data, so the final state shows what was undone. With `compensation_mode: async` the compensations run after the job has returned, so the returned state doesn't have their output; it is merged into the stored job when they finish (decided 2026-12-14). | 014 | all (async mode) |
 | D5 | A field listed under `masking` is hidden everywhere the engine records or shows a job: the state that execute returns, the stored job's data and output, step traces, history, events, the visualizer, and the generic `/execute`, signal and error responses. Two things get the real value: activities, and the response of a declared `api:` route, which the engine passes to the host separately from the state (refined 2026-10-28, so a login route can return the token it issues). | 019, 020 | .NET |
 | D6 | Sending the same `job_id` again replays the stored result of the first run; the steps do not run again. | 021 | — |
 | D7 | The stored job records each async step's outcome: `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error. | 022, 023 | — |
@@ -32,9 +32,12 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D20 | A condition is traced when it decides a step that has no work of its own, or skips a step that has. The trace's activity is `condition`; its input holds every field the condition names, keyed by the path as written, whether or not a short-circuited `and`/`or` reached it (null when missing, masked like any payload); its output holds `result`, `branch` (`then`, `else` or `skip`) and, when the step's own work did not run, `skipped: true`. Engines may add keys of their own to the output. Decided 2026-11-01. | 037 | — |
 | D21 | A step with an activity (or loop), a condition and branches runs its own work first when the condition holds, then the `then` branch, then the next step; the branch sees the work's output. When the condition is false the work is skipped (D1) and the `else` branch runs. Decided 2026-11-01. | 038 | — |
 | D22 | A loop with `collect: <field>` puts each item's outcome in that data field when the loop ends: `{"total", "succeeded": [{"index", "item", "output"}], "failed": [{"index", "item", "error"}]}`, in item order, the lists empty rather than missing. `total` counts the items run; `error` is the item's message as in its `_error`. Without `continue_on_error`, the field is written before the step fails, with the failed item in `failed`. `<step_id>_results` and the trace are unchanged. Decided 2026-12-11. | 039, 040 | — |
-| D24 | **Proposed 2026-12-12, not decided.** A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
+| D23 | Loops are checked at load, and a loop can run a body of steps per item. Refused at load: a `loop` or `for_each` with neither `activity` nor `steps`; one with both; and a loop step whose `condition`/`conditions`, or any step in its `then_steps`/`else_steps`, names the item variable (`item_variable`, default `item`), `_item` or `_index`, which are never in scope there. `loop.steps` runs once per item with the item in scope; see [D23 in detail](#d23-loop-checks-and-loop-bodies). An SDK that ships the checks takes a major version. Decided 2026-12-14. | planned | all |
+| D24 | **Decided 2026-12-14** (proposed 2026-12-12). A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
 | D25 | A background step (`async: true`) with `input` gets only those fields, plus `job_id`, as they are: listing a masked field is the opt-in. Without `input` it gets all the data except the fields masked anywhere in the blueprint (also as `_injected_<field>`), and a masked field deeper in the data is masked, as in a stored job. Decided 2026-12-13. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
+| D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | Python, .NET (fixes in review), Java |
+| D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`), since URLs end up in logs. Decided 2026-12-14. | — | Python |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -46,11 +49,14 @@ since 2026-12-13 (cases 014, 019, 020, 022, 023, 028, 031, 033 and 035 by
 its runner), so it passes every case. D9 still needs documenting in the public docs. On D25 and D26 every engine conforms
 from 2026-12-13, by its own tests: Java from 4.0.0, and the core (so Rust,
 .NET and Python on the core), Go and the Python engine from their next
-releases. The conformance report shows the current state.
+releases. D23, D24, D27, D28, and the 2026-12-14 additions to D3 and D4,
+are decided but not yet implemented everywhere; "Engines to change" says
+where. The conformance report shows the current state.
 
 ## D24: waiting for a signal
 
-**Proposed 2026-12-12; not decided.** Open questions are at the end.
+**Decided 2026-12-14** (proposed 2026-12-12); the open questions were
+settled as listed at the end.
 
 **Why.** Tested on 2026-12-12 with a blueprint that waits for
 `manager_approval` between `RequestExpense` and `PayExpense`:
@@ -99,6 +105,7 @@ webhook (a payment confirmation, an identity check, a carrier update).
 | `name` | both | The wait's name. Required. |
 | `source` | both | `human` (default) or `webhook`. |
 | `roles` | human | The signal is accepted only from a caller whose verified claims hold one of these roles (as `RoleAuthorizationMiddleware`, D11). Without it, the signal route needs the engine API key, as today. |
+| `allow_self` | human | `true` lets the caller who started the job send the signal. Default `false`: self-approval is refused (`403`). |
 | `events` | webhook | Event names that end the wait. Default: `[name]`. |
 | `event_field` | webhook | Where the event name is in the body. Without it, the event is `name`. |
 | `correlate` | webhook | How a signal sent to the shared webhook URL finds its job: the value at `body` must equal the job's `job_field` (default `job_id`). Without it, only the job's own URL works. |
@@ -249,19 +256,87 @@ The runner contract needs:
 
 Until then, each SDK's own tests cover the HTTP parts.
 
-### Open questions
+### Settled questions (2026-12-14)
 
-1. **A job started without a verified identity.** May anyone holding its
-   `status_url` look it up (the job ID is a random UUID, D16), or only the
-   engine API key?
-2. **Self-approval.** Should a person's signal be refused when its `sub` is
-   the one that started the job?
-3. **Early signals.** How long are they kept: `timeout_seconds`, a fixed
-   hour, or a blueprint key?
-4. **Names.** The route paths (`result/`, `webhook/`) and the keys
-   (`correlate.body`, `correlate.job_field`, `verify.hmac_sha256`).
-5. **Signature schemes.** Is hex HMAC-SHA256 of the raw body enough to
-   start with? Some providers sign `timestamp.body` and send both in one
-   header; that would be a second scheme with a replay window.
-6. **Versions.** Answering `202` instead of `200` changes Go's and Rust's
-   paused response. Major or minor?
+1. **A job started without a verified identity** is looked up at its
+   `status_url` with the engine API key only (or by a caller with the
+   wait's `roles`). The job ID isn't treated as a secret: Python and .NET
+   accept client-chosen IDs, which can be guessable.
+2. **Self-approval** is refused (`403`) when the signal's verified `sub` is
+   the one that started the job, unless the wait sets `allow_self: true`.
+3. **Early signals** are kept for the wait's `timeout_seconds`, or one hour
+   when it has none.
+4. **Names** stay as proposed: `result/`, `signal/`, `webhook/`, and the
+   keys `correlate.body`, `correlate.job_field`, `verify.hmac_sha256`.
+5. **Signatures:** hex HMAC-SHA256 of the raw body (`hmac_sha256`) and
+   `api_key` first. A timestamped scheme with a replay window can come
+   later as another `verify` key, without changing these.
+6. **Versions:** an SDK that ships D24 takes a major version, since the
+   paused answer changes from `200` to `202`.
+
+## D23: loop checks and loop bodies
+
+**Decided 2026-12-14.** Why: a loop's own `condition` is evaluated once,
+before any item, and a loop with no `activity` skips every item, so
+blueprints that branch per item ran the wrong steps without an error (see
+to-be-done).
+
+### Checks at load
+
+Refused, naming the step:
+
+- a `loop` or `for_each` with neither `activity` nor `steps` (it does
+  nothing);
+- a loop with both `activity` and `steps` (a body that wants the activity
+  lists it as its first step);
+- a loop step whose `condition` or `conditions`, or any step in its
+  `then_steps` / `else_steps`, names the item variable (`item_variable`,
+  default `item`), `_item` or `_index`. The gate runs before any item and
+  the branches after the loop, in the job's scope. A job field that
+  shares the variable's name is refused too.
+
+Refusing breaks blueprints that load today, so an SDK that ships the
+checks takes a major version.
+
+### `loop.steps`
+
+```yaml
+- id: step_ship_each
+  loop:
+    items_field: orders
+    item_variable: order
+    continue_on_error: true
+    collect: shipped
+    steps:
+      - id: step_route
+        condition:
+          rule: "order.subtotal >= 100"
+          then_steps:
+            - {id: step_free_express, activity: HandleFreeExpress}
+          else_steps:
+            - {id: step_parcel, activity: HandleStandardParcel}
+```
+
+- **Scope:** each item runs on a copy of the job's data plus the item
+  (`item_variable`, `_item`, `_index`). What a body step returns is seen by
+  the item's next steps only.
+- **Output:** an item's output, in `collect` (D22) and `<step_id>_results`,
+  is its steps' outputs merged in order. It is not merged into the job's
+  data.
+- **Failure:** an item fails when one of its steps fails (after that step's
+  `retry_policy`); its remaining steps don't run. With `continue_on_error`
+  the loop goes on to the next item, and `failed[].error` is that step's
+  error; without it, the loop step fails (D19).
+- **Refused in the body:** `jump_to`, `rewind_to_step_index`, `async`,
+  `await_signal`, `settle`, `terminate`, `compensate`, `is_output`,
+  `compensation` (per-item compensation may come later as its own
+  decision), and a nested `loop`.
+- **Limits:** `max_iterations` is for the whole loop; `timeout_seconds` and
+  `exceptions` apply per body step, as on any step.
+- **Traces:** nested under the loop's trace, as `items: [{index, steps:
+  [...]}]`. The visualizer draws the body inside the loop's node, with the
+  count of items per branch.
+
+Conformance cases come first (a branch per item, a failed item with and
+without `continue_on_error`, `collect` with branches), then the core, Go,
+the Python engine and Java, as for D22.

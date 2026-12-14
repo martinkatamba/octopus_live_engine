@@ -183,12 +183,12 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
       slow one blocks every other request. Consider `asyncio.to_thread`.
 - [ ] Open detail of D4: with `compensation_mode: async`, compensations run
       after the run has returned, so their output can't be merged into the
-      returned state. Should it be merged into the stored job when they
-      finish?
-      (Same in Rust and Go.)
+      returned state. Decided 2026-12-14 (D4): merge it into the stored job
+      when they finish. To implement in every engine (none does today).
 - [ ] Open detail of D3: an unknown operator name is false in the live
-      engines. The Temporal engines fall back to `equals` instead. Pick one,
-      or refuse unknown operators at load, like D2.
+      engines. The Temporal engines fall back to `equals` instead. Decided
+      2026-12-14 (D3): refuse unknown operators at load, like D2. To
+      implement in every engine, with a conformance case.
 - [ ] Audit of the other SDKs for the bugs fixed in Java for 4.0.0 (done
       2026-12-13). The published Go v1.2.0, Rust 1.2.0, .NET 2.1.0 and
       Python 3.0.0 (on the core, and on its own engine) each served one
@@ -314,17 +314,17 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         - A loop step whose own `condition` or `conditions` names its
           `item_variable` (default `item`), `_item` or `_index` is refused:
           the gate is evaluated before any item, so those are never in
-          scope. Open: refuse or warn. A job field can share the
+          scope. Refuse (D23). A job field can share the
           variable's name (`order` in the data, `item_variable: order`);
           then the gate reads the job's field, which is legal but almost
           certainly not meant. Steps in the loop step's `then_steps` /
           `else_steps` run after the loop, in the job's scope, so the same
-          applies to them; check the whole branch, or only the gate.
+          applies to them; D23 checks the whole branch.
         - Each is a decision (refused keys, like D2), with conformance
           cases, in every engine. Refusing breaks a blueprint that loads
           today, so the SDKs take a minor version at least, as when Java
-          2.0.0 refused `allowed_initiator_roles` and `store: sqlite`;
-          decide whether it's major.
+          2.0.0 refused `allowed_initiator_roles` and `store: sqlite`.
+          Decided 2026-12-14 (D23): major.
   - [ ] Design `loop.steps`: a per-item body of ordinary steps, run once
         for each item with `item_variable`, `_item` and `_index` in scope,
         so the branching is in the blueprint and the visualizer:
@@ -355,7 +355,11 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         ```
         A new key, not the step's `condition`: D1 gives that one a
         meaning already, and making it per item would change blueprints
-        that use it. To decide (a new decision, D23):
+        that use it. Decided 2026-12-14 as
+        [D23](conformance/decisions.md#d23-loop-checks-and-loop-bodies):
+        `activity` with `steps` is refused; item outputs aren't merged into
+        the job's data; `compensation` in the body is refused at first;
+        traces nest under the loop's. The points as drafted:
         - `activity` and `steps` together: refuse, or run the activity
           first.
         - An item's scope: a copy of the job's data plus the item, as the
@@ -420,7 +424,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           `allowed_initiator_roles`; minor if it counts as a fix (decide at
           the release). `blueprint-reference.md`, both READMEs and the root
           README say so.
-  - [ ] Decide D24 (drafted 2026-12-12 in
+  - [x] Decide D24 (decided 2026-12-14; drafted 2026-12-12 in
         [conformance/decisions.md](conformance/decisions.md#d24-waiting-for-a-signal)):
         - a person's or a webhook's signal;
         - `202` with `status_url` for the paused request, and a lookup
@@ -428,7 +432,11 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         - for webhooks: signature checks, correlation, several event names,
           an immediate answer, and duplicate and early deliveries.
 
-        Six open questions are listed there.
+        The six open questions are settled there: lookup without a
+        verified identity needs the API key; self-approval is refused
+        unless `allow_self: true`; early signals are kept for the wait's
+        `timeout_seconds` (else an hour); names as drafted; body HMAC and
+        `api_key` first; an SDK shipping D24 takes a major version.
   - [ ] Runner contract: a `signal` action and a clock it can move (cases
         042–044 and 046–048); the HTTP contract for the `202`, the lookup,
         `roles` and `verify` (also wanted for D5's route rule).
