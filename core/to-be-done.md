@@ -1388,6 +1388,33 @@ Done so far is in done.md.
       hello_world, on 1.2.0 from crates.io (which builds core 0.3.0),
       answers its three README requests (200, 200, `{}` with a 400) and
       serves the visualizer.
+- [ ] Publish `octopus-live-core` 0.4.0, `octopus-live-ffi` 0.4.0 and
+      `octopus_live_engine` 2.0.0 (prepared 2026-12-14).
+      - Core 0.4.0:
+        - D25 (#110): a background step without `input` gets a masked field
+          deeper in the data masked, as the stored job shows it.
+        - D26 (#111): `initiate_async_from(workflow, route, method,
+          payload)` records where a job came from. `IWorkflowEngine` gains
+          it as a required method, and `initiate_async` calls it with no
+          route, so an implementor of the trait must add it: 0.4.0, not
+          0.3.1.
+      - ffi 0.4.0: on core 0.4.0, with `octopus_initiate_async_from`
+        (additive; the C contract stays version 1).
+      - Rust SDK 2.0.0: on core 0.4.0, whose types it re-exports, and whose
+        trait change reaches anyone who implements `IWorkflowEngine` for
+        `register_live_routes`. Also `/initiate` records its route, method
+        and client (D26), and applies middleware injections (#112). The
+        README's "Upgrading to 2.0.0" covers each.
+      - The Python wheel (`octopus-core` 0.4.0, with the Python SDK that
+        pins it) is prepared separately, as for 0.3.0. OctopusLiveWire
+        builds the core from source, so its next release carries 0.4.0.
+
+      By hand, on `main` after the merge, each needing the one before it on
+      crates.io:
+      ```sh
+      cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+      cd ../rust && cargo publish
+      ```
 
 ## The core: visualizer and saga gaps
 
