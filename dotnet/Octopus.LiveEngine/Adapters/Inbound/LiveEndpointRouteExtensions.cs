@@ -82,13 +82,26 @@ public static class LiveEndpointRouteExtensions
 
         string ExtractClientIp(HttpContext context) => corePipeline.ClientIp(context);
 
+        // Keys only trusted middleware sets; a client can't send them.
+        static bool IsInjectedKey(string k) => k.StartsWith("_injected_", StringComparison.Ordinal) || k == "_auth_claims";
+
+        // Job data as clients may see it: without what middleware injected (the core's public_data).
+        static Dictionary<string, object> PublicData(Dictionary<string, object> data) =>
+            data.Where(kv => !IsInjectedKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        // What trusted middleware set wins over the request, as in the core's apply_injections.
         void InjectAuthContext(HttpContext ctx, Dictionary<string, object> payload)
         {
+            foreach (var k in payload.Keys.Where(IsInjectedKey).ToList())
+            {
+                payload.Remove(k);
+            }
             if (ctx.Items.TryGetValue("workflow_injections", out var injObj) && injObj is Dictionary<string, object> injections)
             {
                 foreach (var (k, v) in injections)
                 {
                     payload[k] = v;
+                    payload["_injected_" + k] = v;
                 }
             }
             else if (ctx.Items.TryGetValue("auth_claims", out var claimsObj) && claimsObj is Dictionary<string, object> claims)
@@ -98,6 +111,10 @@ public static class LiveEndpointRouteExtensions
                 if (claims.TryGetValue("customer_tier", out var ct) && ct != null) payload["customer_tier"] = ct;
                 if (claims.TryGetValue("roles", out var r) && r != null) payload["roles"] = r;
                 if (claims.TryGetValue("email", out var em) && em != null) payload["email"] = em;
+            }
+            if (ctx.Items.TryGetValue("auth_claims", out var rawClaims) && rawClaims is Dictionary<string, object> authClaims)
+            {
+                payload["_auth_claims"] = authClaims;
             }
         }
 
@@ -620,11 +637,11 @@ public static class LiveEndpointRouteExtensions
                             job_id = state.JobId,
                             workflow_name = state.WorkflowName,
                             status = state.Status.ToString(),
-                            data = state.Data,
+                            data = PublicData(state.Data),
                             traces = state.Traces
                         });
                     }
-                    return Results.Ok(state.Data);
+                    return Results.Ok(PublicData(state.Data));
                 }
                 catch (Exception ex)
                 {
@@ -1085,7 +1102,7 @@ public static class LiveEndpointRouteExtensions
                     ctx.Response.Headers["X-Execution-Duration-Ms"] = sw.Elapsed.TotalMilliseconds.ToString("F2");
 
                     // The real output; the stored job is masked (decision D5).
-                    var outData = state.RouteOutput ?? state.OutputData ?? state.Data;
+                    var outData = state.RouteOutput ?? PublicData(state.OutputData ?? state.Data);
 
                     if (pipeline != null)
                     {
@@ -1101,7 +1118,7 @@ public static class LiveEndpointRouteExtensions
                             route = epRoute,
                             method = epMethod,
                             status = state.Status.ToString(),
-                            data = state.Data,
+                            data = PublicData(state.Data),
                             traces = state.Traces
                         }, statusCode: epStatus);
                     }
