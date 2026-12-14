@@ -272,20 +272,29 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
               the tooling guard's `client_ip` (`trusted_proxies`, or the
               core). `test_injections.py`; 12 of its cases fail without the
               fix.
-            - [ ] .NET (`InjectAuthContext`): the injected user wins and the
-              address can't be set, but client `_injected_*` and
-              `_auth_claims` reach the activity on every route, and
-              `_injected_<key>` is never set, so a forged
-              `_injected_user_id=mallory` sits beside `user_id=alice`.
+            - [x] .NET (`InjectAuthContext`): the injected user won and the
+              address couldn't be set, but client `_injected_*` and
+              `_auth_claims` reached the activity on every route, and
+              `_injected_<key>` was never set, so a forged
+              `_injected_user_id=mallory` sat beside `user_id=alice`. Fixed
+              (prepared 2026-12-14): reserved keys are dropped, each
+              injection is also set as `_injected_<key>`, and the claims as
+              `_auth_claims`. Answers leave them out, as the core's
+              `public_data` does: `/execute` (and `?raw=1`), and a declared
+              route that falls back to the job data. `InjectionTests`; all 6
+              cases fail without the fix.
             - [ ] Java (from the code: `LiveHttpServer` lines 840, 926, 992):
               as .NET. Java never writes `_injected_*` or `_auth_claims`
               itself, so its own activities are less exposed.
             - Go, Rust and the core: none of these.
-            - Proposed: write the rule down as a decision, so all five
-              follow it.
+            - The rule is D27 (decided 2026-12-14), so all five follow it.
+      - [ ] Python's `/execute` answers with `_injected_*` and
+            `_auth_claims` (the token's claims), on both engines; Go, Rust,
+            the core and now .NET leave them out. Found 2026-12-14; D27 says
+            to leave them out.
       - [ ] Python accepts the API key as `?api_key=` by default; Go and
             Rust only with `AllowAPIKeyInQuery` (a key in a URL ends up in
-            logs). Found 2026-12-14, not changed.
+            logs). Found 2026-12-14; D28 makes the query opt-in.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was

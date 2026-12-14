@@ -121,6 +121,17 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading from 2.1.0
+
+- **A client can't send what auth middleware sets** (security fix), on
+  `/execute`, `/initiate` and declared routes, as in the other SDKs. Up to
+  2.1.0 the authenticated user already won, but `_injected_*` and
+  `_auth_claims` sent in the request reached the activities, so an activity
+  that trusted them could be fooled. Now they're dropped, and each injected
+  value is also set as `_injected_<key>`, with the token's claims as
+  `_auth_claims`. The `/execute` answer, and a declared route's when it
+  falls back to the job data, leave those keys out.
+
 ## Upgrading from 1.x
 
 2.0 drops the SDK's own .NET engine: every workflow runs on the core, as it
