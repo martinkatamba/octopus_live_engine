@@ -133,6 +133,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         trusted_proxies: Optional[List[str]] = None,
         tooling: str = "local",
         tooling_authorizer: Optional[ToolingAuthorizer] = None,
+        allow_api_key_in_query: bool = False,
         **kwargs: Any
     ):
         """`engine` is "auto" (the default: the Rust engine core when
@@ -148,9 +149,15 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         "local" (the default: this machine only, unless an API key is set,
         then the key is required), "api_key", "open" or "disabled" (404).
         `tooling_authorizer(request) -> bool` (or an awaitable), when given,
-        decides instead, unless the routes are disabled."""
+        decides instead, unless the routes are disabled.
+
+        The API key (`create_api_app(api_key=...)`) is read from the
+        `X-API-Key` header. `allow_api_key_in_query=True` also accepts
+        `?api_key=`, as Go's and Rust's `AllowAPIKeyInQuery` do (D28); keys in
+        URLs end up in proxy and server logs."""
         self.tooling = parse_tooling(tooling)
         self.tooling_authorizer = tooling_authorizer
+        self.allow_api_key_in_query = allow_api_key_in_query
         self.trusted_proxies = list(trusted_proxies or [])
         self.blueprint_repo = blueprint_repo or YamlBlueprintRepository(config_dir)
         self.activity_executor = activity_executor or CallableActivityExecutor()
@@ -809,7 +816,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             elif callable(mw):
                 app.middleware("http")(mw)
 
-        guard = ToolingGuard(self.tooling, self.tooling_authorizer, api_key, self.trusted_proxies, core=self.core)
+        guard = ToolingGuard(self.tooling, self.tooling_authorizer, api_key, self.trusted_proxies, core=self.core,
+                             allow_api_key_in_query=self.allow_api_key_in_query)
 
         @app.middleware("http")
         async def _guard_api_docs(request: Request, call_next):
@@ -821,7 +829,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                     return JSONResponse({"detail": denied.detail}, status_code=denied.status_code)
             return await call_next(request)
 
-        router = create_live_router(self, self, api_key=api_key, model_registry=self._models, tooling_guard=guard)
+        router = create_live_router(self, self, api_key=api_key, model_registry=self._models, tooling_guard=guard,
+                                    allow_api_key_in_query=self.allow_api_key_in_query)
         app.include_router(router)
 
         # Custom OpenAPI schema generator configuring Security Schemes dynamically based on active middlewares

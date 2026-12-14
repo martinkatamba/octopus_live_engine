@@ -700,7 +700,15 @@ def test_only_the_engines_own_api_key_is_accepted():
     execute = "/api/v1.0.0/ping/execute"
 
     assert client.post(execute, json={}, headers={"X-API-Key": "real-key"}).status_code == 200
-    assert client.post(execute + "?api_key=real-key", json={}).status_code == 200
+    # The key in the URL only when the host allows it (D28).
+    assert client.post(execute + "?api_key=real-key", json={}).status_code == 401
+    allowing = OctopusLiveEngine(allow_api_key_in_query=True)
+    allowing.register_activity("Ping", lambda payload: {"pong": True})
+    allowing.register_blueprint(WorkflowBlueprint(
+        workflow_name="ping", steps=[WorkflowStep(id="ping", activity="Ping")]))
+    allowed = TestClient(allowing.create_api_app(api_key="real-key"))
+    assert allowed.post(execute + "?api_key=real-key", json={}).status_code == 200
+    assert allowed.post(execute + "?api_key=wrong", json={}).status_code == 401
 
     assert client.post(execute, json={}).status_code == 401
     for key in ("wrong-key", "REAL-KEY", "real-key-2", "default-api-key", "secret-key", "katz-secret-key-12345"):

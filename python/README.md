@@ -52,6 +52,15 @@ installs this one. The import is `octopus_live` under either name.
     longer set them in the body, and `X-Forwarded-For` / `X-Real-IP` count
     only from `trusted_proxies`, as this README already said. Behind a
     proxy, list it there, or every job shows the proxy's address.
+- **Answers leave out what middleware injected** (decision D27): the
+  `/execute` answer, `?raw=1`, and a declared route that answers with the
+  job data no longer include `_injected_*` or `_auth_claims` (the token's
+  claims). Activities still get them.
+- **The API key comes from the `X-API-Key` header** (decision D28). Up to
+  3.0.0, `?api_key=` was accepted too, on every route and the tooling; a key
+  in a URL ends up in proxy and server logs. To keep accepting it, pass
+  `OctopusLiveEngine(allow_api_key_in_query=True)`, as Go's and Rust's
+  `AllowAPIKeyInQuery`.
 
 ### Upgrading to 3.0.0
 
