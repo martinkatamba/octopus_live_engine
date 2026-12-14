@@ -1150,6 +1150,31 @@ Done so far is in done.md.
       `await_signal` fails to load with the D24 message. The conformance
       runner, built against the published jar, gives 33/41 with the same
       8 failures as 2.3.0.
+- [ ] Publish `octopus-live-wire` 4.0.0 (Java; prepared 2026-12-14). Since
+      3.0.0, `java/` changed in #93–#104, the conformance fixes and the bugs
+      they turned up:
+      - Breaking: masked fields are masked in the stored job, history,
+        events, the `/execute` answer and the returned state (D5); a
+        declared route's real output is read from `getRouteOutput()`.
+        Generated job IDs are `job_` and a UUID (D16). An async step gets
+        only its `input`, or everything but masked fields, with nested ones
+        masked (D25). An `exceptions` entry matches subclasses (D14). A
+        `pivot: true` step stops compensation (D9).
+      - Also: async step outcomes are recorded (D7); compensation output is
+        merged (D4); the visualizer opens on the first declared route
+        (D18); `/initiate` saves the job once, with its route, method and
+        client (D26), and `initiateAsync` without a `job_id` runs the job
+        it returns; a middleware can be named alone; a body `job_id` is
+        used with `CorrelationIdMiddleware`.
+      - Major, since stored and returned data change. The README's
+        "Upgrading to 4.0.0" covers each.
+      The conformance runner gives 41/41 (33/41 for 3.0.0), and the gate
+      in `run.sh` now holds Java to it; `mvn test` runs 82 tests. The
+      install snippets, both examples and the root README say 4.0.0.
+
+      Publish as before: `java` with `publish` (module `java`), the `maven`
+      deployment, then *Publish* at central.sonatype.com. The old name stays
+      at 1.0.1.
 
 ## Phase 6: Go, decide
 
