@@ -28,6 +28,11 @@ on:
         options: [java, java/redirect]
         default: java
 
+# Maven Central answers 429 (Too Many Requests) now and then: retry longer
+# than Maven's default (3 tries, 5 s apart) before failing the build.
+env:
+  MAVEN_ARGS: -Daether.connector.http.retryHandler.count=6 -Daether.connector.http.retryHandler.interval=10000
+
 jobs:
   test:
     name: test (JDK ${{ matrix.java }})
@@ -42,7 +47,20 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      - name: Maven repository cache
+        # setup-java's `cache: maven` keys on the pom files with no fallback, so
+        # every version bump started empty and downloaded everything from
+        # Central. This falls back to the newest cache. The SDK's own jars,
+        # which the jobs install, aren't kept.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/io/github/martinkatamba
+          key: maven-${{ runner.os }}-jdk${{ matrix.java }}-${{ hashFiles('java/**/pom.xml', 'examples/java/**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-jdk${{ matrix.java }}-
+            maven-${{ runner.os }}-
       - name: Tests
         working-directory: java
         run: mvn -B test
@@ -93,11 +111,21 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: maven
           # Writes a settings.xml whose `central` server reads these variables.
           server-id: central
           server-username: CENTRAL_USERNAME
           server-password: CENTRAL_PASSWORD
+      - name: Maven repository cache
+        # As in the tests; JDK 17's cache is the one the test job just saved.
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/io/github/martinkatamba
+          key: maven-${{ runner.os }}-jdk17-${{ hashFiles('java/**/pom.xml', 'examples/java/**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-jdk17-
+            maven-${{ runner.os }}-
       - name: Is this version new on Maven Central?
         # A version can't be replaced on Maven Central.
         working-directory: ${{ inputs.module }}
