@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>3.0.0</version>
+    <version>4.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:3.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:4.0.0")`.
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -74,8 +74,10 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
   every error that extends it.
 - **An async step no longer gets masked fields** (nor does Temporal store
   them). Without `input` it gets all the job's data except the fields the
-  blueprint masks; with `input`, only the fields it lists, plus `job_id`.
-  Up to 3.0.0 it got everything, and `input` was ignored. An async activity
+  blueprint masks, and a masked field deeper in the data (`profile.password`)
+  arrives as `mask_value` (decision D25); with `input`, only the fields it
+  lists, plus `job_id`, as they are. Up to 3.0.0 it got everything, and
+  `input` was ignored. An async activity
   that needs a masked field must now list it in `input`.
 - **A middleware can be given by its name alone** (`- CorrelationIdMiddleware`),
   as blueprint-reference shows. Up to 3.0.0 such a blueprint was skipped at
