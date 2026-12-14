@@ -115,3 +115,45 @@ def test_forwarded_headers_count_from_a_trusted_proxy(mode, tmp_path):
     res = client.post("/api/v1.0.0/inj/execute", json={}, headers={"X-Forwarded-For": "203.0.113.9"})
     assert res.status_code == 200, res.text
     assert seen[0]["client_ip"] == "203.0.113.9"
+
+
+ANSWER_BLUEPRINT = """
+workflow_name: inj
+version: "1.0.0"
+steps:
+  - id: see
+    activity: See
+api:
+  - route: /api/v1.0.0/inj/declared
+    method: POST
+    steps:
+      - id: see
+        activity: See
+"""
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+@pytest.mark.parametrize("path", [
+    "/api/v1.0.0/inj/execute",
+    "/api/v1.0.0/inj/execute?raw=1",
+    "/api/v1.0.0/inj/declared",
+    "/api/v1.0.0/inj/declared?raw=1",
+])
+def test_answers_leave_injected_values_out(mode, path, tmp_path):
+    """D27: the token's claims and the injected copies stay on the server."""
+    e = OctopusLiveEngine(engine=mode)
+    e.register_activity("See", lambda p: {"seen": True})
+    e.use(InjectAlice())
+    bp_file = tmp_path / "inj.yaml"
+    bp_file.write_text(ANSWER_BLUEPRINT)
+    e.load_blueprint_file(str(bp_file))
+    res = TestClient(e.create_api_app()).post(path, json={"x": 1})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    data = body["data"] if "raw=1" in path else body
+    assert data["seen"] is True
+    if path != "/api/v1.0.0/inj/declared":  # that one answers with the route's output only
+        assert data["user_id"] == "alice"
+    assert not [k for k in data if k.startswith("_injected_")], data
+    assert "_auth_claims" not in data
+    assert "_injected_" not in res.text and "_auth_claims" not in res.text

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
 from ...domain.services.job_ids import new_job_id
-from .tooling_access import ToolingGuard
+from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
 
 
@@ -23,6 +23,7 @@ def create_live_router(
     api_key: Optional[str] = None,
     model_registry: Optional[Dict[str, Type[BaseModel]]] = None,
     tooling_guard: Optional[ToolingGuard] = None,
+    allow_api_key_in_query: bool = False,
 ) -> APIRouter:
     """`tooling_guard` decides who may use the tooling routes (the visualizer,
     history, status, timelines, streams and diagrams); by default, this machine
@@ -31,10 +32,10 @@ def create_live_router(
     models = model_registry or {}
 
     def check_auth(request: Request):
-        # With an API key set, a request must carry exactly that key (X-API-Key, or
-        # ?api_key=). There are no built-in keys.
+        # With an API key set, a request must carry exactly that key: X-API-Key,
+        # or ?api_key= when allowed (D28). There are no built-in keys.
         if api_key:
-            req_key = request.headers.get("X-API-Key") or request.query_params.get("api_key") or ""
+            req_key = presented_api_key(request, allow_api_key_in_query)
             if not hmac.compare_digest(req_key.encode("utf-8"), api_key.encode("utf-8")):
                 raise HTTPException(status_code=401, detail="Unauthorized API Key")
 
@@ -48,12 +49,18 @@ def create_live_router(
             job_id = new_job_id()
         return str(job_id)
 
-    guard = tooling_guard or ToolingGuard(api_key=api_key)
+    guard = tooling_guard or ToolingGuard(api_key=api_key, allow_api_key_in_query=allow_api_key_in_query)
     tooling = [Depends(guard)]
 
     def extract_client_host(request: Request) -> str:
         # The TCP peer; X-Forwarded-For / X-Real-IP only from a trusted proxy.
         return guard.client_ip(request)
+
+    def public_data(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Job data as clients may see it: without what middleware injected
+        (D27; the core's `public_data`). The data is already masked (D5)."""
+        return {k: v for k, v in (data or {}).items()
+                if not (isinstance(k, str) and (k.startswith("_injected_") or k == "_auth_claims"))}
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
         """What trusted middleware set wins over the request, as in the core's
@@ -269,7 +276,7 @@ def create_live_router(
                         "job_id": state.job_id,
                         "workflow_name": state.workflow_name,
                         "status": state.status.value,
-                        "data": state.data,
+                        "data": public_data(state.data),
                         "traces": [
                             {
                                 "step_id": t.step_id,
@@ -282,7 +289,7 @@ def create_live_router(
                         ]
                     }
 
-                return state.data
+                return public_data(state.data)
 
             @router.post(f"{pfx}/initiate", tags=[t_tag], summary="Asynchronous In-Memory Initiation", include_in_schema=False)
             async def initiate_workflow(
@@ -494,7 +501,7 @@ def create_live_router(
                                 "route": ep_route,
                                 "method": ep_method,
                                 "status": state.status.value,
-                                "data": state.data,
+                                "data": public_data(state.data),
                                 "traces": [
                                     {
                                         "step_id": t.step_id,
@@ -509,7 +516,7 @@ def create_live_router(
 
                         # A declared route responds with the real output; the state itself is
                         # masked (decision D5).
-                        out_payload = state.route_output if state.route_output is not None else state.data
+                        out_payload = state.route_output if state.route_output is not None else public_data(state.data)
                         if out_model_cls:
                             try:
                                 if hasattr(out_model_cls, "model_validate"):
@@ -595,7 +602,7 @@ def create_live_router(
                                 "route": ep_route,
                                 "method": ep_method,
                                 "status": state.status.value,
-                                "data": state.data,
+                                "data": public_data(state.data),
                                 "traces": [
                                     {
                                         "step_id": t.step_id,
@@ -610,7 +617,7 @@ def create_live_router(
 
                         # A declared route responds with the real output; the state itself is
                         # masked (decision D5).
-                        out_payload = state.route_output if state.route_output is not None else state.data
+                        out_payload = state.route_output if state.route_output is not None else public_data(state.data)
                         if out_model_cls:
                             try:
                                 if hasattr(out_model_cls, "model_validate"):

@@ -138,8 +138,18 @@ def test_with_an_api_key_the_key_is_required_from_anywhere():
     for client in (TestClient(app), TestClient(from_address(app, "203.0.113.9"))):
         assert statuses(client) == refused(401)
         assert statuses(client, {"X-API-Key": "real-key"}) == ALLOWED
-        assert client.get("/api/jobs?api_key=real-key").status_code == 200
         assert client.get("/api/jobs", headers={"X-API-Key": "wrong"}).status_code == 401
+        # The key in the URL only when the host allows it (D28).
+        assert client.get("/api/jobs?api_key=real-key").status_code == 401
+
+
+def test_the_key_in_the_query_only_when_allowed():
+    app = make_engine(allow_api_key_in_query=True).create_api_app(api_key="real-key")
+    client = TestClient(from_address(app, "203.0.113.9"))
+    assert client.get("/api/jobs?api_key=real-key").status_code == 200
+    assert client.get("/api/jobs?api_key=wrong").status_code == 401
+    # A header, when there is one, is what counts.
+    assert client.get("/api/jobs?api_key=real-key", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
 def test_api_key_mode_without_a_key_refuses_everyone():

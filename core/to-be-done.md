@@ -288,13 +288,22 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
               itself, so its own activities are less exposed.
             - Go, Rust and the core: none of these.
             - The rule is D27 (decided 2026-12-14), so all five follow it.
-      - [ ] Python's `/execute` answers with `_injected_*` and
+      - [x] Python's `/execute` answered with `_injected_*` and
             `_auth_claims` (the token's claims), on both engines; Go, Rust,
-            the core and now .NET leave them out. Found 2026-12-14; D27 says
-            to leave them out.
-      - [ ] Python accepts the API key as `?api_key=` by default; Go and
-            Rust only with `AllowAPIKeyInQuery` (a key in a URL ends up in
-            logs). Found 2026-12-14; D28 makes the query opt-in.
+            the core and now .NET leave them out. Found 2026-12-14. Fixed
+            (prepared 2026-12-14, D27): `/execute`, `?raw=1` and a declared
+            route's fallback to the job data leave them out.
+            `test_answers_leave_injected_values_out`.
+      - [ ] The API key in the URL (D28): Go and Rust read `?api_key=` only
+            with `AllowAPIKeyInQuery`; Java reads only the header.
+            - [x] Python accepted it by default (found 2026-12-14). Fixed
+              (prepared 2026-12-14): `X-API-Key` only, unless
+              `OctopusLiveEngine(allow_api_key_in_query=True)`, on every
+              route and the tooling.
+            - [ ] .NET passes `allow_api_key_in_query = true` to the core
+              (`CoreBackend.cs`), so it accepts the key in the URL on every
+              route. Found 2026-12-14. Needs an `EngineOptions` setting,
+              default off.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was

@@ -97,6 +97,15 @@ def client_ip(peer: str, forwarded_for: str, real_ip: str, trusted_proxies: List
     return peer
 
 
+def presented_api_key(request: Request, allow_query: bool = False) -> str:
+    """The API key a request carries: the `X-API-Key` header, or `?api_key=`
+    only when the host allows it (D28; URLs end up in logs)."""
+    key = request.headers.get("X-API-Key") or ""
+    if not key and allow_query:
+        key = request.query_params.get("api_key") or ""
+    return key
+
+
 def is_loopback(ip: str) -> bool:
     if ip == "localhost":
         return True
@@ -115,12 +124,14 @@ class ToolingGuard:
         api_key: Optional[str] = None,
         trusted_proxies: Optional[List[str]] = None,
         core: Any = None,
+        allow_api_key_in_query: bool = False,
     ):
         self.tooling = parse_tooling(tooling)
         self.authorizer = authorizer
         self.api_key = api_key or None
         self.trusted_proxies = list(trusted_proxies or [])
         self.core = core
+        self.allow_api_key_in_query = allow_api_key_in_query
 
     def client_ip(self, request: Request) -> str:
         peer = request.client.host if request.client else ""
@@ -151,7 +162,7 @@ class ToolingGuard:
                 return
             raise HTTPException(status_code=403, detail=DENY_AUTHORIZER)
         if decision == "require_api_key":
-            given = request.headers.get("X-API-Key") or request.query_params.get("api_key") or ""
+            given = presented_api_key(request, self.allow_api_key_in_query)
             if hmac.compare_digest(given.encode("utf-8"), self.api_key.encode("utf-8")):  # type: ignore[union-attr]
                 return
             raise HTTPException(status_code=401, detail="Unauthorized API Key")
