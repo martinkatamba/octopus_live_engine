@@ -40,6 +40,23 @@ visualizer, start from the hello-world example:
 
 ![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
 
+## Upgrading to 2.0.0
+
+2.0.0 runs on `octopus-live-core` 0.4.0, whose types this crate re-exports.
+
+- **`IWorkflowEngine` has a new required method**, `initiate_async_from(workflow, route, method, payload)`.
+  `initiate_async` now calls it with no route. Code that implements the trait itself (to pass its own
+  engine to `register_live_routes`, say) must add it; code that only uses `OctopusLiveEngine` changes
+  nothing.
+- **`POST /initiate` applies what auth middleware injects** (security fix), as `/execute` always did.
+  Up to 1.2.0 it skipped that step: a client could send `_injected_*` fields that reached the
+  activities, and a `user_id` it sent wasn't replaced by the authenticated one.
+- **A job started by `POST /initiate` records its route, method and client**, as a declared route's
+  job does (decision D26). Up to 1.2.0 they were empty, and the client was `127.0.0.1`.
+- **A background step (`async: true`) without `input` gets a masked field deeper in the data as the
+  mask value** (decision D25), as the stored job shows it. Up to 1.2.0 only top-level masked fields
+  were left out. A step that needs the real value lists it in `input`.
+
 ## Features
 
 | Feature | Default | Adds |
