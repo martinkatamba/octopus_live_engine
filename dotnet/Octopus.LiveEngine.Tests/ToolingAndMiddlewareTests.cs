@@ -152,7 +152,11 @@ steps:
         Assert.Equal(HttpStatusCode.Unauthorized, await Get(server.Client, "/visualizer"));
         Assert.Equal(HttpStatusCode.Unauthorized, await Get(server.Client, "/visualizer", forwardedFor: "203.0.113.9", key: "wrong"));
         Assert.Equal(HttpStatusCode.OK, await Get(server.Client, "/visualizer", forwardedFor: "203.0.113.9", key: "real-key"));
-        Assert.Equal(HttpStatusCode.OK, await Get(server.Client, "/api/jobs?api_key=real-key"));
+        // The key in the URL counts only with AllowApiKeyInQuery (D28).
+        Assert.Equal(HttpStatusCode.Unauthorized, await Get(server.Client, "/api/jobs?api_key=real-key"));
+
+        await using var allowed = await Serve("real-key", new EngineOptions { AllowApiKeyInQuery = true });
+        Assert.Equal(HttpStatusCode.OK, await Get(allowed.Client, "/api/jobs?api_key=real-key"));
     }
 
     [Fact]

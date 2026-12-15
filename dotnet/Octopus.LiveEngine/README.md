@@ -131,6 +131,11 @@ or when you call `StartWorkerAsync`.
   value is also set as `_injected_<key>`, with the token's claims as
   `_auth_claims`. The `/execute` answer, and a declared route's when it
   falls back to the job data, leave those keys out.
+- **The engine's API key is read from the `X-API-Key` header only.** Up to
+  2.1.0 `?api_key=` worked too, on every route and the tooling; URLs end up
+  in logs and browser history, so it's now refused (401) unless you opt in
+  with `new EngineOptions { AllowApiKeyInQuery = true }`, as in the other
+  SDKs. A blueprint's `ApiKeyAuthMiddleware` already read only its header.
 
 ## Upgrading from 1.x
 

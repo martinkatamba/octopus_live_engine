@@ -294,16 +294,18 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             (prepared 2026-12-14, D27): `/execute`, `?raw=1` and a declared
             route's fallback to the job data leave them out.
             `test_answers_leave_injected_values_out`.
-      - [ ] The API key in the URL (D28): Go and Rust read `?api_key=` only
+      - [x] The API key in the URL (D28): Go and Rust read `?api_key=` only
             with `AllowAPIKeyInQuery`; Java reads only the header.
             - [x] Python accepted it by default (found 2026-12-14). Fixed
               (prepared 2026-12-14): `X-API-Key` only, unless
               `OctopusLiveEngine(allow_api_key_in_query=True)`, on every
               route and the tooling.
-            - [ ] .NET passes `allow_api_key_in_query = true` to the core
-              (`CoreBackend.cs`), so it accepts the key in the URL on every
-              route. Found 2026-12-14. Needs an `EngineOptions` setting,
-              default off.
+            - [x] .NET passed `allow_api_key_in_query = true` to the core
+              (`CoreBackend.cs`), so it accepted the key in the URL on every
+              route. Found 2026-12-14. Fixed (prepared 2026-12-15):
+              `EngineOptions.AllowApiKeyInQuery`, default off, goes to the
+              core; the C# fallback `ApiKeyAuthMiddleware` reads only its
+              header, as the core's does. `TheKeyInTheUrlCountsOnlyWhenAllowed`.
       - Not found elsewhere: `/initiate` saving the job again after the run
         starts; a generated correlation ID becoming the job ID, or
         overwriting `X-Job-ID`. In all five, `X-Job-ID` is the job that was
