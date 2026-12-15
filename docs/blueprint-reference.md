@@ -846,6 +846,9 @@ with these differences:
   path keys and default; before that it kept them in memory.
 - `loop.collect` works from `go/v1.2.0`; before that Go ignored the key and
   wrote nothing.
+- A background step without `input` gets a masked field deeper in the data
+  masked from `go/v1.3.0` (D25); up to `go/v1.2.0` only the top-level masked
+  fields were left out.
 
 **Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
 2.2.0 failed 11), but reads fewer keys. It ignores:
