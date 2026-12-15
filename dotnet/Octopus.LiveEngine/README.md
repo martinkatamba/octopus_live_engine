@@ -108,7 +108,8 @@ only, unless `EngineOptions` says otherwise.
 The workflows run on the OCTOPUS core, a Rust library shared with the other
 SDKs. The package carries it for linux-x64, linux-arm64, osx-x64, osx-arm64 and
 win-x64; on any other platform, point `OCTOPUS_CORE_LIB` at a build of
-`core/crates/octopus-ffi`, or `new OctopusLiveEngine()` throws.
+`core/crates/octopus-ffi` (0.4.0 or later for 3.0.0), or
+`new OctopusLiveEngine()` throws.
 
 ## Stores
 
@@ -121,8 +122,23 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
-## Upgrading from 2.1.0
+## Upgrading to 3.0.0
 
+3.0.0 carries core 0.4.0's library.
+
+- **A job started over HTTP without a `job_id`** gets `job_` and a random
+  UUID (decision D16), as the core and the other SDKs make them. Up to
+  2.1.0 it was `job_<milliseconds>_<8 hex digits>`. Job IDs are opaque:
+  don't parse them. A `job_id` you send is still used.
+- **A background step (`async: true`) without `input`** gets a masked field
+  deeper in the data (`profile.password`) masked, as the stored job shows
+  it (decision D25). Up to 2.1.0 only top-level masked fields were left
+  out. A field listed in the step's `input` is sent as it is, masked or
+  not.
+- **A job started by `POST /initiate` records its route, method and
+  client**, as a declared route's job does (decision D26). Up to 2.1.0
+  they were empty. From code,
+  `engine.InitiateFromAsync(workflow, route, method, payload)` does the same.
 - **A client can't send what auth middleware sets** (security fix), on
   `/execute`, `/initiate` and declared routes, as in the other SDKs. Up to
   2.1.0 the authenticated user already won, but `_injected_*` and
@@ -136,6 +152,9 @@ or when you call `StartWorkerAsync`.
   in logs and browser history, so it's now refused (401) unless you opt in
   with `new EngineOptions { AllowApiKeyInQuery = true }`, as in the other
   SDKs. A blueprint's `ApiKeyAuthMiddleware` already read only its header.
+- Also fixed: a middleware listed by bare name (`- CorrelationIdMiddleware`)
+  loads, as blueprint-reference shows. Up to 2.1.0 the app stopped at load
+  with "Exception during deserialization".
 
 ## Upgrading from 1.x
 

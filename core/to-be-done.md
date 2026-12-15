@@ -1011,6 +1011,27 @@ Done so far is in done.md.
         on the package's own library (200, 200, and `{}` with a 400; the
         visualizer answers). The package carries the library for all five
         platforms.
+  - [ ] Publish 3.0.0 (prepared 2026-12-15). The package carries core
+        0.4.0's library (`octopus-live-ffi` 0.4.0, already on crates.io).
+        Since 2.1.0, `dotnet/` changed in #106 (bare middleware names),
+        #108 (D16), #111 (D26), #115 (D27) and #122 (D28):
+        - Breaking: HTTP job IDs are `job_` and a UUID (D16); `?api_key=`
+          counts only with `EngineOptions.AllowApiKeyInQuery` (D28);
+          `_injected_*` and `_auth_claims` sent by a client are dropped, and
+          answers leave them out (D27).
+        - From the core: a background step without `input` gets nested
+          masked fields masked (D25); a job started by `POST /initiate`
+          records its route, method and client (D26), with
+          `engine.InitiateFromAsync` for code.
+        - Fixed: a middleware listed by bare name loads.
+        - Major, as Python 4.0.0 and the Rust SDK 2.0.0 were for the same
+          changes. The README's "Upgrading to 3.0.0" covers each. The C
+          contract stays version 1, but 3.0.0 calls
+          `octopus_initiate_async_from`, which is new in ffi 0.4.0: an
+          `OCTOPUS_CORE_LIB` build must be 0.4.0 or later.
+
+        By hand, after merging: run `ffi` on `main` with `publish`, then
+        approve the `nuget` deployment.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
