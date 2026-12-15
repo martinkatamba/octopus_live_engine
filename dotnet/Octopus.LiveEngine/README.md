@@ -122,6 +122,13 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 3.0.1
+
+A security fix (decision D27): the `?raw=1` answer of `/execute` and of a
+declared route leaves `_injected_*` and `_auth_claims` out of its steps'
+traces too. In 3.0.0 its `data` left them out, but each step's
+`input_payload` still had them, the token's claims included. No API change.
+
 ## Upgrading to 3.0.0
 
 3.0.0 carries core 0.4.0's library.

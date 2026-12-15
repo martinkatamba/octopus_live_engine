@@ -90,6 +90,24 @@ public static class LiveEndpointRouteExtensions
         static Dictionary<string, object> PublicData(Dictionary<string, object> data) =>
             data.Where(kv => !IsInjectedKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
 
+        // The steps' traces as clients may see them, for ?raw=1: each step's input and
+        // output without what middleware injected. Copies: the job's own traces are kept.
+        static List<StepExecutionTrace> PublicTraces(List<StepExecutionTrace>? traces) =>
+            (traces ?? new()).Select(t => new StepExecutionTrace
+            {
+                StepId = t.StepId,
+                ActivityName = t.ActivityName,
+                Status = t.Status,
+                IsAsync = t.IsAsync,
+                Attempts = t.Attempts,
+                InputPayload = PublicData(t.InputPayload ?? new()),
+                OutputPayload = PublicData(t.OutputPayload ?? new()),
+                ErrorMessage = t.ErrorMessage,
+                StartedAt = t.StartedAt,
+                FinishedAt = t.FinishedAt,
+                DurationMs = t.DurationMs,
+            }).ToList();
+
         // What trusted middleware set wins over the request, as in the core's apply_injections.
         void InjectAuthContext(HttpContext ctx, Dictionary<string, object> payload)
         {
@@ -639,7 +657,7 @@ public static class LiveEndpointRouteExtensions
                             workflow_name = state.WorkflowName,
                             status = state.Status.ToString(),
                             data = PublicData(state.Data),
-                            traces = state.Traces
+                            traces = PublicTraces(state.Traces)
                         });
                     }
                     return Results.Ok(PublicData(state.Data));
@@ -1120,7 +1138,7 @@ public static class LiveEndpointRouteExtensions
                             method = epMethod,
                             status = state.Status.ToString(),
                             data = PublicData(state.Data),
-                            traces = state.Traces
+                            traces = PublicTraces(state.Traces)
                         }, statusCode: epStatus);
                     }
 
