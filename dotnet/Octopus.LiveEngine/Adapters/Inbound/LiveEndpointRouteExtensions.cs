@@ -28,8 +28,9 @@ public static class LiveEndpointRouteExtensions
         // The core decides access and derives the client IP (D11, D12).
         var corePipeline = engine.Core;
 
-        // With an engine API key set, a request must carry exactly that key (X-API-Key,
-        // or ?api_key=). There are no built-in keys, and a request with no key is refused.
+        // With an engine API key set, a request must carry exactly that key in X-API-Key
+        // (or ?api_key=, with EngineOptions.AllowApiKeyInQuery; the core decides). There
+        // are no built-in keys, and a request with no key is refused.
         // The visualizer page sends its key in the header.
         bool CheckAuth(HttpContext context) =>
             corePipeline.Core.ApiKeyAllows(

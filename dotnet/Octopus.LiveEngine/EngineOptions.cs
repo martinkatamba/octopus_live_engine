@@ -35,6 +35,13 @@ public sealed class EngineOptions
     /// </summary>
     public List<string> TrustedProxies { get; set; } = new();
 
+    /// <summary>
+    /// Also accept the engine's API key as <c>?api_key=</c>. Off by default: the key is
+    /// read from the <c>X-API-Key</c> header only, since URLs end up in logs and
+    /// browser history (D28). Go's and Rust's <c>AllowAPIKeyInQuery</c> do the same.
+    /// </summary>
+    public bool AllowApiKeyInQuery { get; set; }
+
     internal string ToolingName => Tooling switch
     {
         ToolingAccess.ApiKey => "api_key",

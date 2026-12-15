@@ -68,10 +68,10 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             ["api_key"] = apiKey ?? "",
             ["options"] = new Dictionary<string, object>
             {
-                // The routes choose job IDs (X-Job-ID, the payload's job_id, or a new one),
-                // and take the key from ?api_key= too.
+                // The routes choose job IDs (X-Job-ID, the payload's job_id, or a new one).
                 ["allow_client_job_ids"] = true,
-                ["allow_api_key_in_query"] = true,
+                // ?api_key= counts only when the host opts in (D28).
+                ["allow_api_key_in_query"] = options.AllowApiKeyInQuery,
                 ["trusted_proxies"] = options.TrustedProxies.ToList(),
                 ["tooling"] = options.ToolingName,
             },

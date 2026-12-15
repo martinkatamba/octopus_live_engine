@@ -16,9 +16,9 @@ public class EngineApiKeyTests
 {
     private const string Execute = "/api/v1.0.0/ping/execute";
 
-    private static async Task<(WebApplication App, HttpClient Client)> Serve(string? apiKey)
+    private static async Task<(WebApplication App, HttpClient Client)> Serve(string? apiKey, EngineOptions? options = null)
     {
-        var engine = new OctopusLiveEngine(apiKey);
+        var engine = new OctopusLiveEngine(apiKey, options);
         engine.RegisterActivity("Ping", _ => new Dictionary<string, object> { ["pong"] = true });
         await engine.RegisterBlueprintAsync(new WorkflowBlueprint
         {
@@ -55,7 +55,6 @@ public class EngineApiKeyTests
         using var __ = client;
 
         Assert.Equal(HttpStatusCode.OK, await Post(client, Execute, "real-key"));
-        Assert.Equal(HttpStatusCode.OK, await Post(client, Execute + "?api_key=real-key", null));
 
         Assert.Equal(HttpStatusCode.Unauthorized, await Post(client, Execute, null));
         Assert.Equal(HttpStatusCode.Unauthorized, await Post(client, Execute, "wrong-key"));
@@ -67,6 +66,29 @@ public class EngineApiKeyTests
         }
         using var status = await client.GetAsync("/api/v1.0.0/ping/status/nope");
         Assert.Equal(HttpStatusCode.Unauthorized, status.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheKeyInTheUrlCountsOnlyWhenAllowed()
+    {
+        // D28: URLs end up in logs, so ?api_key= is refused unless the host opts in.
+        var (app, client) = await Serve("real-key");
+        await using (app)
+        using (client)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await Post(client, Execute + "?api_key=real-key", null));
+            using var status = await client.GetAsync("/api/v1.0.0/ping/status/nope?api_key=real-key");
+            Assert.Equal(HttpStatusCode.Unauthorized, status.StatusCode);
+        }
+
+        var (allowedApp, allowed) = await Serve("real-key", new EngineOptions { AllowApiKeyInQuery = true });
+        await using var _ = allowedApp;
+        using var __ = allowed;
+        Assert.Equal(HttpStatusCode.OK, await Post(allowed, Execute + "?api_key=real-key", null));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Post(allowed, Execute + "?api_key=wrong-key", null));
+        // The header still counts, and wins over the query.
+        Assert.Equal(HttpStatusCode.OK, await Post(allowed, Execute, "real-key"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Post(allowed, Execute + "?api_key=real-key", "wrong-key"));
     }
 
     [Fact]

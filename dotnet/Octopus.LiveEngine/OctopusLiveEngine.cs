@@ -29,7 +29,8 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     private string? _apiKey;
 
     /// <summary>
-    /// The key the engine's routes require (X-API-Key or ?api_key=); none means they are open.
+    /// The key the engine's routes require, in the X-API-Key header (or ?api_key=, with
+    /// <see cref="EngineOptions.AllowApiKeyInQuery"/>); none means they are open.
     /// Set it before the engine starts (running a workflow or mounting the routes), or in the constructor.
     /// </summary>
     public string? ApiKey
@@ -53,7 +54,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>How the routes are served (tooling access, trusted proxies). Set them in the constructor.</summary>
+    /// <summary>How the routes are served (tooling access, trusted proxies, the key in the URL). Set them in the constructor.</summary>
     public EngineOptions Options { get; }
     private readonly Dictionary<string, Type> _models = new();
     public Dictionary<string, CustomMiddlewareFactory> CustomMiddlewares { get; } = new(StringComparer.OrdinalIgnoreCase);

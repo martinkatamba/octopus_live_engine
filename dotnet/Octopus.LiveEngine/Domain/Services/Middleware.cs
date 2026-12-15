@@ -690,11 +690,8 @@ public class ApiKeyAuthMiddleware : IOctopusMiddleware
             return true;
         }
 
+        // The header only, as the core's built-in reads it.
         var reqKey = context.Request.Headers[_headerName].FirstOrDefault();
-        if (string.IsNullOrEmpty(reqKey))
-        {
-            reqKey = context.Request.Query["api_key"].FirstOrDefault();
-        }
 
         if (string.IsNullOrEmpty(reqKey) || !_validKeys.Contains(reqKey))
         {
