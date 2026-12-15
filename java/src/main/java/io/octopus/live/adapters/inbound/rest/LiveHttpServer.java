@@ -96,6 +96,61 @@ public class LiveHttpServer {
         return server != null ? server.getAddress().getPort() : port;
     }
 
+    /** Keys only trusted middleware sets: a client can't send them (D27). */
+    static boolean isInjectedKey(String key) {
+        return key.startsWith("_injected_") || "_auth_claims".equals(key);
+    }
+
+    /**
+     * What trusted middleware set wins over the request (D27), as in the
+     * core's {@code apply_injections}: the {@code _injected_*} keys and
+     * {@code _auth_claims} the client sent are dropped; {@code client_ip} and
+     * {@code client_host} are the address the server derived (D11); then
+     * each injected value is set under its own name and as
+     * {@code _injected_<key>}, and the verified token claims as
+     * {@code _auth_claims}.
+     */
+    static void applyInjections(Map<String, Object> payload, LiveRequestContext ctx) {
+        payload.keySet().removeIf(LiveHttpServer::isInjectedKey);
+        if (ctx.getClientIp() != null) {
+            payload.put("client_ip", ctx.getClientIp());
+            payload.put("client_host", ctx.getClientIp());
+        }
+        if (ctx.getWorkflowInjections() != null) {
+            for (Map.Entry<String, Object> e : ctx.getWorkflowInjections().entrySet()) {
+                payload.put(e.getKey(), e.getValue());
+                payload.put("_injected_" + e.getKey(), e.getValue());
+            }
+        }
+        if (ctx.getAuthClaims() != null && !ctx.getAuthClaims().isEmpty()) {
+            payload.put("_auth_claims", new HashMap<>(ctx.getAuthClaims()));
+        }
+    }
+
+    /** Job data as clients may see it: without what middleware injected (the core's {@code public_data}). */
+    @SuppressWarnings("unchecked")
+    static Object publicData(Object data) {
+        if (!(data instanceof Map)) return data;
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : ((Map<String, Object>) data).entrySet()) {
+            if (!isInjectedKey(e.getKey())) out.put(e.getKey(), e.getValue());
+        }
+        return out;
+    }
+
+    /** The steps' traces as clients may see them: inputs and outputs without what middleware injected. */
+    @SuppressWarnings("unchecked")
+    static List<Object> publicTraces(ObjectMapper mapper, List<?> traces) {
+        List<Object> out = new ArrayList<>();
+        if (traces == null) return out;
+        for (Object t : traces) {
+            Map<String, Object> trace = mapper.convertValue(t, LinkedHashMap.class);
+            trace.replaceAll((k, v) -> v instanceof Map ? publicData(v) : v);
+            out.add(trace);
+        }
+        return out;
+    }
+
     private class MainHttpHandler implements HttpHandler {
         @Override
         public void handle(HttpExchange exchange) throws IOException {
@@ -837,9 +892,7 @@ public class LiveHttpServer {
                 return;
             }
 
-            if (ctx.getWorkflowInjections() != null) {
-                payload.putAll(ctx.getWorkflowInjections());
-            }
+            applyInjections(payload, ctx);
 
             String jobId = extractOrCreateJobId(exchange, payload, ctx);
             payload.put("job_id", jobId);
@@ -864,8 +917,9 @@ public class LiveHttpServer {
                 int sc = ep.getStatusCode() > 0 ? ep.getStatusCode() : 200;
                 // A declared route answers with the real output (D5); the
                 // state itself, and its raw view, are masked.
+                // Its fallback to the job data leaves out what middleware injected (D27).
                 Object finalPayload = state.getRouteOutput() != null ? state.getRouteOutput()
-                        : (state.getOutputData() != null ? state.getOutputData() : state.getData());
+                        : publicData(state.getOutputData() != null ? state.getOutputData() : state.getData());
                 if (ep.getOutputModel() != null && !ep.getOutputModel().isBlank()) {
                     Class<?> modelCls = engine.getModel(ep.getOutputModel());
                     if (modelCls != null) {
@@ -885,9 +939,9 @@ public class LiveHttpServer {
                     rawResp.put("status", state.getStatus().name());
                     rawResp.put("route", state.getRoute());
                     rawResp.put("method", state.getMethod());
-                    rawResp.put("output_data", state.getOutputData());
-                    rawResp.put("data", state.getData());
-                    rawResp.put("traces", state.getTraces());
+                    rawResp.put("output_data", publicData(state.getOutputData()));
+                    rawResp.put("data", publicData(state.getData()));
+                    rawResp.put("traces", publicTraces(mapper, state.getTraces()));
                     sendJson(exchange, sc, rawResp);
                 } else {
                     sendJson(exchange, sc, finalPayload);
@@ -923,9 +977,7 @@ public class LiveHttpServer {
                     return;
                 }
 
-                if (ctx.getWorkflowInjections() != null) {
-                    payload.putAll(ctx.getWorkflowInjections());
-                }
+                applyInjections(payload, ctx);
 
                 String jobId = extractOrCreateJobId(exchange, payload, ctx);
                 payload.put("job_id", jobId);
@@ -948,8 +1000,9 @@ public class LiveHttpServer {
                     exchange.getResponseHeaders().set("X-Execution-Duration-Ms", String.format(Locale.US, "%.2f", durationMs));
 
                     Map<String, String> qp = parseQueryParams(uri.getQuery());
-                    // /execute answers with the whole job data, as the Go, Python and .NET engines do.
-                    Object finalPayload = state.getData();
+                    // /execute answers with the job data, as the Go, Python and .NET engines do,
+                    // without what middleware injected (D27).
+                    Object finalPayload = publicData(state.getData());
 
                     // Execute Post-Request Middlewares (Auditing, Metrics, etc.)
                     runPostMiddlewares(exchange, bp, ctx, finalPayload, 200, durationMs, state);
@@ -959,9 +1012,9 @@ public class LiveHttpServer {
                         rawResp.put("job_id", state.getJobId());
                         rawResp.put("workflow_name", state.getWorkflowName());
                         rawResp.put("status", state.getStatus().name());
-                        rawResp.put("output_data", state.getOutputData());
-                        rawResp.put("data", state.getData());
-                        rawResp.put("traces", state.getTraces());
+                        rawResp.put("output_data", publicData(state.getOutputData()));
+                        rawResp.put("data", publicData(state.getData()));
+                        rawResp.put("traces", publicTraces(mapper, state.getTraces()));
                         sendJson(exchange, 200, rawResp);
                     } else {
                         sendJson(exchange, 200, finalPayload);
@@ -989,9 +1042,7 @@ public class LiveHttpServer {
                     return;
                 }
 
-                if (ctx.getWorkflowInjections() != null) {
-                    payload.putAll(ctx.getWorkflowInjections());
-                }
+                applyInjections(payload, ctx);
 
                 String jobId = extractOrCreateJobId(exchange, payload, ctx);
                 payload.put("job_id", jobId);

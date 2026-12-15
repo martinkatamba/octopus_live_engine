@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>4.0.0</version>
+    <version>4.0.1</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:4.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:4.0.1")`.
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -27,6 +27,24 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
+
+### Upgrading to 4.0.1
+
+A security fix (decision D27), on `/execute`, `/initiate` and declared
+routes, as in the other SDKs. Up to 4.0.0:
+
+- `_injected_*` and `_auth_claims` sent in the request reached the
+  activities, so an activity that trusted them could be fooled. Now they're
+  dropped; each value auth middleware injects is also set as
+  `_injected_<key>`, and the verified token's claims as `_auth_claims`.
+- `client_ip` and `client_host` could be set in the body. Now they're the
+  caller's address, as the server derives it (`EngineOptions` trusted
+  proxies).
+- Answers leave out `_injected_*` and `_auth_claims`: the `/execute` body,
+  `?raw=1` (its data and its steps' inputs and outputs), and a declared
+  route that answers with the job data.
+
+No API change.
 
 ### Upgrading to 4.0.0
 
