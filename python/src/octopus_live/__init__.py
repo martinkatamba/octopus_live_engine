@@ -39,6 +39,7 @@ from .domain.services.middleware import (
 from .domain.services.pipeline_manager import PipelineManager
 from .domain.services.replication_manager import DurableReplicationManager
 from .engine import OctopusLiveEngine
+from .typed_activities import ActivityInputError, typed_activity
 
 LiveEngine = OctopusLiveEngine
 
@@ -84,4 +85,6 @@ __all__ = [
     "IActivityExecutor",
     "IBlueprintRepository",
     "IStateStore",
+    "ActivityInputError",
+    "typed_activity",
 ]

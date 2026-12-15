@@ -79,33 +79,33 @@ api:
 from pydantic import BaseModel
 from octopus_live import LiveEngine
 
-# 1. Define Client Models
+engine = LiveEngine()
+
+# 1. Define and register the client models (the names input_model and
+#    output_model use; @engine.model() takes the class's name).
+@engine.model()
 class CheckoutTaxRequest(BaseModel):
     amount: float
     country: str = "US"
 
+@engine.model()
 class CheckoutTaxResponse(BaseModel):
     total_tax: float
     total_amount: float
 
-# 2. Instantiate Engine & Register Models
-engine = LiveEngine()
-engine.register_model("CheckoutTaxRequest", CheckoutTaxRequest)
-engine.register_model("CheckoutTaxResponse", CheckoutTaxResponse)
-
-# 3. Register Business Activities
+# 2. Register Business Activities. An activity takes the job's data as a
+#    dict, or as a model when its parameter is typed (octopus-live-wire 4.1.0).
 @engine.activity("NormalizeCartAndAddress")
 def normalize(payload):
     return {"normalized": True, "country": payload.get("country", "US").upper()}
 
 @engine.activity("CalculateJurisdictionTax")
-def calc_tax(payload):
-    amount = float(payload.get("amount", 0.0))
-    rate = 0.08 if payload.get("country") == "US" else 0.20
-    tax = amount * rate
-    return {"total_tax": tax, "total_amount": amount + tax}
+def calc_tax(req: CheckoutTaxRequest) -> CheckoutTaxResponse:
+    rate = 0.08 if req.country == "US" else 0.20
+    tax = req.amount * rate
+    return CheckoutTaxResponse(total_tax=tax, total_amount=req.amount + tax)
 
-# 4. Load Blueprint & Serve FastAPI App
+# 3. Load Blueprint & Serve FastAPI App
 engine.load_blueprint_file("checkout_tax_calculator.yaml")
 app = engine.get_fastapi_app()
 # Uvicorn: uvicorn main:app --port 8000

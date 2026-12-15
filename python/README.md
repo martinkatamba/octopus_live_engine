@@ -209,6 +209,57 @@ print(result.data)
 engine.start_server(port=8001)
 ```
 
+## Typed activities
+
+From 4.1.0 an activity can take and return Pydantic models instead of dicts.
+Each step's output is merged into the job as before, so one typed step feeds
+the next:
+
+```python
+from decimal import Decimal
+from pydantic import BaseModel
+
+class NormalizedLine(BaseModel):       # what an earlier step returned
+    sku: str
+    line_total: Decimal
+
+@engine.model()                        # input_model: OrderTotalsInput, in a route
+class OrderTotalsInput(BaseModel):
+    normalized_items: list[NormalizedLine]
+    tax_rate: Decimal = Decimal("0.18")
+    currency: str = "USD"
+
+class OrderTotals(BaseModel):
+    subtotal: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    currency: str
+
+@engine.activity("CalculateOrderTotal")
+async def calculate_order_total(data: OrderTotalsInput) -> OrderTotals:
+    subtotal = sum(line.line_total for line in data.normalized_items)
+    tax = (subtotal * data.tax_rate).quantize(Decimal("0.01"))
+    return OrderTotals(subtotal=subtotal, tax_amount=tax,
+                       total_amount=subtotal + tax, currency=data.currency)
+```
+
+- **In:** when the first parameter is a model, the activity gets the job's
+  data as that model: only the fields the model declares (by name or alias),
+  so the engine's own keys (`job_id`, `client_ip`, ...) don't trip a strict
+  model; with `extra="allow"` it gets all of it. A loop step's item is a field
+  like any other (`line: NormalizedLine`, and `index: int =
+  Field(alias="_index")`).
+- **Out:** a returned model is merged as JSON values: a `Decimal` or a
+  `datetime` is kept as a string in the job, and the next typed step reads it
+  back as its type. Conditions compare `"177.00"` as a number.
+- **When the data doesn't fit,** the activity doesn't run: the step fails with
+  `ActivityInputError`, a 422 that isn't retried, naming each field and why
+  but never its value. A step's `exceptions` entry can map it
+  (`exception: ActivityInputError`).
+- Activities typed as dicts, or not typed, work as before.
+  `@engine.activity` and `@engine.model` can also be used without
+  parentheses, taking the function's or the class's name.
+
 ## Who can see the visualizer
 
 The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs (`/docs`, `/openapi.json`, `/redoc`) show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`create_api_app(api_key=...)`), they require the key instead, from anywhere. `/health`, `/execute`, `/initiate` and your declared routes are not affected.
