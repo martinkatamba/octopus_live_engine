@@ -835,8 +835,8 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       3.0.0 and core 0.3.0.
-- [ ] Publish `octopus-core` 0.4.0 and `octopus-live-wire` 4.0.0, which pins
-      it (Python; prepared 2026-12-14).
+- [x] Publish `octopus-core` 0.4.0 and `octopus-live-wire` 4.0.0, which pins
+      it (Python; published 2026-12-15 from `3057f2a`).
       - The wheel is core 0.4.0, as on crates.io: a background step without
         `input` gets nested masked fields masked (D25), and `initiate_async`
         takes `route=` and `method=` (D26). Otherwise the binding's Python
@@ -859,11 +859,25 @@ done.md.
         `octopus-live-wire>=1.3.0`, so it installs 4.0.0 too.
       `uv.lock` is relocked after publishing, as for 0.3.0: it can't
       resolve `octopus-core` 0.4.0 before it's on PyPI, and CI doesn't
-      read it.
+      read it. Relocked 2026-12-15 (only these two changed), with uv
+      0.13; uv 0.4 rewrites the whole file in its older format.
 
       Publish as before: `python-wheels` with `publish` on `main`. The
       `pypi` deployment uploads the core's wheels, then `pypi-wire` the
       SDK, then the old name, which is already there.
+      All 15 jobs passed. The core's seven 0.4.0 wheels went up at 07:30
+      UTC and the SDK at 07:31; the old name's 1.3.0 files were skipped,
+      as already there. Installed from PyPI in a new environment
+      (`octopus-live-wire` 4.0.0 with core 0.4.0), on both engines:
+      - the hello world answers its three README requests (200, 200,
+        `{}` with a 400) and serves the visualizer;
+      - with an API key, `?api_key=` gets a 401, and a 200 with
+        `allow_api_key_in_query=True`; the header works either way (D28);
+      - a blueprint with `await_signal` fails to load with the D24 message,
+        and one with `allowed_initiator_roles` with the middleware message;
+      - the conformance cases pass 41/41 on that install.
+      `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
+      4.0.0 and core 0.4.0.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
