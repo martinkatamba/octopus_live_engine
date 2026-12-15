@@ -1,6 +1,7 @@
 import inspect
 from typing import Any, Callable, Dict
 from ...domain.ports.outbound import IActivityExecutor
+from ...typed_activities import typed_activity
 
 
 class CallableActivityExecutor(IActivityExecutor):
@@ -10,6 +11,8 @@ class CallableActivityExecutor(IActivityExecutor):
         self._activities: Dict[str, Callable[..., Any]] = {}
 
     def register(self, name: str, func: Callable[..., Any]) -> None:
+        # A function typed with Pydantic models takes and returns dicts here.
+        func = typed_activity(func)
         self._activities[name] = func
         # Also register normalized snake_case name
         snake = self._to_snake_case(name)

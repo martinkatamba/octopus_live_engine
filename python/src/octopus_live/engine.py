@@ -358,6 +358,23 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         """Register a client-side Pydantic model for request/response validation and OpenAPI docs."""
         self._models[name] = model_cls
 
+    def model(self, name: Optional[str] = None):
+        """Registers the decorated Pydantic model under `name` (the class's name by
+        default), for a route's `input_model` / `output_model`:
+
+            @engine.model()
+            class CartItemInput(BaseModel): ...
+        """
+        if isinstance(name, type):
+            # Used bare: @engine.model
+            self.register_model(name.__name__, name)
+            return name
+
+        def decorator(model_cls: Type[BaseModel]) -> Type[BaseModel]:
+            self.register_model(name or model_cls.__name__, model_cls)
+            return model_cls
+        return decorator
+
     def get_model(self, name: str) -> Optional[Type[BaseModel]]:
         return self._models.get(name)
 
@@ -369,6 +386,15 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             self.replication_manager.temporal_replicator.register_activity_names([name])
 
     def activity(self, name: Optional[str] = None):
+        """Registers the decorated function as the activity `name` (the function's
+        name by default). Its first parameter may be a Pydantic model and it may
+        return one: see `typed_activities`."""
+        if callable(name):
+            # Used bare: @engine.activity
+            func = name
+            self.register_activity(func.__name__, func)
+            return func
+
         def decorator(func: Callable[..., Any]):
             act_name = name or func.__name__
             self.register_activity(act_name, func)

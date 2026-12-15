@@ -878,6 +878,47 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       4.0.0 and core 0.4.0.
+- [ ] Publish `octopus-live-wire` 4.1.0 (Python; prepared 2026-12-15):
+      typed activities. An activity whose first parameter is a Pydantic
+      model gets the job's data as that model, and a returned model is
+      merged as JSON values, so one typed step feeds the next
+      (`typed_activities.py`, applied in `CallableActivityExecutor.register`,
+      so `register_activity`, `@engine.activity` and `register_activities`
+      all get it).
+      - The model gets only the fields it declares (by name or alias), so
+        `job_id`, `client_ip` and the like don't trip `extra="forbid"`;
+        `extra="allow"` gets everything.
+      - Data that doesn't fit: `ActivityInputError`, a `ValueError` with
+        `status_code` 422, so the core doesn't retry it; the message names
+        each field and why, never the value (Pydantic's own message carries
+        `input_value`).
+      - `@engine.model()` registers a model for `input_model` /
+        `output_model`; `@engine.activity` and `@engine.model` also work
+        without parentheses.
+      - Minor: dict-typed and untyped activities are registered as they are.
+        No core change, so the pin stays `octopus-core==0.4.0`.
+      Tried first against 4.0.0 with the wrapper outside the SDK: a
+      seven-step checkout (a loop with `collect`, a branch on a typed
+      Decimal, a step replacing an earlier field, a background step with
+      `input`, Decimal, datetime and enum values between steps) passes on
+      both engines. `test_typed_activities.py` keeps it, with the failure
+      cases. `uv.lock` relocked (only the SDK's own version changed).
+
+      Publish as before: `python-wheels` with `publish` on `main`. The core
+      is unchanged, so the `pypi` deployment finds its 0.4.0 wheels already
+      there and uploads nothing (it warns); `pypi-wire` uploads the SDK.
+- [ ] Python engine only: a declared route's `exceptions` entry also maps
+      errors on the blueprint's other routes (found 2026-12-15). With two
+      routes, A mapping `boom` to 418 and B mapping nothing, an error on B
+      answers A's 418 and message; the core answers B's 500. Untyped
+      activities, so not caused by 4.1.0.
+- [ ] Typed activities in the other SDKs, each in its own idiom: .NET
+      `RegisterActivity<TIn, TOut>` (System.Text.Json) and `[Activity]` /
+      `[Model]` attributes, with `WorkflowStep.Input` for blueprints built
+      in code; Java `registerActivity(name, In.class, fn)` (Jackson) and
+      annotations; Rust `register_typed_activity::<In, Out>` (serde); Go a
+      generic adapter. The same rules as Python's: only the declared fields
+      in, a 422 that isn't retried, no values in the message.
 - [ ] Delete the Python engine internals (phase 7).
 
 **Failing on both engines before this work** (fixed 2026-11-26, see
