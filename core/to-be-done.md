@@ -1404,6 +1404,32 @@ Done so far is in done.md.
       minutes. Checked after the release, outside the repo with an empty
       module cache: hello_world, on v1.2.0 from the proxy, answers its three
       README requests (200, 200, `{}` with a 400) and serves the visualizer.
+- [ ] Release `go/v1.3.0` (prepared 2026-12-15). Since `go/v1.2.0`, `go/`
+      changed in #110, #111 and #112:
+      - Security: `POST /initiate` applies middleware injections, as
+        `/execute` and declared routes do (#112). Up to v1.2.0 a client's
+        `_injected_*` and `_auth_claims` reached the activities, and the
+        authenticated user didn't replace the client's own `user_id`.
+      - D25 (#110): a background step without `input` gets a masked field
+        deeper in the data (`profile.password`) masked; up to v1.2.0 only
+        the top-level masked fields were left out.
+      - D26 (#111): a job started by `POST /initiate` records its route,
+        method and client, as a declared route's job does, and the client
+        IP is in its payload, as on `/execute`. New:
+        `engine.InitiateAsyncFrom(ctx, workflow, route, method, payload)`,
+        and the optional `ports.IInitiateFromUseCase` interface.
+
+      Minor, not patch: new API (`InitiateAsyncFrom`), nothing removed or
+      changed. Go already conformed to D16, D27 and D28. The examples need
+      nothing: they use the SDK from this repository.
+      `docs/blueprint-reference.md` says D25 holds from `go/v1.3.0`.
+
+      By hand, on `main` after the merge:
+      ```sh
+      git fetch origin && git tag go/v1.3.0 origin/main && git push origin go/v1.3.0
+      GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.0
+      ```
+      If the proxy times out, retry after a few minutes.
 
 ## Phase 7: retire the duplicates
 
