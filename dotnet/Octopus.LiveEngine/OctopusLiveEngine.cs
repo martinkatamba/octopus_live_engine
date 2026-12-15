@@ -70,7 +70,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
 
     /// <summary>
     /// Loads the core's library, from the package's <c>runtimes/{rid}/native</c> (or the
-    /// path in <c>OCTOPUS_FFI_LIBRARY</c>), and throws when it can't.
+    /// path in <c>OCTOPUS_CORE_LIB</c>), and throws when it can't.
     /// <paramref name="options"/> sets how the routes are served; by default the
     /// tooling routes are for this machine only.
     /// </summary>
