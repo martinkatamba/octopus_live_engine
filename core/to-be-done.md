@@ -253,7 +253,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             though that step was wrong too (next item). Fixed (#112): both
             handlers now run it, as `/execute` does; declared routes already
             did. `initiate_injection_test` in each fails without the fix.
-      - [ ] Python, .NET and Java: the injection step itself is weaker than
+      - [x] Python, .NET and Java: the injection step itself is weaker than
             the core's `apply_injections` (found 2026-12-14, preparing Java
             4.0.0; the audit had only compared `/initiate` with `/execute`).
             The same forged request (`user_id=mallory`, `_injected_role`,
@@ -291,14 +291,29 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
               server; answers leave the keys out, `?raw=1` in its traces'
               inputs and outputs too. `InjectionTest`; all 8 cases fail
               without the fix.
-            - [ ] .NET 3.0.0's `?raw=1` answer still carries them, in the
+            - [x] .NET 3.0.0's `?raw=1` answer still carries them, in the
               step traces' `input_payload` (the injected values and the
               token's claims); its data and the plain answer don't. Found
-              2026-12-15 against the published package. Java's
-              `publicTraces` is the fix; then 3.0.1. Python's raw view
-              leaves trace inputs out; Go, Rust and the core still to check.
+              2026-12-15 against the published package. Fixed (#128, 3.0.1):
+              `PublicTraces` leaves them out of each trace's input and
+              output, as Java's `publicTraces` does. Python's raw view
+              leaves trace inputs out.
             - Go, Rust and the core: none of these.
             - The rule is D27 (decided 2026-12-14), so all five follow it.
+      - [ ] Go, the Rust SDK and the core: `?raw=1` answers with the step
+            traces as they are, so each trace's `input_payload` carries
+            `_injected_*`, `_auth_claims` and the injected values, as .NET
+            3.0.0's did; `data` leaves them out (found 2026-12-16, by reading
+            the code). Go: `/execute` and declared routes
+            (`rest_handler.go`, `state.Traces`). Rust: `/execute`
+            (`rest_handler.rs`, `t.to_value()`). The core: a declared
+            route's raw answer (`run_declared_route` in `routes.rs`), which
+            the Rust SDK's declared routes, the C ABI's `octopus_call_route`
+            and the binding's `octopus_core.fastapi` use; the Python and .NET
+            SDKs answer their routes themselves. The fix is .NET's and
+            Java's: the traces' inputs and outputs through `public_data`,
+            with a test sending a middleware's claims. Then core 0.4.1, Rust
+            2.0.1 and Go v1.3.1.
       - [x] Python's `/execute` answered with `_injected_*` and
             `_auth_claims` (the token's claims), on both engines; Go, Rust,
             the core and now .NET leave them out. Found 2026-12-14. Fixed
@@ -889,7 +904,8 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       4.0.0 and core 0.4.0.
-- [ ] Publish `octopus-live-wire` 4.1.0 (Python; prepared 2026-12-15):
+- [x] Publish `octopus-live-wire` 4.1.0 (Python; published 2026-12-15 from
+      `ab96db1`, which has `python/` as #125 left it):
       typed activities. An activity whose first parameter is a Pydantic
       model gets the job's data as that model, and a returned model is
       merged as JSON values, so one typed step feeds the next
@@ -918,6 +934,23 @@ done.md.
       Publish as before: `python-wheels` with `publish` on `main`. The core
       is unchanged, so the `pypi` deployment finds its 0.4.0 wheels already
       there and uploads nothing (it warns); `pypi-wire` uploads the SDK.
+      All 15 jobs passed; the SDK went up at 13:56 UTC. Installed from PyPI
+      in a new environment with an empty cache (`octopus-live-wire` 4.1.0
+      with core 0.4.0), on both engines:
+      - the hello world answers its three README requests (200, 200,
+        `{}` with a 400) and serves the visualizer;
+      - two typed steps feed each other on a declared route (a model with
+        `extra="forbid"` in, a Decimal subtotal out, then tax and total,
+        `59.97`, `9.60`, `69.57`); data that doesn't fit answers 422 naming
+        `qty` and `unit_price`, and neither value is in the answer;
+      - with an API key, `?api_key=` gets a 401, and a 200 with
+        `allow_api_key_in_query=True`; the header works either way (D28);
+      - a blueprint with `await_signal` fails to load with the D24 message,
+        and one with a top-level `allowed_initiator_roles` with the
+        middleware message;
+      - the conformance cases pass 41/41 on that install.
+      `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
+      4.1.0 and core 0.4.0.
 - [ ] Python engine only: a declared route's `exceptions` entry also maps
       errors on the blueprint's other routes (found 2026-12-15). With two
       routes, A mapping `boom` to 418 and B mapping nothing, an error on B
@@ -1063,8 +1096,9 @@ Done so far is in done.md.
         on the package's own library (200, 200, and `{}` with a 400; the
         visualizer answers). The package carries the library for all five
         platforms.
-  - [ ] Publish 3.0.0 (prepared 2026-12-15). The package carries core
-        0.4.0's library (`octopus-live-ffi` 0.4.0, already on crates.io).
+  - [x] Publish 3.0.0 (published 2026-12-15 from `53e3031`). The package
+        carries core 0.4.0's library (`octopus-live-ffi` 0.4.0, already on
+        crates.io).
         Since 2.1.0, `dotnet/` changed in #106 (bare middleware names),
         #108 (D16), #111 (D26), #115 (D27) and #122 (D28):
         - Breaking: HTTP job IDs are `job_` and a UUID (D16); `?api_key=`
@@ -1082,8 +1116,14 @@ Done so far is in done.md.
           `octopus_initiate_async_from`, which is new in ffi 0.4.0: an
           `OCTOPUS_CORE_LIB` build must be 0.4.0 or later.
 
-        By hand, after merging: run `ffi` on `main` with `publish`, then
-        approve the `nuget` deployment.
+        Published by `ffi` with `publish` on `main` (the `nuget`
+        deployment); nuget.org listed it at 13:06 UTC. Checked after the
+        release: `PackageCheck`, outside the repo with an empty package
+        cache, runs the hello world on 3.0.0 from nuget.org, on the
+        package's own library (200, 200, and `{}` with a 400; the
+        visualizer answers). The package carries the library for all five
+        platforms. A program against the package found that `?raw=1` still
+        carried the injected values in its traces; 3.0.1 fixes it.
   - [ ] Publish 3.0.1 (prepared 2026-12-16): D27 in `?raw=1`. The raw
         answer of `/execute` and of a declared route returned the job's
         traces as they were, so each step's `input_payload` carried the
@@ -1096,8 +1136,9 @@ Done so far is in done.md.
           41/41.
         - A patch: no API change. The core library is unchanged.
         - The same gap is in Go's and the Rust SDK's `?raw=1`, and in the
-          core's `run_declared_route` (Rust's declared routes); Python's raw
-          view returns trace outputs only, and Java is fixed in 4.0.1.
+          core's `run_declared_route` (Rust's declared routes), an open
+          item under D27; Python's raw view returns trace outputs only, and
+          Java is fixed in 4.0.1.
 
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment.
@@ -1449,7 +1490,8 @@ Done so far is in done.md.
       minutes. Checked after the release, outside the repo with an empty
       module cache: hello_world, on v1.2.0 from the proxy, answers its three
       README requests (200, 200, `{}` with a 400) and serves the visualizer.
-- [ ] Release `go/v1.3.0` (prepared 2026-12-15). Since `go/v1.2.0`, `go/`
+- [x] Release `go/v1.3.0` (released 2026-12-15, on `ab96db1`; the proxy
+      serves it as `@latest`). Since `go/v1.2.0`, `go/`
       changed in #110, #111 and #112:
       - Security: `POST /initiate` applies middleware injections, as
         `/execute` and declared routes do (#112). Up to v1.2.0 a client's
@@ -1474,7 +1516,10 @@ Done so far is in done.md.
       git fetch origin && git tag go/v1.3.0 origin/main && git push origin go/v1.3.0
       GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.0
       ```
-      If the proxy times out, retry after a few minutes.
+      If the proxy times out, retry after a few minutes. Checked after the
+      release, outside the repo with an empty module cache: hello_world, on
+      v1.3.0 from the proxy, answers its three README requests (200, 200,
+      `{}` with a 400) and serves the visualizer.
 
 ## Phase 7: retire the duplicates
 
