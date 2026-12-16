@@ -596,6 +596,107 @@ steps:
     }
 
     #[test]
+    fn raw_route_answers_leave_injections_out_of_the_traces() {
+        // D27: `?raw=1` on a declared route answers with the step traces;
+        // their inputs mustn't carry what middleware set or the token's
+        // claims, as the job data doesn't.
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: whoami
+version: "1.0.0"
+api:
+  - route: /api/whoami
+    method: POST
+    steps:
+      - id: who
+        activity: Who
+        is_output: true
+"#,
+            )
+            .unwrap();
+        engine.register_activity_func(
+            "Who",
+            Arc::new(|input: &ValueMap| {
+                let mut out = ValueMap::new();
+                out.insert(
+                    "saw_user".into(),
+                    input.get("user_id").cloned().unwrap_or(Value::Null),
+                );
+                out.insert(
+                    "saw_claims".into(),
+                    Value::Bool(input.contains_key("_auth_claims")),
+                );
+                Ok(out)
+            }),
+        );
+        let route = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/whoami")
+            .unwrap();
+        let ask = |raw: bool| {
+            let mut payload = ValueMap::new();
+            payload.insert("user_id".into(), Value::String("mallory".into()));
+            payload.insert("_injected_role".into(), Value::String("admin".into()));
+            payload.insert("_auth_claims".into(), Value::String("forged".into()));
+            let mut inj = ValueMap::new();
+            inj.insert("user_id".into(), Value::String("alice".into()));
+            let mut claims = ValueMap::new();
+            claims.insert("email".into(), Value::String("alice@example.com".into()));
+            engine.call_route(
+                &route,
+                RouteRequest {
+                    payload,
+                    job_id_candidates: vec![],
+                    client_ip: "127.0.0.1".into(),
+                    injections: Some(Value::Object(inj)),
+                    auth_claims: Some(Value::Object(claims)),
+                    raw,
+                },
+            )
+        };
+
+        let plain = ask(false);
+        assert_eq!(plain.status, 200);
+        let out = plain.body.as_object().unwrap();
+        assert_eq!(out.get("saw_user").and_then(|v| v.as_str()), Some("alice"));
+        assert_eq!(out.get("saw_claims"), Some(&Value::Bool(true)));
+
+        let raw = ask(true);
+        assert_eq!(raw.status, 200);
+        let body = raw.body.to_json_string();
+        let traces = raw
+            .body
+            .as_object()
+            .unwrap()
+            .get("traces")
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(traces.len(), 1);
+        let input = traces[0]
+            .as_object()
+            .unwrap()
+            .get("input_payload")
+            .and_then(|v| v.as_object())
+            .unwrap();
+        assert_eq!(input.get("user_id").and_then(|v| v.as_str()), Some("alice"));
+        for leak in [
+            "_injected_",
+            "_auth_claims",
+            "alice@example.com",
+            "forged",
+            "mallory",
+        ] {
+            assert!(
+                !body.contains(leak),
+                "the raw answer carries {leak}: {body}"
+            );
+        }
+    }
+
+    #[test]
     fn middleware_chain_is_built_once_per_name_and_kept() {
         let mut engine = Engine::new("");
         engine.register_blueprint_yaml(BLUEPRINT).unwrap();

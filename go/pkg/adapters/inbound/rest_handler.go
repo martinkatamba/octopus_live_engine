@@ -212,6 +212,19 @@ func RegisterLiveRoutesWithConfig(
 		return out
 	}
 
+	// publicTraces is what ?raw=1 returns as the steps: each trace's input and
+	// output through publicData, so the injected values and the auth claims
+	// stay out of the answer (D27). The job's own traces are untouched.
+	publicTraces := func(bp models.WorkflowBlueprint, traces []models.StepExecutionTrace) []models.StepExecutionTrace {
+		out := make([]models.StepExecutionTrace, len(traces))
+		for i, t := range traces {
+			t.InputPayload = publicData(bp, t.InputPayload)
+			t.OutputPayload = publicData(bp, t.OutputPayload)
+			out[i] = t
+		}
+		return out
+	}
+
 	// 1. System Health
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
@@ -630,7 +643,7 @@ func RegisterLiveRoutesWithConfig(
 						"workflow_name": state.WorkflowName,
 						"status":        state.Status,
 						"data":          publicData(bpObj, state.Data),
-						"traces":        state.Traces,
+						"traces":        publicTraces(bpObj, state.Traces),
 					})
 					return
 				}
@@ -913,7 +926,7 @@ func RegisterLiveRoutesWithConfig(
 							"method":        methodStr,
 							"status":        state.Status,
 							"data":          publicData(blueprintObj, state.Data),
-							"traces":        state.Traces,
+							"traces":        publicTraces(blueprintObj, state.Traces),
 						})
 						return
 					}

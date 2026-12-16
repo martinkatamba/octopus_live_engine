@@ -10,7 +10,7 @@ use crate::domain::models::{EngineOptions, ExecutionState, ExecutionStatus, Work
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
     apply_injections, choose_job_id, decide_tooling_access, failure_body, public_data,
-    run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest, ToolingDecision,
+    public_traces, run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest, ToolingDecision,
     ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
@@ -713,8 +713,7 @@ pub fn register_live_routes_with_config(
                             }
 
                             if c.query("raw") == "true" || c.query("raw") == "1" {
-                                let traces_val: Vec<Value> =
-                                    state.traces.iter().map(|t| t.to_value()).collect();
+                                let traces_val = public_traces(&bp_obj, &state.traces);
                                 c.json(
                                     200,
                                     Value::Object(vmap! {
