@@ -300,11 +300,11 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
               leaves trace inputs out.
             - Go, Rust and the core: none of these.
             - The rule is D27 (decided 2026-12-14), so all five follow it.
-      - [ ] Go, the Rust SDK and the core: `?raw=1` answers with the step
+      - [x] Go, the Rust SDK and the core: `?raw=1` answers with the step
             traces as they are, so each trace's `input_payload` carries
             `_injected_*`, `_auth_claims` and the injected values, as .NET
             3.0.0's did; `data` leaves them out (found 2026-12-16, by reading
-            the code). Go: `/execute` and declared routes
+            the code; the tests below confirm it). Go: `/execute` and declared routes
             (`rest_handler.go`, `state.Traces`). Rust: `/execute`
             (`rest_handler.rs`, `t.to_value()`). The core: a declared
             route's raw answer (`run_declared_route` in `routes.rs`), which
@@ -314,6 +314,19 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             Java's: the traces' inputs and outputs through `public_data`,
             with a test sending a middleware's claims. Then core 0.4.1, Rust
             2.0.1 and Go v1.3.1.
+            Fixed (prepared 2026-12-16): the core's new `public_traces`
+            copies the traces with each input and output through
+            `public_data`, for `run_declared_route` and the Rust SDK's
+            `/execute`; Go's `publicTraces` does the same for both its raw
+            answers. The job's own traces are untouched, and the guarded
+            tooling (the timeline) still shows them whole. Tests send a
+            forged body and a middleware's user and claims, and check that
+            the activity still gets them: the core's
+            `raw_route_answers_leave_injections_out_of_the_traces`, Rust's
+            `raw_answer_injection_test.rs` and Go's
+            `TestRawAnswersLeaveInjectionsOutOfTheTraces`. Each raw case
+            fails without the fix. Conformance stays 41/41 on Go, Rust and
+            the core.
       - [x] Python's `/execute` answered with `_injected_*` and
             `_auth_claims` (the token's claims), on both engines; Go, Rust,
             the core and now .NET leave them out. Found 2026-12-14. Fixed
@@ -1135,10 +1148,10 @@ Done so far is in done.md.
           a middleware both fail on 3.0.0. 68 tests pass; conformance
           41/41.
         - A patch: no API change. The core library is unchanged.
-        - The same gap is in Go's and the Rust SDK's `?raw=1`, and in the
-          core's `run_declared_route` (Rust's declared routes), an open
-          item under D27; Python's raw view returns trace outputs only, and
-          Java is fixed in 4.0.1.
+        - The same gap was in Go's and the Rust SDK's `?raw=1`, and in the
+          core's `run_declared_route` (Rust's declared routes), fixed under
+          D27 for core 0.4.1, Rust 2.0.1 and Go v1.3.1; Python's raw view
+          returns trace outputs only, and Java is fixed in 4.0.1.
 
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment.

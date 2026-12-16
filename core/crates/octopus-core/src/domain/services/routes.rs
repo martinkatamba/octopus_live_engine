@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use crate::crypto::new_job_id;
 use crate::domain::models::{
-    APIEndpointConfig, EngineOptions, ExecutionState, ExecutionStatus, WorkflowBlueprint,
+    APIEndpointConfig, EngineOptions, ExecutionState, ExecutionStatus, StepExecutionTrace,
+    WorkflowBlueprint,
 };
 use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
@@ -62,6 +63,21 @@ pub fn public_data(bp: &WorkflowBlueprint, data: &ValueMap) -> ValueMap {
     let mut out = mask_payload(data, &fields, &mask_val);
     out.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims");
     out
+}
+
+/// Step traces as clients may see them (`?raw=1`): each trace's input and
+/// output through [`public_data`], so the answer never carries the injected
+/// values or the auth claims (D27). The job's own traces are untouched.
+pub fn public_traces(bp: &WorkflowBlueprint, traces: &[StepExecutionTrace]) -> Vec<Value> {
+    traces
+        .iter()
+        .map(|t| {
+            let mut t = t.clone();
+            t.input_payload = public_data(bp, &t.input_payload);
+            t.output_payload = public_data(bp, &t.output_payload);
+            t.to_value()
+        })
+        .collect()
 }
 
 /// The status and body for a failed run. Unexpected errors are hidden behind
@@ -258,7 +274,7 @@ pub fn run_declared_route(
             {
                 failure_body(Some(&state), state.error.as_deref(), opts)
             } else if req.raw {
-                let traces: Vec<Value> = state.traces.iter().map(|t| t.to_value()).collect();
+                let traces = public_traces(bp, &state.traces);
                 (
                     route.status_code,
                     Value::Object(vmap! {

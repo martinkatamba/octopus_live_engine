@@ -36,7 +36,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D24 | **Decided 2026-12-14** (proposed 2026-12-12). A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
 | D25 | A background step (`async: true`) with `input` gets only those fields, plus `job_id`, as they are: listing a masked field is the opt-in. Without `input` it gets all the data except the fields masked anywhere in the blueprint (also as `_injected_<field>`), and a masked field deeper in the data is masked, as in a stored job. Decided 2026-12-13. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
-| D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | Go, Rust and the core (`?raw=1` traces) |
+| D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
 
 "Engines to change" lists the engines that still don't conform. Rust has
@@ -51,11 +51,10 @@ from 2026-12-13, by its own tests: Java from 4.0.0, and the core (so Rust,
 .NET and Python on the core), Go and the Python engine from their next
 releases. On D28 every engine conforms from 2026-12-15, by its own tests:
 Go, Rust and Java already did, and Python (4.0.0) and .NET from their next
-releases. On D27, Java follows from 4.0.1 and .NET's `?raw=1` from 3.0.1
-(2026-12-16); `?raw=1` in Go, the Rust SDK and the core's declared routes
-still shows the injected keys in its step traces. D23, D24, D27, and the
-2026-12-14 additions to D3 and D4,
-are decided but not yet implemented everywhere; "Engines to change" says
+releases. On D27 every engine conforms from 2026-12-16, by its own tests:
+Java from 4.0.1, .NET from 3.0.1, and the core (`?raw=1` on a declared
+route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
+D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
 
 ## D24: waiting for a signal
