@@ -37,7 +37,8 @@ public class InjectionTests
     public static TheoryData<string, bool> Cases()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var route in new[] { "execute", "initiate", "declared" })
+        // ?raw=1 answers with the steps' traces too, whose inputs held the injected keys.
+        foreach (var route in new[] { "execute", "initiate", "declared", "execute?raw=1", "declared?raw=1" })
         {
             data.Add(route, true);
             data.Add(route, false);

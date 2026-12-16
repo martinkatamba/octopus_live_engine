@@ -1084,6 +1084,23 @@ Done so far is in done.md.
 
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment.
+  - [ ] Publish 3.0.1 (prepared 2026-12-16): D27 in `?raw=1`. The raw
+        answer of `/execute` and of a declared route returned the job's
+        traces as they were, so each step's `input_payload` carried the
+        injected values and `_auth_claims` (the token's claims), though its
+        `data` left them out. Found 2026-12-15 against the published 3.0.0.
+        - `PublicTraces` copies the traces with each input and output
+          through `PublicData`; the job's own traces are untouched.
+        - `InjectionTests` gains `execute?raw=1` and `declared?raw=1`; with
+          a middleware both fail on 3.0.0. 68 tests pass; conformance
+          41/41.
+        - A patch: no API change. The core library is unchanged.
+        - The same gap is in Go's and the Rust SDK's `?raw=1`, and in the
+          core's `run_declared_route` (Rust's declared routes); Python's raw
+          view returns trace outputs only, and Java is fixed in 4.0.1.
+
+        By hand, after merging: run `ffi` on `main` with `publish`, then
+        approve the `nuget` deployment.
 - [x] Make the .NET examples pass on the core (2026-11-22): the order,
       todo, hybrid payment and auth portal robot suites pass on the core
       (24/24). The auth portal's `verify_dotnet.py` varies `X-Forwarded-For`
