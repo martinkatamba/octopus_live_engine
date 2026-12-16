@@ -18,7 +18,7 @@
         <dependency>
             <groupId>io.github.martinkatamba</groupId>
             <artifactId>octopus-live-wire</artifactId>
-            <version>4.0.0</version>
+            <version>4.0.1</version>
         </dependency>
     </dependencies>
 

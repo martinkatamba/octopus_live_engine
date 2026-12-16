@@ -283,9 +283,20 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
               `public_data` does: `/execute` (and `?raw=1`), and a declared
               route that falls back to the job data. `InjectionTests`; all 6
               cases fail without the fix.
-            - [ ] Java (from the code: `LiveHttpServer` lines 840, 926, 992):
-              as .NET. Java never writes `_injected_*` or `_auth_claims`
-              itself, so its own activities are less exposed.
+            - [x] Java (`LiveHttpServer`, `/execute`, `/initiate` and declared
+              routes): as .NET, and a body's `client_ip` / `client_host`
+              stood (`PipelineManager` reads them for the job's client).
+              Fixed (prepared 2026-12-15, 4.0.1): `applyInjections` follows
+              the core's `apply_injections` and sets the address from the
+              server; answers leave the keys out, `?raw=1` in its traces'
+              inputs and outputs too. `InjectionTest`; all 8 cases fail
+              without the fix.
+            - [ ] .NET 3.0.0's `?raw=1` answer still carries them, in the
+              step traces' `input_payload` (the injected values and the
+              token's claims); its data and the plain answer don't. Found
+              2026-12-15 against the published package. Java's
+              `publicTraces` is the fix; then 3.0.1. Python's raw view
+              leaves trace inputs out; Go, Rust and the core still to check.
             - Go, Rust and the core: none of these.
             - The rule is D27 (decided 2026-12-14), so all five follow it.
       - [x] Python's `/execute` answered with `_injected_*` and
@@ -1283,6 +1294,23 @@ Done so far is in done.md.
       `await_signal` fails to load with the D24 message. The conformance
       runner, built against the published jar, gives 33/41 with the same
       8 failures as 2.3.0.
+- [ ] Publish `octopus-live-wire` 4.0.1 (Java; prepared 2026-12-15): the
+      D27 security fix, the last engine to follow it.
+      - A client's `_injected_*` and `_auth_claims` are dropped on
+        `/execute`, `/initiate` and declared routes; each injected value is
+        also set as `_injected_<key>`, and the verified claims as
+        `_auth_claims`; `client_ip` and `client_host` are the server's
+        address for the caller, not the body's.
+      - Answers leave those keys out: `/execute`, `?raw=1` (data and the
+        traces' inputs and outputs) and a declared route's fallback to the
+        job data.
+      - A patch: no API change. Version 4.0.1 in `java/pom.xml`, the
+        README's install snippets, both example poms and the root README.
+        The README's "Upgrading to 4.0.1" says what changed.
+      mvn test: 90 pass; the conformance runner gives 41/41.
+
+      Publish as before: `java` with `publish` (module `java`), the `maven`
+      deployment, then *Publish* at central.sonatype.com.
 - [x] Publish `octopus-live-wire` 4.0.0 (Java; published 2026-12-14 from
       `909c6fe`). Since
       3.0.0, `java/` changed in #93–#104, the conformance fixes and the bugs
