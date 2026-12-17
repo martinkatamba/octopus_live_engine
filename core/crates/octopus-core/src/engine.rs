@@ -550,6 +550,7 @@ mod tests {
     use super::*;
     use crate::domain::models::{ExecutionStatus, ToolingAccess};
     use crate::domain::services::RequestMeta;
+    use crate::vmap;
     use std::collections::BTreeMap;
 
     const BLUEPRINT: &str = r#"
@@ -694,6 +695,195 @@ api:
                 "the raw answer carries {leak}: {body}"
             );
         }
+    }
+
+    /// A checkout: hold stock and capture payment (each undone by a
+    /// compensation), then ship, which fails. `extra` goes before `ship`.
+    fn checkout(extra: &str, mode: &str) -> (Engine, Arc<Mutex<Vec<String>>>) {
+        let ran: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(&format!(
+                r#"
+workflow_name: checkout
+version: "1.0.0"
+compensation_mode: {mode}
+steps:
+  - id: hold
+    activity: Hold
+    compensation: Release
+  - id: pay
+    activity: Pay
+    compensation: Refund
+{extra}  - id: ship
+    activity: Ship
+"#
+            ))
+            .unwrap();
+        let ok = |out: &'static [(&'static str, &'static str)]| {
+            move |_: &ValueMap| -> Result<ValueMap, String> {
+                Ok(out
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+                    .collect())
+            }
+        };
+        engine.register_activity_func("Hold", Arc::new(ok(&[("stock", "HELD")])));
+        engine.register_activity_func("Pay", Arc::new(ok(&[("payment", "CAPTURED")])));
+        engine.register_activity_func("Pivot", Arc::new(ok(&[])));
+        engine.register_activity_func(
+            "Ship",
+            Arc::new(|_: &ValueMap| -> Result<ValueMap, String> { Err("carrier down".into()) }),
+        );
+        let log = Arc::clone(&ran);
+        engine.register_activity_func(
+            "Release",
+            Arc::new(move |_: &ValueMap| -> Result<ValueMap, String> {
+                log.lock().unwrap().push("Release".into());
+                Ok(vmap! { "stock" => "RELEASED" })
+            }),
+        );
+        let log = Arc::clone(&ran);
+        engine.register_activity_func(
+            "Refund",
+            Arc::new(move |_: &ValueMap| -> Result<ValueMap, String> {
+                log.lock().unwrap().push("Refund".into());
+                Err("bank unavailable".into())
+            }),
+        );
+        (engine, ran)
+    }
+
+    fn comp_traces(st: &ExecutionState) -> Vec<(String, String, String)> {
+        st.traces
+            .iter()
+            .filter(|t| t.step_id.ends_with(".compensation"))
+            .map(|t| (t.step_id.clone(), t.activity_name.clone(), t.status.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn compensations_leave_a_trace_each() {
+        let (engine, ran) = checkout("", "sync");
+        let (st, _) = engine
+            .execute_sync("checkout", ValueMap::new())
+            .unwrap_err();
+        let st = st.unwrap();
+        assert_eq!(st.status, ExecutionStatus::RolledBack);
+        assert_eq!(*ran.lock().unwrap(), ["Refund", "Release"]);
+        // Newest first, as they ran: the refund failed, the release worked.
+        assert_eq!(
+            comp_traces(&st),
+            [
+                ("pay.compensation".into(), "Refund".into(), "FAILED".into()),
+                (
+                    "hold.compensation".into(),
+                    "Release".into(),
+                    "COMPENSATED".into()
+                ),
+            ]
+        );
+        let refund = st
+            .traces
+            .iter()
+            .find(|t| t.step_id == "pay.compensation")
+            .unwrap();
+        assert!(
+            refund.error_message.contains("bank unavailable"),
+            "{}",
+            refund.error_message
+        );
+        let release = st
+            .traces
+            .iter()
+            .find(|t| t.step_id == "hold.compensation")
+            .unwrap();
+        assert_eq!(
+            release.output_payload.get("stock").and_then(|v| v.as_str()),
+            Some("RELEASED")
+        );
+        assert_eq!(
+            st.data.get("stock").and_then(|v| v.as_str()),
+            Some("RELEASED")
+        );
+
+        // The stored job has them, and the diagram says what became of each.
+        let stored = engine.get_execution_state(&st.job_id).unwrap();
+        assert_eq!(comp_traces(&stored).len(), 2);
+        let graph = engine
+            .compile_diagram("checkout", Some(&st.job_id), None, None)
+            .unwrap();
+        let node = |id: &str| {
+            graph
+                .get("nodes")
+                .and_then(|v| v.as_array())
+                .unwrap()
+                .iter()
+                .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+                .and_then(|n| n.get("data"))
+                .and_then(|d| d.as_object())
+                .cloned()
+                .unwrap()
+        };
+        let comp = |id: &str| {
+            node(id)
+                .get("compensation_status")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        };
+        assert_eq!(comp("node__hold").as_deref(), Some("COMPENSATED"));
+        assert_eq!(comp("node__pay").as_deref(), Some("FAILED"));
+        assert!(node("node__pay")
+            .get("compensation_error")
+            .and_then(|v| v.as_str())
+            .unwrap()
+            .contains("bank unavailable"));
+    }
+
+    #[test]
+    fn a_pivot_leaves_no_compensation_trace() {
+        let (engine, ran) = checkout(
+            "  - id: pivot\n    activity: Pivot\n    pivot: true\n",
+            "sync",
+        );
+        let (st, _) = engine
+            .execute_sync("checkout", ValueMap::new())
+            .unwrap_err();
+        let st = st.unwrap();
+        assert!(ran.lock().unwrap().is_empty());
+        assert!(comp_traces(&st).is_empty(), "{:?}", comp_traces(&st));
+        let graph = engine
+            .compile_diagram("checkout", Some(&st.job_id), None, None)
+            .unwrap();
+        let nodes = graph.get("nodes").and_then(|v| v.as_array()).unwrap();
+        assert!(nodes.iter().all(|n| n
+            .get("data")
+            .and_then(|d| d.get("compensation_status"))
+            .is_none()));
+    }
+
+    #[test]
+    fn async_compensations_are_traced_as_dispatched() {
+        let (engine, _) = checkout("", "async");
+        let (st, _) = engine
+            .execute_sync("checkout", ValueMap::new())
+            .unwrap_err();
+        let st = st.unwrap();
+        assert_eq!(
+            comp_traces(&st),
+            [
+                (
+                    "pay.compensation".into(),
+                    "Refund".into(),
+                    "DISPATCHED".into()
+                ),
+                (
+                    "hold.compensation".into(),
+                    "Release".into(),
+                    "DISPATCHED".into()
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::domain::ports::{IBlueprintRepository, IStateStore, IVisualizerCompile
 use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::masking_service::mask_payload;
 use crate::domain::services::middleware::glob_match;
+use crate::domain::services::saga_manager::compensation_trace_id;
 use crate::json::{Value, ValueMap};
 use crate::vmap;
 
@@ -874,6 +875,32 @@ pub fn compile_diagram(
                     "settle_reason".to_string(),
                     Value::String(settle_reason(step)),
                 );
+            }
+
+            // What became of the step's compensation in this job: its trace
+            // (`<step>.compensation`) says whether it ran and how.
+            if !step.compensation.is_empty() {
+                let comp_id = compensation_trace_id(&raw_step_id);
+                if let Some(t) =
+                    state.and_then(|s| s.traces.iter().rev().find(|t| t.step_id == comp_id))
+                {
+                    node_data.insert(
+                        "compensation_status".to_string(),
+                        Value::String(t.status.clone()),
+                    );
+                    node_data.insert(
+                        "compensation_output".to_string(),
+                        Value::Object(mask_payload(&t.output_payload, &fields, &mask_val)),
+                    );
+                    node_data.insert(
+                        "compensation_error".to_string(),
+                        Value::String(t.error_message.clone()),
+                    );
+                    node_data.insert(
+                        "compensation_duration_ms".to_string(),
+                        Value::from(t.duration_ms),
+                    );
+                }
             }
 
             if has_branches {
