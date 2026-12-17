@@ -16,6 +16,30 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 4.2.0
+
+4.2.0 runs on `octopus-core` 0.5.0, which pip installs with it. No API
+change.
+
+- **A step's `exceptions` map only that step's errors.** Up to 4.1.0 the
+  Python engine (`engine="python"`, or where `octopus-core` has no wheel)
+  also used the entries of other steps, other routes' included: an error on
+  a route that maps nothing could answer with another route's code and
+  message. The core engine already looked only at the failing step.
+- **Each compensation leaves a trace** on the core engine (the default where
+  `octopus-core` has a wheel): `<step>.compensation`, in the order they ran,
+  with the status `COMPENSATED`, `FAILED`, `SKIPPED` or `DISPATCHED`. A
+  rolled-back job's traces include them, so code that counts a job's traces
+  sees more. The Python engine doesn't trace compensations.
+- **The visualizer**, on the core engine:
+  - The step inspector says whether a step's compensation ran in the job,
+    and the banner counts the compensations that ran, or says "NO
+    COMPENSATION RAN".
+  - A `settle` step ends at an end node of its own, labelled with the
+    route's code, instead of leading on to the next step.
+  - The jobs list shows a job's state and its HTTP code in separate columns,
+    with a filter for each.
+
 ### Upgrading to 4.0.0
 
 4.0.0 runs on `octopus-core` 0.4.0, which pip installs with it.

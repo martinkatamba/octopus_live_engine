@@ -217,7 +217,7 @@ class PipelineManager:
             state.duration_ms = round((time.perf_counter() - exec_start_time) * 1000.0, 2)
 
             # Check if any middleware or global handler declared an exception policy for this error
-            exc_cfg = self._find_blueprint_exception_config(blueprint, ex, state.current_step_id)
+            exc_cfg = self._find_blueprint_exception_config(blueprint, ex, state.current_step_id, steps_to_run)
             if exc_cfg:
                 state.error = exc_cfg.message or getattr(ex, "message", str(ex))
                 state.error_code = exc_cfg.code or getattr(ex, "code", getattr(ex, "status_code", 500 if exc_cfg.exception == "*" else 400))
@@ -655,14 +655,12 @@ class PipelineManager:
         )
         state.traces.append(trace)
 
-    def _find_blueprint_exception_config(self, blueprint: WorkflowBlueprint, exc: Exception, failing_step_id: Optional[str] = None) -> Optional[MiddlewareExceptionConfig]:
-        # 1. Declared step-level exceptions, the failing step's first
-        all_steps = list(blueprint.steps)
-        for ep in blueprint.api:
-            all_steps.extend(ep.steps)
-        all_steps.sort(key=lambda st: st.id != failing_step_id)
-        for st in all_steps:
-            for ec in getattr(st, "exceptions", []) or []:
+    def _find_blueprint_exception_config(self, blueprint: WorkflowBlueprint, exc: Exception, failing_step_id: Optional[str] = None, steps_run: Optional[List[WorkflowStep]] = None) -> Optional[MiddlewareExceptionConfig]:
+        # 1. The failing step's own exceptions, as the core does: not another
+        # step's, nor another route's (up to 4.1.0 every step's counted).
+        failing_step = self._find_step(steps_run or [], failing_step_id)
+        if failing_step is not None:
+            for ec in failing_step.exceptions or []:
                 if exception_matches(ec, exc):
                     return ec
 
@@ -695,6 +693,20 @@ class PipelineManager:
                 headers=gh.headers
             )
 
+        return None
+
+    @classmethod
+    def _find_step(cls, steps: List[WorkflowStep], step_id: Optional[str]) -> Optional[WorkflowStep]:
+        """The step with this id among these steps and their branches."""
+        if not step_id:
+            return None
+        for st in steps:
+            if st.id == step_id:
+                return st
+            if st.condition:
+                found = cls._find_step(st.condition.then_steps, step_id) or cls._find_step(st.condition.else_steps, step_id)
+                if found is not None:
+                    return found
         return None
 
     async def _run_exception_activity_safe(self, activity_name: str, payload: Dict[str, Any]) -> None:
