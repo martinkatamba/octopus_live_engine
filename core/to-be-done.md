@@ -1533,6 +1533,21 @@ Done so far is in done.md.
       release, outside the repo with an empty module cache: hello_world, on
       v1.3.0 from the proxy, answers its three README requests (200, 200,
       `{}` with a 400) and serves the visualizer.
+- [ ] Release `go/v1.3.1` (prepared 2026-12-17). Since `go/v1.3.0`, `go/`
+      changed only in #130:
+      - Security (D27): `?raw=1`, on `/execute` and declared routes, leaves
+        `_injected_*`, `_auth_claims` and the injected values out of its
+        step traces (`publicTraces`), as its `data` already did. Up to
+        v1.3.0 each trace's `input_payload` carried them.
+      A patch: no API change. The examples need nothing: they use the SDK
+      from this repository.
+
+      By hand, on `main` after the merge:
+      ```sh
+      git fetch origin && git tag go/v1.3.1 origin/main && git push origin go/v1.3.1
+      GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.1
+      ```
+      If the proxy times out, retry after a few minutes.
 
 ## Phase 7: retire the duplicates
 
@@ -1665,6 +1680,43 @@ Done so far is in done.md.
       outside the repo: hello_world, on 2.0.0 from crates.io (which builds
       core 0.4.0 from crates.io too), answers its three README requests
       (200, 200, `{}` with a 400) and serves the visualizer.
+- [ ] Publish `octopus-live-core` 0.5.0, `octopus-live-ffi` 0.5.0 and
+      `octopus_live_engine` 2.1.0 (prepared 2026-12-17). Since 0.4.0 and
+      2.0.0, `core/crates/` and `rust/` changed in #130, #131 and #133:
+      - Core 0.5.0:
+        - #130, security (D27): a declared route's `?raw=1` answer
+          (`run_declared_route`) leaves `_injected_*`, `_auth_claims` and
+          the injected values out of its step traces, through the new
+          `public_traces`.
+        - #133: a trace per compensation, `<step>.compensation`
+          (`COMPENSATED`, `FAILED`, `SKIPPED` or `DISPATCHED`), through the
+          new `SagaManager::run_compensations_traced`; the diagram gives a
+          step with a compensation its `compensation_status`, output and
+          error, and the page shows them.
+        - #131: a `settle` step ends at an end node of its own, and the
+          page's jobs list has State and HTTP columns.
+        A minor: functions are added and rolled-back jobs gain traces;
+        nothing is removed or changes its signature.
+      - ffi 0.5.0: on core 0.5.0, so `octopus_call_route` gets the D27 fix
+        and the engine's jobs get compensation traces. No new function; the
+        C contract stays version 1.
+      - Rust SDK 2.1.0: on core 0.5.0 (it needs `public_traces`), so
+        `/execute?raw=1` and declared routes with `?raw=1` leave the
+        injected values out too, and its visualizer is the core's new one.
+        No API change. The README's "Upgrading to 2.1.0" says what changed.
+      - Not in this release: the Python wheel (`octopus-core`, still 0.4.0)
+        and .NET 3.0.x carry core 0.4.0, so Python and .NET users get these
+        changes only from their next releases on core 0.5.0. The wheel's
+        own `octopus_core.fastapi` answers through `call_route`, so it also
+        gets the D27 fix then. The Python SDK pins `octopus-core==0.4.0`.
+      Lockfiles change only in their version lines.
+
+      By hand, on `main` after the merge, each needing the one before it on
+      crates.io:
+      ```sh
+      cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+      cd ../rust && cargo publish
+      ```
 
 ## The core: visualizer and saga gaps
 
