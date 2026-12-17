@@ -40,6 +40,18 @@ visualizer, start from the hello-world example:
 
 ![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
 
+## Upgrading to 2.1.1
+
+2.1.1 runs on `octopus-live-core` 0.5.1, a patch. No API change.
+
+- **Background compensations are recorded in the stored job** (decision D4). With
+  `compensation_mode: async`, each compensation's `<step>.compensation` trace in the stored job goes
+  from `DISPATCHED` to `COMPENSATED` with its output, or `FAILED` with the error, when it finishes,
+  and its output is merged into the stored job's data, masked like the rest. Up to 2.1.0 the trace
+  stayed `DISPATCHED` and the output was dropped. The state a request returns is unchanged: it
+  can't have their output, since they run after it.
+- **The visualizer's step inspector** says such a compensation ran in the background.
+
 ## Upgrading to 2.1.0
 
 2.1.0 runs on `octopus-live-core` 0.5.0, whose types this crate re-exports. No breaking change: the
