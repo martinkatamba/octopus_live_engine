@@ -20,6 +20,14 @@ struct PrevItem {
     executed: bool,
 }
 
+/// A `settle` step ends the job there, so its path doesn't go on to the
+/// next step: it gets an end node of its own.
+struct SettledHead {
+    head: PrevItem,
+    step_id: String,
+    reason: String,
+}
+
 #[derive(Clone, Debug)]
 struct ExcConfigItem {
     activity: String,
@@ -736,6 +744,7 @@ pub fn compile_diagram(
         prev_heads: Vec<PrevItem>,
         scope_prefix: &str,
         has_live_execution: bool,
+        settled: &mut Vec<SettledHead>,
     ) -> Vec<PrevItem> {
         let mut curr_prev = prev_heads;
 
@@ -773,17 +782,24 @@ pub fn compile_diagram(
 
             let is_loop = step.r#loop.is_some() || step.for_each.is_some();
             let is_async = step.r#async || step.is_async;
-            let has_branches = !step.get_then_steps().is_empty()
-                || !step.get_else_steps().is_empty()
-                || !step.branching_step.is_empty()
-                || step.condition.is_some()
-                || step.conditions.is_some();
+            // The engine checks `settle` before a step's condition, so a
+            // settle step always ends the job and never branches.
+            let is_settle = step.settle || step.terminate;
+            let has_branches = !is_settle
+                && (!step.get_then_steps().is_empty()
+                    || !step.get_else_steps().is_empty()
+                    || !step.branching_step.is_empty()
+                    || step.condition.is_some()
+                    || step.conditions.is_some());
 
             let mut shape = "octopus-activity-node";
             let mut type_str = "activity";
             let mut node_label = raw_step_id.clone();
 
-            if is_loop {
+            if is_settle {
+                type_str = "settle";
+                node_label = format!("🏁 {}", raw_step_id);
+            } else if is_loop {
                 shape = "octopus-loop-node";
                 type_str = "loop";
                 node_label = format!("⚏ {}\n[Loop Iteration]", raw_step_id);
@@ -852,6 +868,13 @@ pub fn compile_diagram(
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0),
             };
+
+            if is_settle {
+                node_data.insert(
+                    "settle_reason".to_string(),
+                    Value::String(settle_reason(step)),
+                );
+            }
 
             if has_branches {
                 let then_step_ids: Vec<Value> = step
@@ -1210,6 +1233,7 @@ pub fn compile_diagram(
                         then_heads,
                         &then_scope,
                         has_live_execution,
+                        settled,
                     );
                     branch_outs.extend(then_ends);
                 }
@@ -1239,6 +1263,7 @@ pub fn compile_diagram(
                         else_heads,
                         &else_scope,
                         has_live_execution,
+                        settled,
                     );
                     branch_outs.extend(else_ends);
                 }
@@ -1259,6 +1284,20 @@ pub fn compile_diagram(
                     });
                 }
                 curr_prev = branch_outs;
+            } else if is_settle {
+                // The path ends here; the steps after it in this list are
+                // never reached from it.
+                settled.push(SettledHead {
+                    head: PrevItem {
+                        id: node_id,
+                        label: "SETTLED".to_string(),
+                        color: "#10b981".to_string(),
+                        executed,
+                    },
+                    step_id: raw_step_id,
+                    reason: settle_reason(step),
+                });
+                curr_prev = Vec::new();
             } else {
                 curr_prev = vec![PrevItem {
                     id: node_id,
@@ -1272,6 +1311,7 @@ pub fn compile_diagram(
         curr_prev
     }
 
+    let mut settled_heads: Vec<SettledHead> = Vec::new();
     let mut final_heads = process_step_list(
         bp,
         state,
@@ -1286,6 +1326,7 @@ pub fn compile_diagram(
         initial_prev,
         "",
         has_live_execution,
+        &mut settled_heads,
     );
 
     // 3. Exception Handlers & Failure Terminal Nodes
@@ -1850,8 +1891,11 @@ pub fn compile_diagram(
     }
 
     // 4. Egress Post-Execution Middleware Guards Node
+    // A settled job's answer goes through the egress guards too.
+    let mut egress_ran: Option<bool> = None;
     if has_egress_guards {
-        let has_pred_exec = final_heads.iter().any(|p| p.executed);
+        let has_pred_exec =
+            final_heads.iter().any(|p| p.executed) || settled_heads.iter().any(|s| s.head.executed);
         let egress_executed = state
             .as_ref()
             .map(|s| s.status == ExecutionStatus::Completed && has_pred_exec)
@@ -1928,7 +1972,11 @@ pub fn compile_diagram(
         }
         nodes.push(Value::Object(egress_node));
 
-        for p in &final_heads {
+        egress_ran = Some(egress_executed);
+        for p in final_heads
+            .iter()
+            .chain(settled_heads.iter().map(|s| &s.head))
+        {
             let edge_attrs = if p.executed && egress_executed {
                 vmap! {
                     "line" => Value::Object(vmap! {
@@ -1990,17 +2038,13 @@ pub fn compile_diagram(
 
     // 5. End Node
     let has_exec_pred = final_heads.iter().any(|p| p.executed);
-    let end_executed = state
+    // A job a `settle` step ended reaches that step's own end, not this one.
+    let job_completed = state
         .as_ref()
-        .map(|s| s.status == ExecutionStatus::Completed && has_exec_pred)
-        .unwrap_or(false);
-    let end_status = if end_executed {
-        "COMPLETED"
-    } else if has_live_execution {
-        "SKIPPED"
-    } else {
-        "PENDING"
-    };
+        .is_some_and(|s| s.status == ExecutionStatus::Completed);
+    let job_settled = settled_heads.iter().any(|s| s.head.executed);
+    let end_executed = job_completed && has_exec_pred && !job_settled;
+    let end_status = end_status_for(end_executed, has_live_execution);
 
     let success_status_code: Option<u16> =
         if let Some(ep) = selected_ep.filter(|ep| ep.status_code > 0) {
@@ -2011,20 +2055,10 @@ pub fn compile_diagram(
             None
         };
 
-    let (end_label, end_title) = if let Some(code) = success_status_code {
-        let lbl = match code {
-            200 => "✅ 200 OK".to_string(),
-            201 => "✅ 201 CREATED".to_string(),
-            202 => "✅ 202 ACCEPTED".to_string(),
-            204 => "✅ 204 NO CONTENT".to_string(),
-            _ => format!("✅ {} OK", code),
-        };
-        (lbl, format!("Completed: {}", code))
-    } else {
-        ("✅ COMPLETED".to_string(), "Workflow Completed".to_string())
+    let (end_label, end_title) = match success_status_code {
+        Some(code) => (success_label(code), format!("Completed: {}", code)),
+        None => ("✅ COMPLETED".to_string(), "Workflow Completed".to_string()),
     };
-
-    let end_width = (end_label.len() * 10 + 36).max(140) as i64;
     let mut end_data = vmap! {
         "step_id" => "end",
         "type" => "end",
@@ -2035,116 +2069,58 @@ pub fn compile_diagram(
     if let Some(code) = success_status_code {
         end_data.insert("status_code".to_string(), Value::Int(code as i64));
     }
-
-    let mut end_node = vmap! {
-        "id" => "node__end",
-        "shape" => "octopus-end-node",
-        "width" => end_width,
-        "height" => 50i64,
-        "label" => end_label,
-        "data" => Value::Object(end_data),
-    };
-
-    if end_executed {
-        end_node.insert(
-            "attrs".to_string(),
-            Value::Object(vmap! {
-                "body" => Value::Object(vmap! {
-                    "rx" => 25i64,
-                    "ry" => 25i64,
-                    "fill" => "#064e3b",
-                    "stroke" => "#10b981",
-                    "strokeWidth" => 3i64,
-                    "filter" => "drop-shadow(0 0 14px rgba(16, 185, 129, 0.75))",
-                    "opacity" => 1.0f64,
-                }),
-                "label" => Value::Object(vmap! {
-                    "fill" => "#6ee7b7",
-                    "fontSize" => 13i64,
-                    "fontWeight" => 700i64,
-                }),
-            }),
-        );
-    } else {
-        let (opacity_val, label_fill) = if has_live_execution {
-            (0.35f64, "#475569")
-        } else {
-            (0.6f64, "#64748b")
-        };
-        end_node.insert(
-            "attrs".to_string(),
-            Value::Object(vmap! {
-                "body" => Value::Object(vmap! {
-                    "rx" => 25i64,
-                    "ry" => 25i64,
-                    "fill" => "#0f172a",
-                    "stroke" => "#334155",
-                    "strokeWidth" => 1.5f64,
-                    "opacity" => opacity_val,
-                }),
-                "label" => Value::Object(vmap! {
-                    "fill" => label_fill,
-                    "fontSize" => 13i64,
-                    "fontWeight" => 600i64,
-                }),
-            }),
-        );
-    }
-    nodes.push(Value::Object(end_node));
-
+    nodes.push(end_node(
+        "node__end",
+        end_label,
+        end_data,
+        end_executed,
+        has_live_execution,
+    ));
     for p in &final_heads {
-        let edge_attrs = if p.executed && end_status == "COMPLETED" {
-            vmap! {
-                "line" => Value::Object(vmap! {
-                    "stroke" => "#10b981",
-                    "strokeWidth" => 3.5f64,
-                    "targetMarker" => Value::Object(vmap! {
-                        "name" => "block",
-                        "width" => 10i64,
-                        "height" => 8i64,
-                        "fill" => "#10b981",
-                    }),
-                    "filter" => "drop-shadow(0 0 8px rgba(16, 185, 129, 0.53))",
-                    "opacity" => 1.0f64,
-                }),
-            }
-        } else if has_live_execution {
-            vmap! {
-                "line" => Value::Object(vmap! {
-                    "stroke" => "#1e293b",
-                    "strokeWidth" => 1.5f64,
-                    "strokeDasharray" => "4 4",
-                    "targetMarker" => Value::Object(vmap! {
-                        "name" => "block",
-                        "width" => 6i64,
-                        "height" => 4i64,
-                        "fill" => "#334155",
-                    }),
-                    "opacity" => 0.25f64,
-                }),
-            }
-        } else {
-            vmap! {
-                "line" => Value::Object(vmap! {
-                    "stroke" => "#64748b",
-                    "strokeWidth" => 2i64,
-                    "targetMarker" => Value::Object(vmap! {
-                        "name" => "block",
-                        "width" => 8i64,
-                        "height" => 6i64,
-                        "fill" => "#64748b",
-                    }),
-                    "opacity" => 1.0f64,
-                }),
-            }
-        };
+        edges.push(end_edge(
+            &p.id,
+            "node__end",
+            p.executed && end_executed,
+            has_live_execution,
+        ));
+    }
 
-        edges.push(Value::Object(vmap! {
-            "id" => format!("edge_{}_to_node__end", p.id),
-            "source" => p.id.clone(),
-            "target" => "node__end",
-            "attrs" => Value::Object(edge_attrs),
-        }));
+    // Each `settle` step ends at an end of its own, with the code the route
+    // answers, after the egress guards when there are any.
+    for s in &settled_heads {
+        let executed = job_completed && s.head.executed;
+        let id = format!(
+            "node__end_settled__{}",
+            s.head.id.trim_start_matches("node__")
+        );
+        let (label, title) = match success_status_code {
+            Some(code) => (
+                format!("{} · SETTLED", success_label(code)),
+                format!("Settled at {}: {}", s.step_id, code),
+            ),
+            None => (
+                "✅ SETTLED".to_string(),
+                format!("Settled at {}", s.step_id),
+            ),
+        };
+        let mut data = vmap! {
+            "step_id" => "end_settled",
+            "type" => "end",
+            "title" => title,
+            "status" => end_status_for(executed, has_live_execution),
+            "executed" => executed,
+            "settled_by" => s.step_id.clone(),
+            "settle_reason" => s.reason.clone(),
+        };
+        if let Some(code) = success_status_code {
+            data.insert("status_code".to_string(), Value::Int(code as i64));
+        }
+        nodes.push(end_node(&id, label, data, executed, has_live_execution));
+        let (source, lit) = match egress_ran {
+            Some(egress_executed) => ("node__egress_guards", executed && egress_executed),
+            None => (s.head.id.as_str(), executed),
+        };
+        edges.push(end_edge(source, &id, lit, has_live_execution));
     }
 
     // A job that ended without completing gets an end of its own, with its
@@ -2368,6 +2344,150 @@ fn push_job_failed_end(st: &ExecutionState, nodes: &mut Vec<Value>, edges: &mut 
         );
     }
     edges.push(Value::Object(edge));
+}
+
+/// The reason a `settle` step gives, or the engine's default.
+fn settle_reason(step: &WorkflowStep) -> String {
+    if step.reason.is_empty() {
+        "Workflow settled gracefully".to_string()
+    } else {
+        step.reason.clone()
+    }
+}
+
+fn end_status_for(executed: bool, has_live_execution: bool) -> &'static str {
+    if executed {
+        "COMPLETED"
+    } else if has_live_execution {
+        "SKIPPED"
+    } else {
+        "PENDING"
+    }
+}
+
+/// The label of a successful end: the HTTP code the route answers.
+fn success_label(code: u16) -> String {
+    match code {
+        200 => "✅ 200 OK".to_string(),
+        201 => "✅ 201 CREATED".to_string(),
+        202 => "✅ 202 ACCEPTED".to_string(),
+        204 => "✅ 204 NO CONTENT".to_string(),
+        _ => format!("✅ {} OK", code),
+    }
+}
+
+/// A successful end node: lit when the job ended there, dimmed otherwise.
+fn end_node(
+    id: &str,
+    label: String,
+    data: ValueMap,
+    executed: bool,
+    has_live_execution: bool,
+) -> Value {
+    let width = (label.len() * 10 + 36).max(140) as i64;
+    let attrs = if executed {
+        vmap! {
+            "body" => Value::Object(vmap! {
+                "rx" => 25i64,
+                "ry" => 25i64,
+                "fill" => "#064e3b",
+                "stroke" => "#10b981",
+                "strokeWidth" => 3i64,
+                "filter" => "drop-shadow(0 0 14px rgba(16, 185, 129, 0.75))",
+                "opacity" => 1.0f64,
+            }),
+            "label" => Value::Object(vmap! {
+                "fill" => "#6ee7b7",
+                "fontSize" => 13i64,
+                "fontWeight" => 700i64,
+            }),
+        }
+    } else {
+        let (opacity_val, label_fill) = if has_live_execution {
+            (0.35f64, "#475569")
+        } else {
+            (0.6f64, "#64748b")
+        };
+        vmap! {
+            "body" => Value::Object(vmap! {
+                "rx" => 25i64,
+                "ry" => 25i64,
+                "fill" => "#0f172a",
+                "stroke" => "#334155",
+                "strokeWidth" => 1.5f64,
+                "opacity" => opacity_val,
+            }),
+            "label" => Value::Object(vmap! {
+                "fill" => label_fill,
+                "fontSize" => 13i64,
+                "fontWeight" => 600i64,
+            }),
+        }
+    };
+    Value::Object(vmap! {
+        "id" => id,
+        "shape" => "octopus-end-node",
+        "width" => width,
+        "height" => 50i64,
+        "label" => label,
+        "data" => Value::Object(data),
+        "attrs" => Value::Object(attrs),
+    })
+}
+
+/// The edge into a successful end node.
+fn end_edge(source: &str, target: &str, lit: bool, has_live_execution: bool) -> Value {
+    let edge_attrs = if lit {
+        vmap! {
+            "line" => Value::Object(vmap! {
+                "stroke" => "#10b981",
+                "strokeWidth" => 3.5f64,
+                "targetMarker" => Value::Object(vmap! {
+                    "name" => "block",
+                    "width" => 10i64,
+                    "height" => 8i64,
+                    "fill" => "#10b981",
+                }),
+                "filter" => "drop-shadow(0 0 8px rgba(16, 185, 129, 0.53))",
+                "opacity" => 1.0f64,
+            }),
+        }
+    } else if has_live_execution {
+        vmap! {
+            "line" => Value::Object(vmap! {
+                "stroke" => "#1e293b",
+                "strokeWidth" => 1.5f64,
+                "strokeDasharray" => "4 4",
+                "targetMarker" => Value::Object(vmap! {
+                    "name" => "block",
+                    "width" => 6i64,
+                    "height" => 4i64,
+                    "fill" => "#334155",
+                }),
+                "opacity" => 0.25f64,
+            }),
+        }
+    } else {
+        vmap! {
+            "line" => Value::Object(vmap! {
+                "stroke" => "#64748b",
+                "strokeWidth" => 2i64,
+                "targetMarker" => Value::Object(vmap! {
+                    "name" => "block",
+                    "width" => 8i64,
+                    "height" => 6i64,
+                    "fill" => "#64748b",
+                }),
+                "opacity" => 1.0f64,
+            }),
+        }
+    };
+    Value::Object(vmap! {
+        "id" => format!("edge_{}_to_{}", source, target),
+        "source" => source,
+        "target" => target,
+        "attrs" => Value::Object(edge_attrs),
+    })
 }
 
 #[cfg(test)]

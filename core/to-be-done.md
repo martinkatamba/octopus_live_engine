@@ -1680,3 +1680,45 @@ through the Python SDK.
 - [x] A rollback a step triggers on purpose ignores `compensation_mode:
       async`'s dispatcher (2026-11-29, see done.md): both rollbacks now go
       through the dispatcher.
+- [x] A job a `settle` step ended reaches no end in the visualizer
+      (prepared 2026-12-17). Found on the tutorial's checkout (episode 5):
+      `step_finish_zero_order` settled a zero-total order, the job was
+      `COMPLETED`, but the diagram drew the settle step as an ordinary
+      step joined to the next one (`step_evaluate_tier`), and the end
+      stayed dark because no path that ran reached it. Now a `settle` step
+      is drawn as such (type `settle`, 🏁, its reason in the inspector) and
+      ends at an end of its own, `node__end_settled__<step node>`,
+      labelled with the route's code ("✅ 200 OK · SETTLED", or "✅
+      SETTLED" without a route), lit when the job ended there. Its data
+      has `settled_by`, `settle_reason` and `status_code`. Steps after it
+      aren't joined to it, the route's own end stays dark for a settled
+      job, and with `post-request` middlewares the path goes through the
+      egress guards first. A `settle` step with a condition is drawn
+      without branches, as the engine settles before checking it. Tests:
+      `a_settle_step_ends_at_its_own_end_with_the_routes_code` (a route
+      answering 201, settled and not) and
+      `a_settled_job_goes_through_the_egress_guards_to_its_end`. Go, Java
+      and the Python engine draw their own diagrams and still show a
+      settle step as an ordinary one.
+- [x] The visualizer's jobs list puts a job's state and its HTTP code in
+      one Status badge, so a rolled-back job shows "ROLLED_BACK" and
+      hides its code, and any `COMPLETED` job shows "200 OK" (prepared
+      2026-12-17). Now State and HTTP are separate columns. The HTTP column
+      has the code and its standard description ("402 Payment Required",
+      "500 Internal Server Error"), coloured by class, and "—" for a job
+      not answered yet. There is a filter for each: state, and code class
+      or a code the list has. Search matches the state and the code too.
+      The code is the one each SDK's job list sends; a failure without one
+      is still read from its error type, as before. Checked on the
+      tutorial's jobs: the five rollbacks carry 402 and 500. Go has its
+      own copy of the page and still shows one badge.
+- [ ] Decide D29, a `status_code` on `settle` and the code a job was
+      answered with (proposed 2026-12-17; see
+      [D29 in detail](conformance/decisions.md#d29-a-status-code-for-settle)):
+      a settled job answers with the route's code today, so a client
+      can't tell a settled order from a placed one. The job lists work a
+      job's code out instead of recording it, so a route that answers 201
+      is listed as 200. Four open questions there. Once decided: the core
+      (the answer, the trace, the settle end's label, `status_code` on the
+      stored job and in its stores), then every SDK's job list, then Go,
+      the Python engine and Java, each by its own tests.

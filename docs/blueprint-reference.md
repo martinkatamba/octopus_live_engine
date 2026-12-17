@@ -506,6 +506,14 @@ in the background.
         reason: "Nothing in stock; no order placed"
 ```
 
+A settled job answers as one that reaches the end does: with the route's
+`status_code` (200 by default) and the `is_output` step's output. In the
+visualizer each `settle` step has an end of its own, such as "✅ 200 OK ·
+SETTLED", lit when the job ended there, and nothing after the step joins it.
+Its inspector shows the reason. A settled job's answer still goes through
+the `post-request` middlewares, so with any of those the settle end follows
+the egress guards.
+
 ## Conditions
 
 A step's condition can take three forms.
