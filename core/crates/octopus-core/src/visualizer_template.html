@@ -824,6 +824,25 @@
         .status-500 { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
         .status-running { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
         .status-rollback { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.35); }
+        .status-cancelled { background: rgba(100, 116, 139, 0.18); color: #cbd5e1; border: 1px solid rgba(100, 116, 139, 0.35); }
+
+        /* The HTTP code a job was answered with, by class */
+        .http-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 9px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            font-family: 'Fira Code', monospace;
+            white-space: nowrap;
+        }
+        .http-2xx { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+        .http-3xx { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+        .http-4xx { background: rgba(245, 158, 11, 0.18); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.35); }
+        .http-5xx { background: rgba(239, 68, 68, 0.22); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+        .http-none { color: #64748b; border: 1px dashed rgba(100, 116, 139, 0.35); }
 
         .btn-inspect {
             background: rgba(99, 102, 241, 0.2);
@@ -1010,6 +1029,11 @@
                 <div class="meta-label">❌ Error</div>
                 <div id="insp-error" style="color: #fca5a5; font-family: 'Fira Code', monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word;"></div>
             </div>
+            <!-- Where a settle step ended the job, and why -->
+            <div class="meta-field" id="insp-settle-field" style="display: none; flex-direction: column; gap: 6px; background: rgba(6, 78, 59, 0.35); border: 1px solid rgba(16, 185, 129, 0.45); border-radius: 8px; padding: 10px;">
+                <div class="meta-label">🏁 Settled</div>
+                <div id="insp-settle" style="color: #6ee7b7; font-size: 12px; white-space: pre-wrap; word-break: break-word;"></div>
+            </div>
             <div class="meta-field" id="insp-attempts-field" style="display: none;">
                 <div class="meta-label">Attempts</div>
                 <div class="meta-value" id="insp-attempts">-</div>
@@ -1141,16 +1165,18 @@
 
             <div class="jobs-modal-controls">
                 <div class="jobs-filter-group">
-                    <input type="text" class="jobs-search-input" id="jobsSearchInput" placeholder="🔍 Filter by Job ID, IP, Route, Error..." oninput="filterJobsTable()">
-                    <select class="jobs-filter-select" id="jobsStatusFilter" onchange="filterJobsTable()">
-                        <option value="ALL">All Statuses</option>
-                        <option value="200">200 OK / Completed</option>
-                        <option value="401">401 Unauthorized</option>
-                        <option value="403">403 Forbidden</option>
-                        <option value="429">429 Rate Limit</option>
-                        <option value="500">500 / Failed</option>
-                        <option value="RUNNING">Running</option>
+                    <input type="text" class="jobs-search-input" id="jobsSearchInput" placeholder="🔍 Filter by Job ID, IP, Route, Error, Code..." oninput="filterJobsTable()">
+                    <select class="jobs-filter-select" id="jobsStatusFilter" onchange="filterJobsTable()" title="The job's state">
+                        <option value="ALL">All States</option>
+                        <option value="COMPLETED">Completed</option>
                         <option value="ROLLED_BACK">Rolled Back</option>
+                        <option value="FAILED">Failed</option>
+                        <option value="CANCELLED">Cancelled</option>
+                        <option value="RUNNING">Running</option>
+                        <option value="WAITING">Waiting (signal or review)</option>
+                    </select>
+                    <select class="jobs-filter-select" id="jobsHttpFilter" onchange="filterJobsTable()" title="The HTTP code the job was answered with">
+                        <option value="ALL">All HTTP Codes</option>
                     </select>
                     <select class="jobs-filter-select" id="jobsWorkflowFilter" onchange="filterJobsTable()">
                         <option value="ALL">All Workflows</option>
@@ -1162,7 +1188,8 @@
                 <table class="jobs-table">
                     <thead>
                         <tr>
-                            <th style="width: 140px;">Status</th>
+                            <th style="width: 130px;">State</th>
+                            <th style="width: 190px;">HTTP</th>
                             <th>Job ID</th>
                             <th>Workflow</th>
                             <th>Route & Method</th>
@@ -1174,7 +1201,7 @@
                     </thead>
                     <tbody id="jobsTableBody">
                         <tr>
-                            <td colspan="8" style="text-align: center; color: #64748b; padding: 40px 0;">
+                            <td colspan="9" style="text-align: center; color: #64748b; padding: 40px 0;">
                                 Loading jobs...
                             </td>
                         </tr>
@@ -1626,6 +1653,10 @@
                 typeLabel = 'SAGA COMPENSATION';
             } else if (data.type === 'signal') {
                 typeLabel = 'WAIT FOR SIGNAL';
+            } else if (data.type === 'settle') {
+                typeLabel = '🏁 SETTLE (ENDS THE JOB)';
+            } else if (data.settled_by) {
+                typeLabel = 'END (SETTLED)';
             }
             document.getElementById('insp-type').innerText = typeLabel;
             document.getElementById('insp-status').innerText = data.status || 'PENDING';
@@ -1747,6 +1778,19 @@
             const showAttempts = attempts > 1 || (attempts > 0 && (maxAttempts > 1 || data.status === 'FAILED'));
             document.getElementById('insp-attempts-field').style.display = showAttempts ? 'flex' : 'none';
             document.getElementById('insp-attempts').innerText = maxAttempts > 1 ? attempts + ' of ' + maxAttempts : String(attempts);
+
+            // A settle step ends the job successfully; its end says where
+            let settleText = '';
+            if (data.type === 'settle') {
+                settleText = (data.executed ? 'Ended the job here' : 'Ends the job here') +
+                    ', successfully; the steps after it don\'t run.\nReason: ' + (data.settle_reason || '-');
+            } else if (data.settled_by) {
+                settleText = 'Settled at ' + data.settled_by +
+                    (data.status_code ? ', answering HTTP ' + data.status_code : '') +
+                    '.\nReason: ' + (data.settle_reason || '-');
+            }
+            document.getElementById('insp-settle-field').style.display = settleText ? 'flex' : 'none';
+            document.getElementById('insp-settle').innerText = settleText;
 
             // Dynamic Loop & Batch Configuration
             if (data.is_loop || data.type === 'loop' || Boolean(data.loop)) {
@@ -2449,6 +2493,7 @@
                 if (!res.ok) throw new Error('Failed to fetch jobs');
                 const data = await res.json();
                 allJobsData = Array.isArray(data) ? data : [];
+                populateHttpFilterDropdown();
                 filterJobsTable();
             } catch (err) {
                 console.debug('Failed to load jobs list:', err);
@@ -2457,7 +2502,8 @@
 
         function filterJobsTable() {
             const search = (document.getElementById('jobsSearchInput').value || '').toLowerCase().trim();
-            const statusFilter = document.getElementById('jobsStatusFilter').value;
+            const stateFilter = document.getElementById('jobsStatusFilter').value;
+            const httpFilter = document.getElementById('jobsHttpFilter').value;
             const wfFilter = document.getElementById('jobsWorkflowFilter').value;
             const tbody = document.getElementById('jobsTableBody');
             const countPill = document.getElementById('jobsCountPill');
@@ -2467,23 +2513,21 @@
                     return false;
                 }
 
-                const statusCode = job.status_code || 0;
-                const statusStr = (job.status || '').toUpperCase();
+                const state = jobState(job);
+                const code = jobHttpCode(job);
 
-                if (statusFilter === '200') {
-                    if (statusCode !== 200 && statusStr !== 'COMPLETED') return false;
-                } else if (statusFilter === '401') {
-                    if (statusCode !== 401 && !statusStr.includes('401')) return false;
-                } else if (statusFilter === '403') {
-                    if (statusCode !== 403 && !statusStr.includes('403')) return false;
-                } else if (statusFilter === '429') {
-                    if (statusCode !== 429 && !statusStr.includes('429')) return false;
-                } else if (statusFilter === '500') {
-                    if (statusCode < 500 && statusStr !== 'FAILED') return false;
-                } else if (statusFilter === 'RUNNING') {
-                    if (statusStr !== 'RUNNING') return false;
-                } else if (statusFilter === 'ROLLED_BACK') {
-                    if (statusStr !== 'ROLLED_BACK') return false;
+                if (stateFilter === 'WAITING') {
+                    if (state !== 'AWAITING_SIGNAL' && state !== 'AWAITING_APPROVAL') return false;
+                } else if (stateFilter !== 'ALL' && state !== stateFilter) {
+                    return false;
+                }
+
+                if (httpFilter === 'NONE') {
+                    if (code) return false;
+                } else if (/^[1-5]xx$/.test(httpFilter)) {
+                    if (!code || Math.floor(code / 100) !== Number(httpFilter[0])) return false;
+                } else if (httpFilter !== 'ALL' && code !== Number(httpFilter)) {
+                    return false;
                 }
 
                 if (search) {
@@ -2493,7 +2537,9 @@
                         || (job.method || '').toLowerCase().includes(search)
                         || (job.source_ip || '').toLowerCase().includes(search)
                         || (job.error || '').toLowerCase().includes(search)
-                        || (job.error_type || '').toLowerCase().includes(search);
+                        || (job.error_type || '').toLowerCase().includes(search)
+                        || state.toLowerCase().includes(search)
+                        || (code > 0 && (code + ' ' + httpReason(code)).toLowerCase().includes(search));
                     if (!match) return false;
                 }
 
@@ -2505,7 +2551,7 @@
             }
 
             if (filtered.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" style="text-align: center; color: #64748b; padding: 40px 0;"><div style="font-size: 24px; margin-bottom: 8px;">📂</div><div>No matching executions found</div><div style="font-size: 11px; margin-top: 4px; color: #475569;">Send an API request or curl command to populate live execution history.</div></td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: #64748b; padding: 40px 0;"><div style="font-size: 24px; margin-bottom: 8px;">📂</div><div>No matching executions found</div><div style="font-size: 11px; margin-top: 4px; color: #475569;">Send an API request or curl command to populate live execution history.</div></td></tr>';
                 return;
             }
 
@@ -2521,28 +2567,8 @@
                 const duration = job.duration_ms !== undefined ? job.duration_ms + ' ms' : '-';
                 const started = formatTime(job.started_at);
 
-                let statusBadgeHtml = '';
-                const code = job.status_code || 0;
-                const status = (job.status || 'UNKNOWN').toUpperCase();
-
-                if (code === 200 || status === 'COMPLETED') {
-                    statusBadgeHtml = '<span class="status-badge status-200">✅ 200 OK</span>';
-                } else if (code === 401 || (status === 'FAILED' && ((job.error_type || '').includes('Credentials') || (job.error_type || '').includes('Auth') || (job.error || '').includes('Invalid username')))) {
-                    statusBadgeHtml = '<span class="status-badge status-401">🛑 401 UNAUTH</span>';
-                } else if (code === 403 || (status === 'FAILED' && (job.error_type || '').includes('Denied'))) {
-                    statusBadgeHtml = '<span class="status-badge status-403">🛑 403 FORBIDDEN</span>';
-                } else if (code === 429 || (status === 'FAILED' && (job.error_type || '').includes('RateLimit'))) {
-                    statusBadgeHtml = '<span class="status-badge status-429">⚠️ 429 LIMIT</span>';
-                } else if (status === 'ROLLED_BACK') {
-                    statusBadgeHtml = '<span class="status-badge status-rollback">↩️ ROLLED_BACK</span>';
-                } else if (status === 'RUNNING') {
-                    statusBadgeHtml = '<span class="status-badge status-running">⏳ RUNNING</span>';
-                } else if (status === 'AWAITING_SIGNAL' || status === 'AWAITING_APPROVAL') {
-                    // Paused, not failed: waiting for an event or a decision.
-                    statusBadgeHtml = '<span class="status-badge status-running">⏸ ' + (status === 'AWAITING_SIGNAL' ? 'WAITING' : 'REVIEW') + '</span>';
-                } else {
-                    statusBadgeHtml = '<span class="status-badge status-500">🛑 ' + (code > 0 ? code : 'FAILED') + '</span>';
-                }
+                const stateHtml = stateBadgeHtml(jobState(job));
+                const httpHtml = httpBadgeHtml(jobHttpCode(job));
 
                 let methodClass = 'method-post';
                 if (method === 'GET') methodClass = 'method-get';
@@ -2550,7 +2576,8 @@
                 else if (method === 'DELETE') methodClass = 'method-delete';
 
                 html += '<tr>' +
-                    '<td>' + statusBadgeHtml + '</td>' +
+                    '<td>' + stateHtml + '</td>' +
+                    '<td>' + httpHtml + '</td>' +
                     '<td><span class="job-id-code" data-inspect-job="' + jId + '" data-wf="' + escapeHtml(rawWf) + '" data-route="' + escapeHtml(rawRoute) + '" data-method="' + method + '" title="Click to inspect in visualizer graph">' + jId + '</span></td>' +
                     '<td><span style="font-weight: 600; color: #cbd5e1;">' + wf + '</span></td>' +
                     '<td><div style="display: flex; align-items: center; gap: 6px;"><span class="method-badge ' + methodClass + '">' + method + '</span><span style="font-family: \'Fira Code\', monospace; color: #94a3b8; font-size: 11px;">' + route + '</span></div></td>' +
@@ -2571,6 +2598,85 @@
                     if (el) selectJobFromModal(el.dataset.inspectJob, el.dataset.wf, el.dataset.route, el.dataset.method);
                 });
             }
+        }
+
+        // The jobs list: a job's state, and the HTTP code it was answered with.
+        const HTTP_REASONS = {
+            200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content',
+            301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified',
+            400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden',
+            404: 'Not Found', 405: 'Method Not Allowed', 408: 'Request Timeout', 409: 'Conflict',
+            410: 'Gone', 412: 'Precondition Failed', 413: 'Payload Too Large',
+            415: 'Unsupported Media Type', 422: 'Unprocessable Content', 423: 'Locked',
+            424: 'Failed Dependency', 428: 'Precondition Required', 429: 'Too Many Requests',
+            500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway',
+            503: 'Service Unavailable', 504: 'Gateway Timeout'
+        };
+
+        function httpReason(code) {
+            if (HTTP_REASONS[code]) return HTTP_REASONS[code];
+            if (code >= 500) return 'Server Error';
+            if (code >= 400) return 'Client Error';
+            if (code >= 300) return 'Redirect';
+            return 'Success';
+        }
+
+        function jobState(job) {
+            return String(job.status || 'UNKNOWN').toUpperCase();
+        }
+
+        // The code the job was answered with; 0 while it has none yet.
+        function jobHttpCode(job) {
+            const state = jobState(job);
+            if (state !== 'COMPLETED' && state !== 'FAILED' && state !== 'ROLLED_BACK') return 0;
+            const code = Number(job.status_code || 0);
+            if (code > 0) return code;
+            if (state === 'COMPLETED') return 200;
+            // A host that sends no code for a failure: read it from the error type.
+            const errType = job.error_type || '';
+            if (errType.includes('Credentials') || errType.includes('Auth') || (job.error || '').includes('Invalid username')) return 401;
+            if (errType.includes('Denied')) return 403;
+            if (errType.includes('RateLimit')) return 429;
+            return 500;
+        }
+
+        function stateBadgeHtml(state) {
+            switch (state) {
+                case 'COMPLETED': return '<span class="status-badge status-200">✅ COMPLETED</span>';
+                case 'ROLLED_BACK': return '<span class="status-badge status-rollback">↩️ ROLLED_BACK</span>';
+                case 'FAILED': return '<span class="status-badge status-500">❌ FAILED</span>';
+                case 'CANCELLED': return '<span class="status-badge status-cancelled">⊘ CANCELLED</span>';
+                case 'RUNNING': return '<span class="status-badge status-running">⏳ RUNNING</span>';
+                // Paused, not failed: waiting for an event or a decision.
+                case 'AWAITING_SIGNAL': return '<span class="status-badge status-running">⏸ WAITING</span>';
+                case 'AWAITING_APPROVAL': return '<span class="status-badge status-running">⏸ REVIEW</span>';
+                default: return '<span class="status-badge status-cancelled">' + escapeHtml(state) + '</span>';
+            }
+        }
+
+        function httpBadgeHtml(code) {
+            if (!code) return '<span class="http-badge http-none" title="No answer yet">—</span>';
+            const cls = 'http-' + Math.floor(code / 100) + 'xx';
+            const icon = code >= 500 ? '🛑' : code >= 400 ? '⚠️' : '✅';
+            return '<span class="http-badge ' + cls + '">' + icon + ' ' + code + ' ' + escapeHtml(httpReason(code)) + '</span>';
+        }
+
+        // The HTTP filter: the classes, then each code the list has.
+        function populateHttpFilterDropdown() {
+            const sel = document.getElementById('jobsHttpFilter');
+            if (!sel) return;
+            const current = sel.value;
+            const codes = Array.from(new Set(allJobsData.map(jobHttpCode).filter(c => c > 0))).sort((a, b) => a - b);
+            let html = '<option value="ALL">All HTTP Codes</option>' +
+                '<option value="2xx">2xx Success</option>' +
+                '<option value="4xx">4xx Client Error</option>' +
+                '<option value="5xx">5xx Server Error</option>' +
+                '<option value="NONE">No answer yet</option>';
+            codes.forEach(c => {
+                html += '<option value="' + c + '">' + c + ' ' + escapeHtml(httpReason(c)) + '</option>';
+            });
+            sel.innerHTML = html;
+            if (current && Array.from(sel.options).some(o => o.value === current)) sel.value = current;
         }
 
         function formatTime(isoStr) {

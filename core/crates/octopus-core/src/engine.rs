@@ -1064,4 +1064,191 @@ steps:
             Some("4111111111111111")
         );
     }
+
+    fn graph_part(graph: &ValueMap, key: &str, id: &str) -> Option<ValueMap> {
+        graph[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+            .and_then(|n| n.as_object())
+            .cloned()
+    }
+
+    fn graph_flag(graph: &ValueMap, id: &str, key: &str) -> Value {
+        graph_part(graph, "nodes", id).unwrap_or_else(|| panic!("no node {}", id))["data"]
+            .get(key)
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn a_settle_step_ends_at_its_own_end_with_the_routes_code() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: orders
+version: "1.0.0"
+api:
+  - route: /api/v1/orders
+    method: POST
+    status_code: 201
+    steps:
+      - id: settle_zero
+        condition:
+          field: total
+          operator: less_than_or_equal
+          value: 0
+          then_steps:
+            - id: mark
+              activity: Mark
+              is_output: true
+            - id: finish
+              settle: true
+              reason: Nothing to pay
+      - id: charge
+        activity: Charge
+        is_output: true
+"#,
+            )
+            .unwrap();
+        for activity in ["Mark", "Charge"] {
+            engine.register_activity_func(activity, Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        }
+        let route = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/v1/orders")
+            .unwrap();
+        let order = |total: i64| {
+            let mut payload = ValueMap::new();
+            payload.insert("total".into(), Value::Int(total));
+            let answer = engine.call_route(
+                &route,
+                RouteRequest {
+                    payload,
+                    job_id_candidates: vec![],
+                    client_ip: "127.0.0.1".into(),
+                    injections: None,
+                    auth_claims: None,
+                    raw: false,
+                },
+            );
+            // A settled job answers with the route's code, as one that
+            // reaches the end does.
+            assert_eq!(answer.status, 201);
+            let job = answer.headers["X-Job-ID"].clone();
+            engine
+                .compile_diagram("orders", Some(&job), Some("/api/v1/orders"), Some("POST"))
+                .unwrap()
+        };
+
+        let settle = "node__settle_zero_then__finish";
+        let settled_end = "node__end_settled__settle_zero_then__finish";
+
+        let graph = order(0);
+        assert_eq!(graph_flag(&graph, settle, "type").as_str(), Some("settle"));
+        let end = graph_part(&graph, "nodes", settled_end).expect("a settled end");
+        assert_eq!(end["label"].as_str(), Some("✅ 201 CREATED · SETTLED"));
+        assert_eq!(
+            graph_flag(&graph, settled_end, "executed").as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            graph_flag(&graph, settled_end, "settled_by").as_str(),
+            Some("finish")
+        );
+        assert_eq!(
+            graph_flag(&graph, settled_end, "settle_reason").as_str(),
+            Some("Nothing to pay")
+        );
+        assert_eq!(
+            graph_flag(&graph, settled_end, "status_code").as_i64(),
+            Some(201)
+        );
+        assert!(graph_part(
+            &graph,
+            "edges",
+            &format!("edge_{}_to_{}", settle, settled_end)
+        )
+        .is_some());
+        // The settle step doesn't lead on to the next step, and the job
+        // didn't reach the route's own end.
+        assert!(graph_part(&graph, "edges", &format!("edge_{}_to_node__charge", settle)).is_none());
+        assert_eq!(
+            graph_flag(&graph, "node__end", "executed").as_bool(),
+            Some(false)
+        );
+
+        // An order with something to pay ends at the route's end; the
+        // settled end stays, dimmed.
+        let graph = order(10);
+        assert_eq!(
+            graph_flag(&graph, "node__end", "executed").as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            graph_flag(&graph, settled_end, "executed").as_bool(),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_settled_job_goes_through_the_egress_guards_to_its_end() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: quick
+version: "1.0.0"
+middlewares:
+  - type: post-request
+    activity: Audit
+steps:
+  - id: done_early
+    settle: true
+  - id: never
+    activity: Never
+"#,
+            )
+            .unwrap();
+        for activity in ["Audit", "Never"] {
+            engine.register_activity_func(activity, Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        }
+        let state = engine.execute_sync("quick", ValueMap::new()).unwrap();
+        assert_eq!(state.status, ExecutionStatus::Completed);
+        let graph = engine
+            .compile_diagram("quick", Some(&state.job_id), None, None)
+            .unwrap();
+
+        let settled_end = "node__end_settled__done_early";
+        let end = graph_part(&graph, "nodes", settled_end).expect("a settled end");
+        // No route, so no HTTP code to show.
+        assert_eq!(end["label"].as_str(), Some("✅ SETTLED"));
+        assert_eq!(
+            graph_flag(&graph, settled_end, "executed").as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            graph_flag(&graph, settled_end, "settle_reason").as_str(),
+            Some("Workflow settled gracefully")
+        );
+        assert!(graph_part(
+            &graph,
+            "edges",
+            "edge__node__done_early__to__node__egress_guards"
+        )
+        .is_some());
+        assert!(graph_part(
+            &graph,
+            "edges",
+            &format!("edge_node__egress_guards_to_{}", settled_end)
+        )
+        .is_some());
+        assert_eq!(
+            graph_flag(&graph, "node__end", "executed").as_bool(),
+            Some(false)
+        );
+    }
 }

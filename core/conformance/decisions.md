@@ -38,6 +38,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
 | D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
+| D29 | **Proposed 2026-12-17, not decided.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with, and every SDK's job list reports that code instead of working it out. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -56,6 +57,108 @@ Java from 4.0.1, .NET from 3.0.1, and the core (`?raw=1` on a declared
 route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
 D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
+D29 is a proposal: nothing changes until it is decided.
+
+## D29: a status code for `settle`
+
+**Proposed 2026-12-17, not decided.**
+
+**Why.** A blueprint that settles early, such as an order with nothing to
+pay, answers with the route's code, the same as an order that went all the
+way through. A route that answers `201` for a placed order answers `201` for
+an order it settled without placing anything, and a client can't tell the
+two apart from the code. Found in the tutorial's checkout (episode 5), where
+`step_finish_zero_order` settles a zero-total order.
+
+The jobs list has the same gap. Each SDK works out a job's code from its
+state instead of recording the code it answered: Rust and Python list every
+`COMPLETED` job as 200, so a route that answers 201 shows 200, and Python
+lists a job that is still running as 200. A settle code would be misreported
+the same way.
+
+### The blueprint
+
+```yaml
+api:
+  - route: /api/v1/checkout/orders
+    method: POST
+    status_code: 201              # a placed order
+    steps:
+      - id: step_settle_zero_order
+        condition:
+          field: total_amount
+          operator: less_than_or_equal
+          value: 0
+          then_steps:
+            - id: step_mark_settled
+              activity: SettleZeroOrder
+              is_output: true
+            - id: step_finish_zero_order
+              settle: true
+              status_code: 200    # nothing was placed
+              reason: "Order total is 0; settled without payment or email."
+      # ... the steps that place the order
+```
+
+### Rules
+
+- `status_code` on a `settle` (or `terminate`) step is the code a declared
+  route answers when the job settles at that step. The body is unchanged:
+  the `is_output` step's output, or the job data (D27). `?raw=1` answers
+  with the same code.
+- Without it, the route's `status_code` applies, which is 200 by default.
+  Blueprints that don't set it answer exactly as today.
+- Only 200–299. Any other value is refused when the blueprint loads, naming
+  the step: a settled job is `COMPLETED`, and failures already have
+  `exceptions` for their codes.
+- `204` answers with no body.
+- `/execute` and `/initiate` answer as they do today. The step's trace
+  output gains `status_code` when the step sets one, so the stored job shows
+  how it was answered.
+- The visualizer's end for the step (drawn by the core since 2026-12-17)
+  shows the step's code instead of the route's.
+
+### The code a job was answered with
+
+- The stored job gets `status_code`: the HTTP code the request that ran it
+  was answered with. That is the code a declared route answers (its own,
+  or a settle step's), the failure's code for a failed or rolled-back job
+  (as the answer has it today: the exception's `code`, else 500), and 202
+  for `/initiate` or for a request that reached an `await_signal` (D24).
+  Until a job is answered, and for a job started from code, it has none.
+- The stores keep it in a column of its own, added to existing tables as
+  `error_code` was. Jobs stored before have none.
+- Every SDK's job list (`/api/visualizer/jobs`, `/api/jobs`) reports this
+  `status_code` instead of working it out. For a job stored before, it
+  keeps today's rule.
+- The list's item also gets `settled_by`, the `settle` step that ended the
+  job, so the visualizer's jobs list can show "COMPLETED (settled)".
+- The visualizer's jobs list shows the state and the HTTP code in separate
+  columns (done in the core on 2026-12-17, from the code each SDK sends).
+
+### Open questions
+
+1. **The default.** The route's code (proposed, so nothing changes and a
+   route that declares `201` keeps it), or always `200`?
+2. **On a step without `settle`.** Refuse `status_code` there at load
+   (proposed, since it would do nothing), or ignore it?
+3. **A `settle` step with a `condition` or branches.** The engine checks
+   `settle` before the condition, so the step always settles and its
+   branches never run. Refuse that at load, as part of this decision or its
+   own?
+4. **A job that waited for a signal.** Its first request was answered 202,
+   and the signal's request gets its own answer. Keep 202 as the job's
+   code (proposed: it is what the client that started the job got), or
+   record the signal's answer once the job ends?
+
+### Implementing it
+
+The core first: the settle code, recording `status_code` (the job model,
+the stores, the route answers) and a job-list item the hosts can use. Then
+Go, the Python engine and Java; .NET, Rust and Python on the core follow the
+core, each changing its job list to report the recorded code. Each SDK's own
+tests cover it, as the runner can't see HTTP codes yet. It adds an optional
+key and a field, so a minor version.
 
 ## D24: waiting for a signal
 
