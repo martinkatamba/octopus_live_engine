@@ -183,10 +183,18 @@ public class LiveEngineTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            await engine.ExecuteSyncAsync("saga_flow", new Dictionary<string, object> { ["amount"] = 500.0 });
+            await engine.ExecuteSyncAsync("saga_flow", new Dictionary<string, object> { ["amount"] = 500.0, ["job_id"] = "job-saga" });
         });
 
         Assert.True(compensated);
+
+        // From core 0.5.0 the compensation leaves a trace of its own.
+        var job = await engine.Workflows.GetExecutionStateAsync("job-saga");
+        Assert.NotNull(job);
+        var trace = Assert.Single(job!.Traces, t => t.StepId == "reserve.compensation");
+        Assert.Equal("COMPENSATED", trace.Status);
+        Assert.Equal("ReleaseFunds", trace.ActivityName);
+        Assert.Equal(true, trace.OutputPayload["released"]);
     }
 
     [Fact]
