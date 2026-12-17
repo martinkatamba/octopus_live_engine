@@ -984,8 +984,39 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       4.1.0 and core 0.4.0.
-- [ ] Publish `octopus-core` 0.5.0 and `octopus-live-wire` 4.2.0, which pins
-      it (Python; prepared 2026-12-17).
+- [ ] Publish `octopus-live-wire` 4.2.1 (Python; prepared 2026-12-17), on
+      `octopus-core` 0.5.0 as 4.2.0: the middleware names fix below. Only
+      the SDK changes; the core's wheels on PyPI stay as they are. Publish
+      as before (`python-wheels` with `publish` on `main`): the `pypi`
+      deployment finds core 0.5.0 already there, then `pypi-wire` uploads
+      the SDK. `uv.lock` is relocked (it still had 4.1.0 and core 0.4.0).
+- [x] Python SDK: a blueprint's middleware names and settings (found
+      2026-12-17, on a tutorial: an `AuditLogMiddleware` with an
+      `activity` logged nothing). Fixed for 4.2.1 (prepared 2026-12-17):
+      - `_resolve_middlewares` looked names up exactly in the SDK's own
+        registry, so the core's other names and aliases
+        (`AuditLogMiddleware`, `ApiKey`, `rate_limit`, `JwtAuth`, ...)
+        were dropped without a word, whichever engine ran. Now it matches
+        a name as the core does (case-insensitive, `_` and `-` ignored),
+        against the names registered in code first, then the core's
+        built-in names and aliases. An unknown name logs a warning.
+      - `activity` and `async` beside an entry's name were parsed but never
+        passed on, and `ResponseAuditMiddleware`'s defaults hid the ones
+        under `config:`, so it always ran `RecordResponseAuditLog`. Both
+        reach it now; an `async` the blueprint leaves out stays unset
+        (`MiddlewareConfig.is_async` is `None`), so the middleware's own
+        default (in the background) holds.
+      - A `post-request` entry with an `activity` and no built-in name runs
+        that function after each response, as on the core.
+      - `tests/test_middleware_names.py` (61 cases): every core name and
+        alias, case and separators, an unknown name's warning, a name
+        registered in code winning, two blueprints naming one middleware
+        differently, the audit settings, and on both engines the audit
+        running the entry's activity, an API key alias and a rate limit
+        alias with their settings beside the name. 46 fail on 4.2.0.
+- [x] Publish `octopus-core` 0.5.0 and `octopus-live-wire` 4.2.0, which pins
+      it (Python; prepared 2026-12-17). Published 2026-12-17: PyPI has
+      both.
       - The wheel is core 0.5.0, as prepared for crates.io in #134: a trace
         per compensation (`<step>.compensation`), the visualizer page with
         the compensation outcome, the settle end and the jobs list's State
@@ -1001,7 +1032,8 @@ done.md.
       - `octopus-live-engine` (the old name) stays at 1.3.0 and installs
         4.2.0 through its `>=1.3.0` requirement.
       `uv.lock` is relocked after publishing, as for 4.0.0: it can't resolve
-      `octopus-core` 0.5.0 before it's on PyPI, and CI doesn't read it.
+      `octopus-core` 0.5.0 before it's on PyPI, and CI doesn't read it
+      (relocked with 4.2.1).
 
       Publish as before: `python-wheels` with `publish` on `main`. The
       `pypi` deployment uploads the core's wheels, then `pypi-wire` the

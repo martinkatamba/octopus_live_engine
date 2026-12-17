@@ -16,6 +16,31 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 4.2.1
+
+4.2.1 runs on `octopus-core` 0.5.0, as 4.2.0 does. It fixes how a
+blueprint's `middlewares` are found; no API change.
+
+- **The core's middleware names work.** A blueprint's middleware is found by
+  any of the names the core accepts: case-insensitive, with `_` and `-`
+  ignored, and the aliases in the blueprint reference's "Built-in
+  middlewares" (`AuditLogMiddleware`, `ApiKey`, `rate_limit`, `JwtAuth`, ...).
+  Up to 4.2.0 only the exact names in the SDK's registry worked, and any
+  other name was dropped without a word, so a middleware you declared (an
+  API key check, say) might not have been running. A name registered in
+  code with `register_middleware` still wins.
+- **An unknown name logs a warning** naming the middleware and the
+  workflow, and is still ignored.
+- **`activity` and `async` beside the name reach the middleware.** Up to
+  4.2.0 they were dropped, so `ResponseAuditMiddleware` always ran
+  `RecordResponseAuditLog`; only `config: {activity: ...}` worked. Its
+  defaults are unchanged: `RecordResponseAuditLog`, in the background.
+- **A `post-request` entry with an `activity`** and no built-in name runs
+  that function after each response, as on the core. It was ignored.
+
+If a blueprint declares a middleware under one of the newly found names,
+it runs from 4.2.1: check that its settings are what you want.
+
 ### Upgrading to 4.2.0
 
 4.2.0 runs on `octopus-core` 0.5.0, which pip installs with it. No API
