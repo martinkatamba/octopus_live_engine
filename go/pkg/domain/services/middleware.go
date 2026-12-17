@@ -1100,6 +1100,74 @@ func (m *PayloadValidationMiddleware) Handler() gin.HandlerFunc {
 // 5. Declarative Middleware Factory & Resolution
 // ============================================================================
 
+// builtinMiddlewareNames maps each built-in middleware's names and aliases,
+// as MiddlewareNameKey gives them, to its main name. The core (octopus-core's
+// middleware factory) and the Python, .NET, Rust and Java SDKs accept the same
+// names ("Built-in middlewares" in docs/blueprint-reference.md).
+var builtinMiddlewareNames = func() map[string]string {
+	m := map[string]string{}
+	add := func(name string, keys ...string) {
+		for _, k := range keys {
+			m[k] = name
+		}
+	}
+	add("BearerAuthAndClaimsMiddleware", "bearerauthandclaimsmiddleware", "bearerauth", "bearerauthandclaims", "jwtauthmiddleware", "jwtauth")
+	add("RateLimitMiddleware", "ratelimitmiddleware", "ratelimit", "ratelimiter")
+	add("IpWhitelistMiddleware", "ipwhitelistmiddleware", "ipwhitelist", "ipfilter", "ipfiltermiddleware")
+	add("RoleAuthorizationMiddleware", "roleauthorizationmiddleware", "roleauthorization", "rbacmiddleware", "rbac")
+	add("CorrelationIdMiddleware", "correlationidmiddleware", "correlationid", "requestidmiddleware", "requestid")
+	add("ApiKeyAuthMiddleware", "apikeyauthmiddleware", "apikeyauth", "apikey", "apikeyauthmw")
+	add("RedisCacheMiddleware", "rediscachemiddleware", "rediscache", "cachemiddleware", "cache")
+	add("PayloadValidationMiddleware", "payloadvalidationmiddleware", "payloadvalidation", "badrequestmiddleware", "badrequest",
+		"validationmiddleware", "validation", "inputvalidationmiddleware", "inputvalidation")
+	add("ResponseAuditMiddleware", "responseauditmiddleware", "responseaudit", "auditlogmiddleware", "auditmiddleware")
+	return m
+}()
+
+// MiddlewareNameKey is a middleware name as the engines compare it:
+// case-insensitive, with `_` and `-` ignored, so `rate_limit` and
+// `RateLimitMiddleware` name the same middleware.
+func MiddlewareNameKey(name string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(name), "_", ""), "-", ""))
+}
+
+// lookupCustomMiddleware finds a factory registered with RegisterCustomMiddleware under the
+// entry's name, exactly or as MiddlewareNameKey compares names (up to
+// v1.3.1 only exactly). It wins over a built-in of the same name.
+func lookupCustomMiddleware(name string, customRegistry map[string]CustomMiddlewareFactory) CustomMiddlewareFactory {
+	if customRegistry == nil {
+		return nil
+	}
+	if factory, ok := customRegistry[strings.TrimSpace(name)]; ok {
+		return factory
+	}
+	key := MiddlewareNameKey(name)
+	for registered, factory := range customRegistry {
+		if MiddlewareNameKey(registered) == key {
+			return factory
+		}
+	}
+	return nil
+}
+
+// MiddlewareIdentity is what a blueprint's middleware entry runs, for
+// telling two entries apart: the built-in its name means, or its name as
+// MiddlewareNameKey gives it, or for a post-request activity without a
+// built-in name, that activity too. Two entries naming one middleware
+// differently (`AuditLogMiddleware`, `ResponseAudit`) have one identity.
+func MiddlewareIdentity(cfg models.MiddlewareConfig, customRegistry map[string]CustomMiddlewareFactory) string {
+	if lookupCustomMiddleware(cfg.Name, customRegistry) != nil {
+		return "custom:" + MiddlewareNameKey(cfg.Name)
+	}
+	if builtin, ok := builtinMiddlewareNames[MiddlewareNameKey(cfg.Name)]; ok {
+		return builtin
+	}
+	if strings.EqualFold(cfg.Type, "post-request") && cfg.Activity != "" {
+		return "post-request:" + MiddlewareNameKey(cfg.Name) + ":" + cfg.Activity
+	}
+	return MiddlewareNameKey(cfg.Name)
+}
+
 type CustomMiddlewareFactory func(cfg models.MiddlewareConfig, executor ports.IActivityExecutor, dispatcher ...ports.IAsyncActivityDispatcher) gin.HandlerFunc
 
 func BuildMiddlewareFromConfig(
@@ -1108,17 +1176,12 @@ func BuildMiddlewareFromConfig(
 	dispatcher ports.IAsyncActivityDispatcher,
 	customRegistry map[string]CustomMiddlewareFactory,
 ) gin.HandlerFunc {
-	name := strings.TrimSpace(cfg.Name)
-	if customRegistry != nil {
-		if factory, ok := customRegistry[name]; ok {
-			return factory(cfg, executor, dispatcher)
-		}
+	if factory := lookupCustomMiddleware(cfg.Name, customRegistry); factory != nil {
+		return factory(cfg, executor, dispatcher)
 	}
 
-	normName := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", ""), "-", ""))
-
-	switch normName {
-	case "bearerauthandclaimsmiddleware", "bearerauth", "bearerauthandclaims", "jwtauthmiddleware", "jwtauth":
+	switch builtinMiddlewareNames[MiddlewareNameKey(cfg.Name)] {
+	case "BearerAuthAndClaimsMiddleware":
 		var validator TokenValidatorFunc
 		if valFn, ok := cfg.Config["token_validator"].(TokenValidatorFunc); ok {
 			validator = valFn
@@ -1131,7 +1194,7 @@ func BuildMiddlewareFromConfig(
 		}
 		return NewBearerAuthAndClaimsMiddleware(validator, mapper, cfg.Excludes, cfg.Exceptions, executor, dispatcher).Handler()
 
-	case "ratelimitmiddleware", "ratelimit", "ratelimiter":
+	case "RateLimitMiddleware":
 		limit := getIntFromMap(cfg.Config, "limit", getIntFromMap(cfg.Config, "default_limit", 60))
 		window := getIntFromMap(cfg.Config, "window_seconds", getIntFromMap(cfg.Config, "window", 60))
 		keyBy := getStringFromMap(cfg.Config, "key_by", "client_ip")
@@ -1146,7 +1209,7 @@ func BuildMiddlewareFromConfig(
 		mw.Dispatcher = dispatcher
 		return mw.Handler()
 
-	case "ipwhitelistmiddleware", "ipwhitelist", "ipfilter", "ipfiltermiddleware":
+	case "IpWhitelistMiddleware":
 		allowed := getStringSliceFromMap(cfg.Config, "allowed_ips", getStringSliceFromMap(cfg.Config, "whitelist", nil))
 		blocked := getStringSliceFromMap(cfg.Config, "blocked_ips", getStringSliceFromMap(cfg.Config, "blacklist", nil))
 		var customVal IpValidatorCallback
@@ -1155,25 +1218,25 @@ func BuildMiddlewareFromConfig(
 		}
 		return NewIpWhitelistMiddleware(allowed, blocked, customVal, cfg.Excludes, cfg.Exceptions, executor, dispatcher).Handler()
 
-	case "roleauthorizationmiddleware", "roleauthorization", "rbacmiddleware", "rbac":
+	case "RoleAuthorizationMiddleware":
 		roles := getStringSliceFromMap(cfg.Config, "required_roles", nil)
 		hdr := getStringFromMap(cfg.Config, "roles_header", "X-User-Roles")
 		mw := NewRoleAuthorizationMiddleware(roles, hdr, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
 		mw.Includes = cfg.Includes
 		return mw.Handler()
 
-	case "correlationidmiddleware", "correlationid", "requestidmiddleware", "requestid":
+	case "CorrelationIdMiddleware":
 		hdr := getStringFromMap(cfg.Config, "header_name", "X-Correlation-ID")
 		return NewCorrelationIdMiddleware(hdr, cfg.Excludes).Handler()
 
-	case "apikeyauthmiddleware", "apikeyauth", "apikey", "apikeyauthmw":
+	case "ApiKeyAuthMiddleware":
 		keys := getStringSliceFromMap(cfg.Config, "api_keys", getStringSliceFromMap(cfg.Config, "valid_keys", nil))
 		mw := NewApiKeyAuthMiddleware(keys, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
 		mw.HeaderName = getStringFromMap(cfg.Config, "header_name", "X-API-Key")
 		mw.Includes = cfg.Includes
 		return mw.Handler()
 
-	case "rediscachemiddleware", "rediscache", "cachemiddleware", "cache":
+	case "RedisCacheMiddleware":
 		ttl := getIntFromMap(cfg.Config, "ttl_seconds", getIntFromMap(cfg.Config, "ttl", 300))
 		keyStrat := getStringSliceFromMap(cfg.Config, "key_strategy", nil)
 		methods := getStringSliceFromMap(cfg.Config, "methods", nil)
@@ -1184,13 +1247,13 @@ func BuildMiddlewareFromConfig(
 
 		return NewRedisCacheMiddleware(ttl, keyStrat, cfg.Excludes, cfg.Includes, methods, hdrName, pfx, ccHdr, rURL).Handler()
 
-	case "payloadvalidationmiddleware", "payloadvalidation", "badrequestmiddleware", "badrequest", "validationmiddleware", "validation", "inputvalidationmiddleware", "inputvalidation":
+	case "PayloadValidationMiddleware":
 		maxSize := int64(getIntFromMap(cfg.Config, "max_body_size_bytes", getIntFromMap(cfg.Config, "max_size", 0)))
 		reqHeaders := getStringSliceFromMap(cfg.Config, "required_headers", nil)
 		reqFieldsMap, reqFields := getFieldsMapFromConfig(cfg.Config, "required_fields")
 		return NewPayloadValidationMiddleware(maxSize, reqHeaders, reqFields, reqFieldsMap, cfg.Excludes, cfg.Includes, cfg.Exceptions, executor, dispatcher).Handler()
 
-	case "responseauditmiddleware", "responseaudit", "auditlogmiddleware", "auditmiddleware":
+	case "ResponseAuditMiddleware":
 		return NewResponseAuditMiddleware(cfg.Activity, cfg.IsAsync, cfg.Excludes, executor, dispatcher).Handler()
 
 	default:

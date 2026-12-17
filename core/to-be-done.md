@@ -1477,10 +1477,50 @@ Done so far is in done.md.
       - Answers leave those keys out: `/execute`, `?raw=1` (data and the
         traces' inputs and outputs) and a declared route's fallback to the
         job data.
+      - The middleware names fix (prepared 2026-12-18, below): names read
+        as the core reads them, settings under `config:` read, and the
+        audit running without `type: post-request`.
       - A patch: no API change. Version 4.0.1 in `java/pom.xml`, the
         README's install snippets, both example poms and the root README.
         The README's "Upgrading to 4.0.1" says what changed.
-      mvn test: 90 pass; the conformance runner gives 41/41.
+      mvn test: 98 pass; the conformance runner gives 41/41.
+- [x] Java and Go: a blueprint's middleware names (found 2026-12-18,
+      following the Python SDK's, fixed for 4.2.1). Fixed for Java 4.0.1
+      and `go/v1.3.2` (prepared 2026-12-18):
+      - Java matched a name by its parts (`contains`): `rate_limit`,
+        `api_key`, `ip_filter`, `RequestId` and `Validation` found nothing,
+        so a declared check didn't run (an `api_key` entry with
+        `valid_keys` let every request through), and any name containing
+        "cache", "audit", "jwt", "apikey" or "correlation" became that
+        built-in. `MiddlewarePipeline.builtinFor` reads names as the core
+        does; an unknown name logs a warning and stays a placeholder (its
+        `exceptions` are read from the blueprint either way).
+      - Java read typed settings (`limit`, `window_seconds`, `key_by`,
+        `tier_limits`, `allowed_ips`, `blocked_ips`, `token_header`,
+        `claims_to_inject`, `ttl_seconds`, `key_strategy`, `methods`,
+        `header_name`, `prefix`, `cache_control_headers`, `redis_url`) only
+        beside the name; under `config:` they were ignored. Both are read,
+        `config:` winning, with the core's aliases. `CorrelationIdMiddleware`
+        reads `header_name`.
+      - Java's audit took the entry's type, `pre-request` by default, so
+        `ResponseAuditMiddleware` without `type: post-request` never ran;
+        and any `post-request` entry became an audit, with or without an
+        `activity`. The audit is always post-request now, and a
+        `post-request` entry with no built-in name needs an `activity`.
+      - Go already read names as the core does. It dropped an unknown name
+        without a word, found a `RegisterCustomMiddleware` factory only by
+        its exact name, and told entries apart by their raw names, so
+        `AuditLogMiddleware` and `ResponseAudit` in two blueprints mounted
+        two audits. Now it logs the unknown name, matches registered names
+        as the core does, and tells entries apart by what they run
+        (`MiddlewareIdentity`). One table, `builtinMiddlewareNames`, feeds
+        the factory's switch.
+      - Tests: Java `MiddlewareNamesTest` (8; 7 fail on 4.0.0), Go
+        `tests/middleware_names_test.go` (6; the three behaviours Go got
+        wrong fail on v1.3.1). mvn test 98 pass, go test passes; the
+        conformance runners give 41/41 on both.
+      - Not fixed here: Java's `PayloadValidationMiddleware` has no
+        `require_json_body`.
 
       Publish as before: `java` with `publish` (module `java`), the `maven`
       deployment, then *Publish* at central.sonatype.com.
@@ -1649,6 +1689,20 @@ Done so far is in done.md.
       ```sh
       git fetch origin && git tag go/v1.3.1 origin/main && git push origin go/v1.3.1
       GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.1
+      ```
+      If the proxy times out, retry after a few minutes.
+- [ ] Release `go/v1.3.2` (prepared 2026-12-18). Since `go/v1.3.1`, `go/`
+      changed only in the middleware names fix (above, with Java's): an
+      unknown middleware name is logged, a `RegisterCustomMiddleware` name
+      matches as the core matches names, and a middleware two blueprints
+      name differently mounts once. A patch: no API change
+      (`services.MiddlewareNameKey` and `services.MiddlewareIdentity` are
+      new).
+
+      By hand, on `main` after the merge:
+      ```sh
+      git fetch origin && git tag go/v1.3.2 origin/main && git push origin go/v1.3.2
+      GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.2
       ```
       If the proxy times out, retry after a few minutes.
 

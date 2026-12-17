@@ -35,16 +35,28 @@ public class MiddlewarePipeline {
         if (configs == null || configs.isEmpty()) return;
 
         for (MiddlewareConfig mc : configs) {
-            String name = mc.getName();
-            if (name == null) continue;
+            String name = mc.getName() != null ? mc.getName() : "";
+
+            // The built-in this name means, as the core reads names (up to
+            // 4.0.0 Java matched parts of names, so `rate_limit` found nothing
+            // and any name containing "cache" became the Redis cache).
+            String builtin = builtinFor(name);
+            if (builtin == null && "post-request".equalsIgnoreCase(mc.getType())
+                    && mc.getActivity() != null && !mc.getActivity().isBlank()) {
+                builtin = "ResponseAuditMiddleware"; // a post-request activity, as on the core
+            }
+            if (builtin == null) {
+                if (name.isBlank()) continue; // no name and nothing to run
+                builtin = "";
+            }
 
             LiveMiddleware mw = null;
-            if ("IpWhitelistMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("ipwhitelist")) {
+            if (builtin.equals("IpWhitelistMiddleware")) {
                 IpWhitelistMiddleware ipMw = new IpWhitelistMiddleware();
-                ipMw.setAllowedIps(mc.getAllowedIps());
-                ipMw.setBlockedIps(mc.getBlockedIps());
+                ipMw.setAllowedIps(stringList(mc, mc.getAllowedIps(), "allowed_ips", "whitelist"));
+                ipMw.setBlockedIps(stringList(mc, mc.getBlockedIps(), "blocked_ips", "blacklist"));
                 mw = ipMw;
-            } else if (isRoleAuthorization(name)) {
+            } else if (builtin.equals("RoleAuthorizationMiddleware")) {
                 // The core's names and config keys: required_roles, roles_header.
                 RoleAuthorizationMiddleware roleMw = new RoleAuthorizationMiddleware();
                 Map<String, Object> cfg = mc.getConfig() != null ? mc.getConfig() : Map.of();
@@ -57,26 +69,30 @@ public class MiddlewarePipeline {
                 roleMw.setRequiredRoles(roles);
                 if (cfg.get("roles_header") != null) roleMw.setRolesHeader(String.valueOf(cfg.get("roles_header")));
                 mw = roleMw;
-            } else if ("BearerAuthAndClaimsMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("bearerauth") || name.toLowerCase().contains("jwt")) {
+            } else if (builtin.equals("BearerAuthAndClaimsMiddleware")) {
                 BearerAuthAndClaimsMiddleware jwtMw = new BearerAuthAndClaimsMiddleware();
-                if (mc.getTokenHeader() != null && !mc.getTokenHeader().isBlank()) {
-                    jwtMw.setTokenHeader(mc.getTokenHeader());
+                String tokenHeader = string(mc, mc.getTokenHeader(), "token_header");
+                if (tokenHeader != null && !tokenHeader.isBlank()) {
+                    jwtMw.setTokenHeader(tokenHeader);
                 }
-                jwtMw.setClaimsToInject(mc.getClaimsToInject());
+                jwtMw.setClaimsToInject(stringList(mc, mc.getClaimsToInject(), "claims_to_inject"));
                 Object jwtSecret = mc.getConfig() != null ? mc.getConfig().get("jwt_secret") : null;
                 if (jwtSecret != null && !String.valueOf(jwtSecret).isBlank()) jwtMw.setJwtSecret(String.valueOf(jwtSecret));
                 mw = jwtMw;
-            } else if ("RateLimitMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("ratelimit")) {
+            } else if (builtin.equals("RateLimitMiddleware")) {
                 RateLimitMiddleware rlMw = new RateLimitMiddleware();
-                rlMw.setLimit(mc.getLimit());
-                rlMw.setWindowSeconds(mc.getWindowSeconds());
-                if (mc.getKeyBy() != null) rlMw.setKeyBy(mc.getKeyBy());
-                rlMw.setTierLimits(mc.getTierLimits());
+                rlMw.setLimit(integer(mc, mc.getLimit(), "limit", "default_limit"));
+                rlMw.setWindowSeconds(integer(mc, mc.getWindowSeconds(), "window_seconds", "window"));
+                String keyBy = string(mc, mc.getKeyBy(), "key_by");
+                if (keyBy != null) rlMw.setKeyBy(keyBy);
+                rlMw.setTierLimits(tierLimits(mc));
                 mw = rlMw;
-            } else if ("CorrelationIdMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("correlation")) {
+            } else if (builtin.equals("CorrelationIdMiddleware")) {
                 CorrelationIdMiddleware cMw = new CorrelationIdMiddleware();
+                Object hdr = mc.getConfig() != null ? mc.getConfig().get("header_name") : null;
+                if (hdr != null) cMw.setHeaderName(String.valueOf(hdr));
                 mw = cMw;
-            } else if ("ApiKeyAuthMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("apikey")) {
+            } else if (builtin.equals("ApiKeyAuthMiddleware")) {
                 ApiKeyAuthMiddleware akMw = new ApiKeyAuthMiddleware();
                 Map<String, Object> cfg = mc.getConfig() != null ? mc.getConfig() : Map.of();
                 Object keys = cfg.get("api_keys") != null ? cfg.get("api_keys") : cfg.get("valid_keys");
@@ -94,17 +110,23 @@ public class MiddlewarePipeline {
                     akMw.setHeaderName(mc.getHeaderName());
                 }
                 mw = akMw;
-            } else if ("RedisCacheMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("cache")) {
+            } else if (builtin.equals("RedisCacheMiddleware")) {
                 RedisCacheMiddleware rcMw = new RedisCacheMiddleware();
-                if (mc.getTtlSeconds() > 0) rcMw.setTtlSeconds(mc.getTtlSeconds());
-                if (mc.getKeyStrategy() != null && !mc.getKeyStrategy().isEmpty()) rcMw.setKeyStrategy(mc.getKeyStrategy());
-                if (mc.getMethods() != null && !mc.getMethods().isEmpty()) rcMw.setMethods(mc.getMethods());
-                if (mc.getHeaderName() != null && !mc.getHeaderName().isBlank()) rcMw.setHeaderName(mc.getHeaderName());
-                if (mc.getPrefix() != null && !mc.getPrefix().isBlank()) rcMw.setPrefix(mc.getPrefix());
-                rcMw.setCacheControlHeaders(mc.isCacheControlHeaders());
-                if (mc.getRedisUrl() != null && !mc.getRedisUrl().isBlank()) rcMw.setRedisUrl(mc.getRedisUrl());
+                int ttl = integer(mc, mc.getTtlSeconds(), "ttl_seconds", "ttl");
+                if (ttl > 0) rcMw.setTtlSeconds(ttl);
+                List<String> keyStrategy = stringList(mc, mc.getKeyStrategy(), "key_strategy");
+                if (keyStrategy != null && !keyStrategy.isEmpty()) rcMw.setKeyStrategy(keyStrategy);
+                List<String> methods = stringList(mc, mc.getMethods(), "methods");
+                if (methods != null && !methods.isEmpty()) rcMw.setMethods(methods);
+                String cacheHeader = string(mc, mc.getHeaderName(), "header_name");
+                if (cacheHeader != null && !cacheHeader.isBlank()) rcMw.setHeaderName(cacheHeader);
+                String prefix = string(mc, mc.getPrefix(), "prefix");
+                if (prefix != null && !prefix.isBlank()) rcMw.setPrefix(prefix);
+                rcMw.setCacheControlHeaders(bool(mc, mc.isCacheControlHeaders(), "cache_control_headers"));
+                String redisUrl = string(mc, mc.getRedisUrl(), "redis_url", "dsn");
+                if (redisUrl != null && !redisUrl.isBlank()) rcMw.setRedisUrl(redisUrl);
                 mw = rcMw;
-            } else if ("PayloadValidationMiddleware".equalsIgnoreCase(name) || "BadRequestMiddleware".equalsIgnoreCase(name) || "ValidationMiddleware".equalsIgnoreCase(name) || "InputValidationMiddleware".equalsIgnoreCase(name) || name.toLowerCase().contains("payloadvalidation") || name.toLowerCase().contains("inputvalidation") || name.toLowerCase().contains("badrequest")) {
+            } else if (builtin.equals("PayloadValidationMiddleware")) {
                 PayloadValidationMiddleware pvMw = new PayloadValidationMiddleware();
                 long maxSize = mc.getMaxBodySizeBytes();
                 if (maxSize <= 0 && mc.getConfig() != null) {
@@ -148,13 +170,18 @@ public class MiddlewarePipeline {
                 pvMw.setRequiredFields(reqFields != null ? reqFields : new ArrayList<>());
                 pvMw.setRequiredFieldsMap(reqFieldsMap != null ? reqFieldsMap : new HashMap<>());
                 mw = pvMw;
-            } else if ("ResponseAuditMiddleware".equalsIgnoreCase(name) || "post-request".equalsIgnoreCase(mc.getType()) || name.toLowerCase().contains("audit")) {
+            } else if (builtin.equals("ResponseAuditMiddleware")) {
                 ResponseAuditMiddleware raMw = new ResponseAuditMiddleware();
                 if (mc.getActivity() != null) raMw.setActivity(mc.getActivity());
                 raMw.setAsync(mc.isAsync());
                 mw = raMw;
             } else {
-                // Generic fallback middleware
+                // A name the core doesn't know: it checks nothing. Its
+                // exceptions still map errors (they're read from the
+                // blueprint), so it stays, but say so.
+                System.err.println("⚠️ [MIDDLEWARE] '" + name + "' is not a built-in middleware, so it checks nothing."
+                    + " Check the spelling (see \"Built-in middlewares\" in the blueprint reference),"
+                    + " or add your own with LiveEngine.addMiddleware().");
                 final String mwName = name;
                 mw = new LiveMiddleware(mwName) {
                     @Override
@@ -163,7 +190,10 @@ public class MiddlewarePipeline {
             }
 
             if (mw != null) {
-                if (mc.getType() != null) {
+                // The audit runs after the response, whatever type the entry
+                // gives; up to 4.0.0 the entry's default (pre-request) replaced
+                // its own, so an audit without `type: post-request` never ran.
+                if (mc.getType() != null && !(mw instanceof ResponseAuditMiddleware)) {
                     mw.setType(mc.getType());
                 }
                 if (mc.getActivity() != null) {
@@ -216,8 +246,100 @@ public class MiddlewarePipeline {
 
     /** The names the core gives RoleAuthorizationMiddleware. */
     static boolean isRoleAuthorization(String name) {
-        String n = name.toLowerCase();
-        return n.equals("roleauthorizationmiddleware") || n.equals("roleauthorization")
-            || n.equals("rbacmiddleware") || n.equals("rbac");
+        return "RoleAuthorizationMiddleware".equals(builtinFor(name));
+    }
+
+    /**
+     * The built-in middlewares' names and aliases, as the core accepts them
+     * ("Built-in middlewares" in docs/blueprint-reference.md), keyed as
+     * {@link #nameKey} gives them, each with its built-in's name.
+     */
+    private static final Map<String, String> BUILTIN_NAMES = new HashMap<>();
+    static {
+        builtin("BearerAuthAndClaimsMiddleware", "bearerauthandclaimsmiddleware", "bearerauth", "bearerauthandclaims",
+            "jwtauthmiddleware", "jwtauth");
+        builtin("ApiKeyAuthMiddleware", "apikeyauthmiddleware", "apikeyauth", "apikey", "apikeyauthmw");
+        builtin("RoleAuthorizationMiddleware", "roleauthorizationmiddleware", "roleauthorization", "rbacmiddleware", "rbac");
+        builtin("RateLimitMiddleware", "ratelimitmiddleware", "ratelimit", "ratelimiter");
+        builtin("IpWhitelistMiddleware", "ipwhitelistmiddleware", "ipwhitelist", "ipfilter", "ipfiltermiddleware");
+        builtin("PayloadValidationMiddleware", "payloadvalidationmiddleware", "payloadvalidation", "badrequestmiddleware",
+            "badrequest", "validationmiddleware", "validation", "inputvalidationmiddleware", "inputvalidation");
+        builtin("CorrelationIdMiddleware", "correlationidmiddleware", "correlationid", "requestidmiddleware", "requestid");
+        builtin("RedisCacheMiddleware", "rediscachemiddleware", "rediscache", "cachemiddleware", "cache");
+        builtin("ResponseAuditMiddleware", "responseauditmiddleware", "responseaudit", "auditlogmiddleware", "auditmiddleware");
+    }
+
+    private static void builtin(String name, String... keys) {
+        for (String k : keys) BUILTIN_NAMES.put(k, name);
+    }
+
+    /** A middleware name as the core compares it: case-insensitive, with `_` and `-` ignored. */
+    static String nameKey(String name) {
+        return name == null ? "" : name.trim().toLowerCase(java.util.Locale.ROOT).replace("_", "").replace("-", "");
+    }
+
+    /** The built-in a blueprint's middleware name means, or null when it means none. */
+    public static String builtinFor(String name) {
+        return BUILTIN_NAMES.get(nameKey(name));
+    }
+
+    // A setting may sit beside the entry's name or under `config:` (where
+    // it wins, as in the other SDKs); up to 4.0.0 Java read the typed ones,
+    // such as `limit`, only beside the name.
+    private static Object setting(MiddlewareConfig mc, String... keys) {
+        Map<String, Object> cfg = mc.getConfig();
+        if (cfg == null) return null;
+        for (String k : keys) {
+            if (cfg.get(k) != null) return cfg.get(k);
+        }
+        return null;
+    }
+
+    private static int integer(MiddlewareConfig mc, int typed, String... keys) {
+        Object v = setting(mc, keys);
+        if (v instanceof Number n) return n.intValue();
+        if (v != null) {
+            try {
+                return Integer.parseInt(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // fall back to the typed value
+            }
+        }
+        return typed;
+    }
+
+    private static String string(MiddlewareConfig mc, String typed, String... keys) {
+        Object v = setting(mc, keys);
+        return v != null ? String.valueOf(v) : typed;
+    }
+
+    private static boolean bool(MiddlewareConfig mc, boolean typed, String... keys) {
+        Object v = setting(mc, keys);
+        if (v instanceof Boolean b) return b;
+        if (v != null) return Boolean.parseBoolean(String.valueOf(v));
+        return typed;
+    }
+
+    private static List<String> stringList(MiddlewareConfig mc, List<String> typed, String... keys) {
+        Object v = setting(mc, keys);
+        if (v instanceof List<?> list) {
+            List<String> out = new ArrayList<>();
+            for (Object o : list) if (o != null) out.add(String.valueOf(o));
+            return out;
+        }
+        if (v != null) return new ArrayList<>(List.of(String.valueOf(v)));
+        return typed;
+    }
+
+    private static Map<String, Integer> tierLimits(MiddlewareConfig mc) {
+        Object v = setting(mc, "tier_limits");
+        if (v instanceof Map<?, ?> map) {
+            Map<String, Integer> out = new HashMap<>();
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                if (e.getValue() instanceof Number n) out.put(String.valueOf(e.getKey()), n.intValue());
+            }
+            return out;
+        }
+        return mc.getTierLimits();
     }
 }

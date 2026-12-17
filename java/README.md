@@ -44,6 +44,29 @@ routes, as in the other SDKs. Up to 4.0.0:
   `?raw=1` (its data and its steps' inputs and outputs), and a declared
   route that answers with the job data.
 
+It also fixes how a blueprint's `middlewares` are found and set up. Up to
+4.0.0:
+
+- A name was matched by its parts, so `rate_limit`, `api_key`,
+  `ip_filter`, `RequestId` or `Validation` found nothing, and the check you
+  declared didn't run; and any name containing "cache", "audit", "jwt",
+  "apikey" or "correlation" became that built-in. Now names are read as the
+  core reads them: case-insensitive, with `_` and `-` ignored, and the
+  aliases in the blueprint reference's "Built-in middlewares". A name that
+  isn't one logs a warning and checks nothing.
+- Settings under `config:` such as `limit`, `window_seconds`, `allowed_ips`,
+  `ttl_seconds` or `token_header` were ignored: only the same keys beside
+  `name` were read. Both work now, with `config:` winning, as in the other
+  SDKs, and the core's aliases (`default_limit`, `window`, `whitelist`,
+  `blacklist`, `ttl`, `dsn`). `CorrelationIdMiddleware` reads
+  `header_name`.
+- `ResponseAuditMiddleware` (or `AuditLogMiddleware`) without
+  `type: post-request` never ran. It runs after each response now, and a
+  `post-request` entry becomes an audit only when it has an `activity`.
+
+If a blueprint declares a middleware under one of the newly found names, it
+runs from 4.0.1: check that its settings are what you want.
+
 No API change.
 
 ### Upgrading to 4.0.0

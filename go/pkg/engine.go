@@ -293,18 +293,20 @@ func (e *OctopusLiveEngine) MountRoutes(router *gin.Engine) {
 	// order then declaration order; a name declared again is ignored.
 	for _, bp := range blueprints {
 		for _, mwCfg := range bp.Middlewares {
-			mwKey := mwCfg.Name
+			// Entries are told apart by what they run, so two names for one
+			// middleware (`AuditLogMiddleware`, `ResponseAudit`) mount it once.
+			mwKey := services.MiddlewareIdentity(mwCfg, e.customMiddlewareRegistry)
 			if seenMiddlewares[mwKey] {
-				log.Printf("⚠️ middleware %q declared again in blueprint %q is ignored (middlewares are global; declare each once)", mwKey, bp.WorkflowName)
+				log.Printf("⚠️ middleware %q declared again in blueprint %q is ignored (middlewares are global; declare each once)", mwCfg.Name, bp.WorkflowName)
 				continue
 			}
-			if !seenMiddlewares[mwKey] {
-				handler := services.BuildMiddlewareFromConfig(mwCfg, e.ActivityExecutor, e.AsyncDispatcher, e.customMiddlewareRegistry)
-				if handler != nil {
-					router.Use(handler)
-					seenMiddlewares[mwKey] = true
-				}
+			handler := services.BuildMiddlewareFromConfig(mwCfg, e.ActivityExecutor, e.AsyncDispatcher, e.customMiddlewareRegistry)
+			if handler == nil {
+				log.Printf("⚠️ middleware %q in blueprint %q is neither a built-in nor registered with RegisterCustomMiddleware, so it checks nothing; check the spelling (see \"Built-in middlewares\" in the blueprint reference)", mwCfg.Name, bp.WorkflowName)
+				continue
 			}
+			router.Use(handler)
+			seenMiddlewares[mwKey] = true
 		}
 	}
 
