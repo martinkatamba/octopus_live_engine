@@ -964,11 +964,42 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       4.1.0 and core 0.4.0.
-- [ ] Python engine only: a declared route's `exceptions` entry also maps
+- [ ] Publish `octopus-core` 0.5.0 and `octopus-live-wire` 4.2.0, which pins
+      it (Python; prepared 2026-12-17).
+      - The wheel is core 0.5.0, as prepared for crates.io in #134: a trace
+        per compensation (`<step>.compensation`), the visualizer page with
+        the compensation outcome, the settle end and the jobs list's State
+        and HTTP columns (#131, #133), and the D27 fix for a declared
+        route's `?raw=1` (#130), which reaches the wheel's own
+        `octopus_core.fastapi`; the SDK answers its routes itself. The
+        binding's Python API is unchanged.
+      - The SDK, since 4.1.0: the cross-route exceptions fix below, and
+        core 0.5.0 under it. A minor: rolled-back jobs gain traces on the
+        core engine; no API change. The README's "Upgrading to 4.2.0" covers
+        each. It pins `octopus-core==0.5.0`, both as the platform dependency
+        and in the `core` extra.
+      - `octopus-live-engine` (the old name) stays at 1.3.0 and installs
+        4.2.0 through its `>=1.3.0` requirement.
+      `uv.lock` is relocked after publishing, as for 4.0.0: it can't resolve
+      `octopus-core` 0.5.0 before it's on PyPI, and CI doesn't read it.
+
+      Publish as before: `python-wheels` with `publish` on `main`. The
+      `pypi` deployment uploads the core's wheels, then `pypi-wire` the
+      SDK, then the old name, which is already there.
+- [x] Python engine only: a declared route's `exceptions` entry also maps
       errors on the blueprint's other routes (found 2026-12-15). With two
       routes, A mapping `boom` to 418 and B mapping nothing, an error on B
       answers A's 418 and message; the core answers B's 500. Untyped
-      activities, so not caused by 4.1.0.
+      activities, so not caused by 4.1.0. Fixed for 4.2.0 (prepared
+      2026-12-17): `_find_blueprint_exception_config` looked through every
+      step's `exceptions`, each route's top-level steps included, so it
+      also picked another step's mapping in the same route, and missed a
+      failing step inside a branch (answering another route's code
+      instead of the step's own). Now it uses only the failing step's own
+      entries, found among the steps the job runs and their branches, then
+      the middlewares' and the global handler, as the core does.
+      `tests/test_route_exceptions.py` covers the four cases on both
+      engines; the three the Python engine got wrong failed before the fix.
 - [ ] Typed activities in the other SDKs, each in its own idiom: .NET
       `RegisterActivity<TIn, TOut>` (System.Text.Json) and `[Activity]` /
       `[Model]` attributes, with `WorkflowStep.Input` for blueprints built
