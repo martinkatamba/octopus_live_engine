@@ -200,7 +200,7 @@ metadata:
 | `namespace` | string | — | A label; the visualizer shows it. |
 | `description` | string | — | Shown in the visualizer. |
 | `mode` | string | — | `sync` or `hybrid`. A label that the visualizer and `/health` show. Temporal is turned on by [`persistence.temporal`](#persistence), not by this key; set both together (D13). |
-| `compensation_mode` | string | `sync` | `sync`: compensations run inside the request, and their output is merged into the job's data (D4). `async`: they're handed to the background dispatcher (Temporal in hybrid mode), and the request doesn't wait. |
+| `compensation_mode` | string | `sync` | `sync`: compensations run inside the request, and their output is merged into the job's data (D4). `async`: they're handed to the background dispatcher (in memory, or Temporal in hybrid mode), and the request doesn't wait, so the state it returns doesn't have their output. On the core, each one's outcome and output are recorded in the stored job when it finishes (D4). |
 | `metadata` | map | — | Anything you like. The engine keeps it with the blueprint but doesn't read it. |
 | `api` | list | — | The workflow's HTTP routes. See [Routes](#routes-api). |
 | `steps` | list | — | Steps for the built-in `/execute` and `/initiate` routes. A workflow with only `api:` routes can leave this out. See [Steps](#steps). |
@@ -484,14 +484,19 @@ first. The failed step's own compensation doesn't run: an activity that fails
 partway cleans up after itself (D10). A compensation's output is merged into
 the job's data, so the final state shows what was undone (D4).
 [`compensation_mode`](#top-level) decides whether compensations run inline or
-in the background.
+in the background. In the background they run after the request has
+returned, so the state it returns can't have their output. On the core it is
+merged into the stored job's data when each one finishes, masked like the rest
+of the job (D4); the other engines don't record it yet.
 
 On the core (Rust, and the Python and .NET SDKs), each compensation leaves a
 trace in the job, after the step traces and in the order they ran, with the
 step ID of the step it undoes followed by `.compensation` (`step_charge.compensation`)
 and the compensation as its activity. Its status is `COMPENSATED` (with its
 output), `FAILED` (with the error), `SKIPPED` (no activity has that name) or,
-under `compensation_mode: async`, `DISPATCHED`. A rolled-back job with no such
+under `compensation_mode: async`, `DISPATCHED`. The state a request returns
+keeps `DISPATCHED`; the stored job's trace becomes `COMPENSATED` or `FAILED`
+when the compensation finishes. A rolled-back job with no such
 trace undid nothing, as after a pivot. The visualizer's step inspector shows
 what became of the step's compensation, and the banner counts the ones that
 ran.

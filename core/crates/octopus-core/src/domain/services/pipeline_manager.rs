@@ -16,7 +16,10 @@ use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::idempotency_manager::IdempotencyManager;
 use crate::domain::services::masking_service::{copy_map_recursive, mask_payload};
 use crate::domain::services::middleware::OctopusMiddlewareError;
-use crate::domain::services::saga_manager::{compensation_trace_id, SagaAction, SagaManager};
+use crate::domain::services::saga_manager::{
+    compensation_dispatch_id, compensation_error, compensation_trace_id, SagaAction, SagaManager,
+    COMPENSATED,
+};
 use crate::json::{Value, ValueMap};
 use crate::vmap;
 
@@ -618,8 +621,10 @@ impl PipelineManager {
         saga_actions: &[SagaAction],
     ) {
         if bp.compensation_mode == "async" {
-            self.dispatch_compensations(saga_actions, &state.job_id);
+            // Taken before dispatching: one may finish (and record its
+            // `finished_at`) before this function goes on.
             let now = now_utc();
+            self.dispatch_compensations(saga_actions, &state.job_id);
             for action in saga_actions.iter().rev() {
                 if action.compensation.is_empty() {
                     continue;
@@ -644,9 +649,10 @@ impl PipelineManager {
 
     /// Runs a job's compensations under `compensation_mode: async`, for a
     /// failed step and for a rollback a step asks for alike. With an async
-    /// dispatcher (Temporal in hybrid mode) each compensation is dispatched,
-    /// newest first; without one, a background worker runs them in that
-    /// order, as the sync mode does.
+    /// dispatcher (in memory by default, Temporal in hybrid mode) each
+    /// compensation is dispatched, newest first; without one, a background
+    /// worker runs them in that order. Either way each outcome comes back
+    /// through `on_async_done`, which records it in the stored job (D4).
     fn dispatch_compensations(&self, saga_actions: &[SagaAction], job_id: &str) {
         let disp_opt = self.async_dispatcher.read().unwrap().clone();
         if let Some(disp) = disp_opt {
@@ -658,15 +664,33 @@ impl PipelineManager {
                     &action.compensation,
                     action.payload.clone(),
                     job_id,
-                    &format!("saga_{}", action.step_id),
+                    &compensation_dispatch_id(&action.step_id),
                     Arc::clone(&self.activity_executor),
                 );
             }
         } else {
             let actions = saga_actions.to_vec();
-            let saga_mgr = SagaManager::new(Arc::clone(&self.activity_executor));
+            let executor = Arc::clone(&self.activity_executor);
+            let pm = self.clone_handle();
+            let jid = job_id.to_string();
             crate::workers::spawn(move || {
-                let _ = saga_mgr.execute_compensations(&actions);
+                for action in actions.iter().rev() {
+                    if action.compensation.is_empty() {
+                        continue;
+                    }
+                    let (out, err) =
+                        match executor.execute_activity(&action.compensation, &action.payload) {
+                            Ok(out) => (out, None),
+                            Err(e) => (ValueMap::new(), Some(e)),
+                        };
+                    pm.on_async_done(
+                        &jid,
+                        &compensation_dispatch_id(&action.step_id),
+                        &action.compensation,
+                        out,
+                        err.as_deref(),
+                    );
+                }
             });
         }
     }
@@ -1094,13 +1118,27 @@ impl PipelineManager {
     /// What execute hands back: masked like the stored job (decision D5),
     /// plus the real output for a declared route's response. Activities
     /// always receive the real values.
+    /// Background compensations aren't applied to it, even those already
+    /// finished: under `compensation_mode: async` the returned state never
+    /// has their outcome, only the stored job does (D4).
     fn returned(&self, state: &ExecutionState, bp: &WorkflowBlueprint) -> ExecutionState {
-        let mut cp = self.snapshot(state, bp);
+        let mut cp = self.masked(state, bp, false);
         cp.route_output = state.output_data.clone();
         cp
     }
 
+    /// The job as it is stored and shown live: masked, with the outcomes
+    /// of whatever it handed off that has finished.
     pub fn snapshot(&self, state: &ExecutionState, bp: &WorkflowBlueprint) -> ExecutionState {
+        self.masked(state, bp, true)
+    }
+
+    fn masked(
+        &self,
+        state: &ExecutionState,
+        bp: &WorkflowBlueprint,
+        compensations: bool,
+    ) -> ExecutionState {
         let (fields, mask_value) = bp.all_mask_fields();
         let mut cp = state.clone();
         cp.route_output = None;
@@ -1118,7 +1156,7 @@ impl PipelineManager {
                 tc
             })
             .collect();
-        self.apply_async_outcomes(&mut cp, &fields, &mask_value);
+        self.apply_async_outcomes(&mut cp, &fields, &mask_value, compensations);
         cp
     }
 
@@ -1145,25 +1183,60 @@ impl PipelineManager {
         self.state_store.read().unwrap().save_state(snap)
     }
 
-    fn apply_async_outcomes(&self, st: &mut ExecutionState, fields: &[String], mask_value: &str) {
+    fn apply_async_outcomes(
+        &self,
+        st: &mut ExecutionState,
+        fields: &[String],
+        mask_value: &str,
+        compensations: bool,
+    ) {
         let (outcomes, _) = &*self.outcomes_mu.read().unwrap();
+        let mut undone = ValueMap::new();
         for t in &mut st.traces {
-            if t.status != "ASYNC_DISPATCHED" {
+            // A background step (D7).
+            if t.status == "ASYNC_DISPATCHED" {
+                let key = format!("{}|{}", st.job_id, t.step_id);
+                let Some(o) = outcomes.get(&key) else {
+                    continue;
+                };
+                t.finished_at = o.at.clone();
+                if let Some(ref e) = o.err {
+                    t.status = "ASYNC_FAILED".to_string();
+                    t.error_message = e.clone();
+                } else {
+                    t.status = "ASYNC_COMPLETED".to_string();
+                    t.output_payload = mask_payload(&o.result, fields, mask_value);
+                }
                 continue;
             }
-            let key = format!("{}|{}", st.job_id, t.step_id);
+            // A background compensation (`compensation_mode: async`): its
+            // trace takes the outcome, and its output is merged into the
+            // stored job's data, as the sync mode merges it into the job's
+            // (D4). Masked like the rest of the stored job.
+            if !compensations || t.status != "DISPATCHED" {
+                continue;
+            }
+            let Some(step_id) = t.step_id.strip_suffix(".compensation") else {
+                continue;
+            };
+            let key = format!("{}|{}", st.job_id, compensation_dispatch_id(step_id));
             let Some(o) = outcomes.get(&key) else {
                 continue;
             };
             t.finished_at = o.at.clone();
+            t.attempts = 1;
             if let Some(ref e) = o.err {
-                t.status = "ASYNC_FAILED".to_string();
-                t.error_message = e.clone();
+                t.status = "FAILED".to_string();
+                t.error_message = compensation_error(&t.activity_name, step_id, e);
             } else {
-                t.status = "ASYNC_COMPLETED".to_string();
+                t.status = COMPENSATED.to_string();
                 t.output_payload = mask_payload(&o.result, fields, mask_value);
+                // Newest first, as they were dispatched: an older step's
+                // compensation, merged later, wins a shared key, as in sync.
+                undone.extend(t.output_payload.clone());
             }
         }
+        st.data.extend(undone);
     }
 
     fn on_async_done(
@@ -1207,7 +1280,7 @@ impl PipelineManager {
             .get_blueprint(&stored.workflow_name)
             .map(|bp| bp.all_mask_fields())
             .unwrap_or_default();
-        self.apply_async_outcomes(&mut stored, &fields, &mask_value);
+        self.apply_async_outcomes(&mut stored, &fields, &mask_value, true);
         let _ = store.save_state(stored);
     }
 

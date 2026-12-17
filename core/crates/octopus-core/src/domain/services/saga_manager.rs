@@ -15,6 +15,21 @@ pub fn compensation_trace_id(step_id: &str) -> String {
     format!("{}.compensation", step_id)
 }
 
+/// The ID a background compensation is dispatched under
+/// (`compensation_mode: async`). It names the Temporal workflow too, so it
+/// stays as it was before compensations were traced.
+pub fn compensation_dispatch_id(step_id: &str) -> String {
+    format!("saga_{}", step_id)
+}
+
+/// The error a failed compensation records, in either mode.
+pub fn compensation_error(compensation: &str, step_id: &str, err: &str) -> String {
+    format!(
+        "compensation '{}' failed for step '{}': {}",
+        compensation, step_id, err
+    )
+}
+
 #[derive(Debug, Clone)]
 pub struct SagaAction {
     pub step_id: String,
@@ -80,10 +95,7 @@ impl SagaManager {
                         output.extend(out);
                     }
                     Err(err) => {
-                        let msg = format!(
-                            "compensation '{}' failed for step '{}': {}",
-                            action.compensation, action.step_id, err
-                        );
+                        let msg = compensation_error(&action.compensation, &action.step_id, &err);
                         trace.status = "FAILED".to_string();
                         trace.error_message = msg.clone();
                         errs.push(msg);

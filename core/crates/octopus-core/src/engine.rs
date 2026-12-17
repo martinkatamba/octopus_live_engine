@@ -552,6 +552,7 @@ mod tests {
     use crate::domain::services::RequestMeta;
     use crate::vmap;
     use std::collections::BTreeMap;
+    use std::time::{Duration, Instant};
 
     const BLUEPRINT: &str = r#"
 workflow_name: greet
@@ -883,6 +884,150 @@ steps:
                     "DISPATCHED".into()
                 ),
             ]
+        );
+        // The returned state can't have their output: they run afterwards.
+        assert_eq!(st.data.get("stock").and_then(|v| v.as_str()), Some("HELD"));
+    }
+
+    /// Waits for a job's background compensations to finish, and returns
+    /// the stored job.
+    fn stored_once_compensated(engine: &Engine, job_id: &str) -> ExecutionState {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let stored = engine.get_execution_state(job_id).unwrap();
+            if comp_traces(&stored)
+                .iter()
+                .all(|(_, _, s)| s != "DISPATCHED")
+            {
+                return stored;
+            }
+            assert!(Instant::now() < deadline, "{:?}", comp_traces(&stored));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn async_compensations_are_recorded_in_the_stored_job_when_they_finish() {
+        // With the in-memory dispatcher (the default) and with none, the
+        // compensations' outcomes reach the stored job (D4).
+        for with_dispatcher in [true, false] {
+            let (engine, _) = checkout("", "async");
+            if !with_dispatcher {
+                engine.pipeline_manager.set_async_dispatcher(None);
+            }
+            let (st, _) = engine
+                .execute_sync("checkout", ValueMap::new())
+                .unwrap_err();
+            let st = st.unwrap();
+
+            let stored = stored_once_compensated(&engine, &st.job_id);
+            assert_eq!(stored.status, ExecutionStatus::RolledBack);
+            assert_eq!(
+                comp_traces(&stored),
+                [
+                    ("pay.compensation".into(), "Refund".into(), "FAILED".into()),
+                    (
+                        "hold.compensation".into(),
+                        "Release".into(),
+                        "COMPENSATED".into()
+                    ),
+                ],
+                "with_dispatcher: {with_dispatcher}"
+            );
+            let trace = |id: &str| {
+                stored
+                    .traces
+                    .iter()
+                    .find(|t| t.step_id == id)
+                    .cloned()
+                    .unwrap()
+            };
+            let refund = trace("pay.compensation");
+            assert_eq!(
+                refund.error_message,
+                "compensation 'Refund' failed for step 'pay': bank unavailable"
+            );
+            let release = trace("hold.compensation");
+            assert_eq!(
+                release.output_payload.get("stock").and_then(|v| v.as_str()),
+                Some("RELEASED")
+            );
+            assert_eq!(release.attempts, 1);
+            assert!(release.finished_at >= release.started_at);
+            assert_eq!(
+                stored.data.get("stock").and_then(|v| v.as_str()),
+                Some("RELEASED"),
+                "with_dispatcher: {with_dispatcher}"
+            );
+
+            // The diagram says what became of each.
+            let graph = engine
+                .compile_diagram("checkout", Some(&st.job_id), None, None)
+                .unwrap();
+            let data = |id: &str, key: &str| {
+                graph
+                    .get("nodes")
+                    .and_then(|v| v.as_array())
+                    .unwrap()
+                    .iter()
+                    .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+                    .and_then(|n| n.get("data"))
+                    .and_then(|d| d.get(key))
+                    .cloned()
+            };
+            let status = |id: &str| data(id, "compensation_status");
+            assert_eq!(status("node__hold"), Some(Value::from("COMPENSATED")));
+            assert_eq!(status("node__pay"), Some(Value::from("FAILED")));
+            // So the inspector says it ran in the background.
+            assert_eq!(
+                data("node__hold", "compensation_async"),
+                Some(Value::Bool(true))
+            );
+        }
+    }
+
+    #[test]
+    fn a_background_compensation_s_output_is_masked_in_the_stored_job() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: masked
+version: "1.0.0"
+compensation_mode: async
+masking:
+  fields: [card_token]
+steps:
+  - id: pay
+    activity: Pay
+    compensation: Refund
+  - id: ship
+    activity: Ship
+"#,
+            )
+            .unwrap();
+        engine.register_activity_func("Pay", Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        engine.register_activity_func(
+            "Refund",
+            Arc::new(|_: &ValueMap| Ok(vmap! { "card_token" => "tok_123", "refunded" => true })),
+        );
+        engine.register_activity_func("Ship", Arc::new(|_: &ValueMap| Err("no courier".into())));
+        let (st, _) = engine.execute_sync("masked", ValueMap::new()).unwrap_err();
+        let stored = stored_once_compensated(&engine, &st.unwrap().job_id);
+        assert_eq!(stored.data.get("refunded"), Some(&Value::Bool(true)));
+        let token = stored.data.get("card_token").and_then(|v| v.as_str());
+        assert_ne!(token, Some("tok_123"));
+        let refund = stored
+            .traces
+            .iter()
+            .find(|t| t.step_id == "pay.compensation")
+            .unwrap();
+        assert_eq!(
+            refund
+                .output_payload
+                .get("card_token")
+                .and_then(|v| v.as_str()),
+            token
         );
     }
 

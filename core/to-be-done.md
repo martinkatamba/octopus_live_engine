@@ -184,7 +184,27 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
 - [ ] Open detail of D4: with `compensation_mode: async`, compensations run
       after the run has returned, so their output can't be merged into the
       returned state. Decided 2026-12-14 (D4): merge it into the stored job
-      when they finish. To implement in every engine (none does today).
+      when they finish. To implement in every engine.
+  - [x] The core (prepared 2026-12-17, for its next release): each
+        background compensation reports its outcome to the pipeline, which
+        records it in the stored job, as a background step's is (D7). Its
+        `<step>.compensation` trace goes from `DISPATCHED` to `COMPENSATED`
+        with its output, or `FAILED` with the error, and the output is
+        merged into the stored job's data, masked (where two set the same
+        key, the older step's wins, as in sync mode). The state a request returns stays as it was, even when
+        a compensation finishes first. Both paths report: the dispatcher's
+        (in memory by default, Temporal in hybrid mode; still dispatched as
+        `saga_<step>`) and the background worker used without one. The
+        diagram marks such a compensation `compensation_async`, and the
+        inspector says it ran in the background. The `DISPATCHED` trace's
+        `started_at` is now taken before dispatching; it was taken after,
+        so a fast compensation could finish before it started (about one
+        run in 80 of the new test). Tests (`engine.rs`): the
+        stored job's traces, data and diagram with and without a
+        dispatcher; masking of the merged output.
+  - [ ] Go, Java and the Python engine (none records it today), and a
+        conformance case once the runner can wait for a stored job (see
+        "More cases": `compensation_mode: async`).
 - [ ] Open detail of D3: an unknown operator name is false in the live
       engines. The Temporal engines fall back to `equals` instead. Decided
       2026-12-14 (D3): refuse unknown operators at load, like D2. To
