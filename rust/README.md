@@ -40,6 +40,26 @@ visualizer, start from the hello-world example:
 
 ![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
 
+## Upgrading to 2.1.0
+
+2.1.0 runs on `octopus-live-core` 0.5.0, whose types this crate re-exports. No breaking change: the
+core gains functions and the jobs gain traces.
+
+- **`?raw=1` leaves the injected values out of the step traces** (security fix, decision D27). On
+  `/execute` and on declared routes, each trace's `input_payload` carried `_injected_*` fields,
+  `_auth_claims` (the token's claims) and the values auth middleware set, though the answer's `data`
+  left them out. Activities still get them, and the stored job keeps them.
+- **Each compensation leaves a trace**, `<step>.compensation`, in the order they ran: `COMPENSATED`
+  with its output, `FAILED` with the error, `SKIPPED` when no activity has that name, or `DISPATCHED`
+  under `compensation_mode: async`. A rolled-back job's traces include them, so code that counts a
+  job's traces sees more.
+- **The visualizer:**
+  - The step inspector says whether a step's compensation ran in the job, and the banner counts the
+    compensations that ran, or says "NO COMPENSATION RAN".
+  - A `settle` step ends at an end node of its own, labelled with the route's code, instead of
+    leading on to the next step.
+  - The jobs list shows a job's state and its HTTP code in separate columns, with a filter for each.
+
 ## Upgrading to 2.0.0
 
 2.0.0 runs on `octopus-live-core` 0.4.0, whose types this crate re-exports.
