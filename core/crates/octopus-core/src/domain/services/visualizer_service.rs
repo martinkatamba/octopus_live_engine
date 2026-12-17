@@ -900,6 +900,7 @@ pub fn compile_diagram(
                         "compensation_duration_ms".to_string(),
                         Value::from(t.duration_ms),
                     );
+                    node_data.insert("compensation_async".to_string(), Value::Bool(t.is_async));
                 }
             }
 

@@ -1942,18 +1942,20 @@
                 // What became of it in this job, from its trace (<step>.compensation).
                 let compOutcome = '';
                 const cs = data.compensation_status;
+                // A background one (compensation_mode: async) ran after the job returned.
+                const bg = data.compensation_async === true;
                 if (cs === 'COMPENSATED') {
-                    const ms = (typeof data.compensation_duration_ms === 'number') ? ' (' + data.compensation_duration_ms.toFixed(2) + ' ms)' : '';
-                    compOutcome = '<div style="color:#4ade80; font-weight:600; margin-top:4px;">✓ Ran in this job' + ms + '</div>';
+                    const ms = (!bg && typeof data.compensation_duration_ms === 'number') ? ' (' + data.compensation_duration_ms.toFixed(2) + ' ms)' : '';
+                    compOutcome = '<div style="color:#4ade80; font-weight:600; margin-top:4px;">✓ Ran ' + (bg ? 'in the background' : 'in this job') + ms + '</div>';
                     if (data.compensation_output && Object.keys(data.compensation_output).length) {
                         compOutcome += '<pre style="margin:4px 0 0; font-size:11px; white-space:pre-wrap;">' + escapeHtml(JSON.stringify(data.compensation_output, null, 2)) + '</pre>';
                     }
                 } else if (cs === 'FAILED') {
-                    compOutcome = '<div style="color:#f87171; font-weight:600; margin-top:4px;">✗ Ran and failed: ' + escapeHtml(data.compensation_error || '') + '</div>';
+                    compOutcome = '<div style="color:#f87171; font-weight:600; margin-top:4px;">✗ Ran' + (bg ? ' in the background' : '') + ' and failed: ' + escapeHtml(data.compensation_error || '') + '</div>';
                 } else if (cs === 'SKIPPED') {
                     compOutcome = '<div style="color:#fbbf24; font-weight:600; margin-top:4px;">⚠ Not run: ' + escapeHtml(data.compensation_error || '') + '</div>';
                 } else if (cs === 'DISPATCHED') {
-                    compOutcome = '<div style="color:#38bdf8; font-weight:600; margin-top:4px;">⚡ Handed off to run in the background (compensation_mode: async)</div>';
+                    compOutcome = '<div style="color:#38bdf8; font-weight:600; margin-top:4px;">⚡ Handed off to run in the background (compensation_mode: async); not finished yet</div>';
                 } else if (data.executed) {
                     compOutcome = '<div style="color:var(--text-muted); margin-top:4px;">Not run in this job</div>';
                 }
