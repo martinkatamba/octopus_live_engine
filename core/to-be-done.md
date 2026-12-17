@@ -1712,13 +1712,23 @@ through the Python SDK.
       is still read from its error type, as before. Checked on the
       tutorial's jobs: the five rollbacks carry 402 and 500. Go has its
       own copy of the page and still shows one badge.
-- [ ] Decide D29, a `status_code` on `settle` and the code a job was
-      answered with (proposed 2026-12-17; see
+- [x] Decide D29, a `status_code` on `settle` and the code a job was
+      answered with (decided 2026-12-17, proposed the same day; see
       [D29 in detail](conformance/decisions.md#d29-a-status-code-for-settle)):
-      a settled job answers with the route's code today, so a client
-      can't tell a settled order from a placed one. The job lists work a
+      a settled job answered with the route's code, so a client couldn't
+      tell a settled order from a placed one, and the job lists worked a
       job's code out instead of recording it, so a route that answers 201
-      is listed as 200. Four open questions there. Once decided: the core
-      (the answer, the trace, the settle end's label, `status_code` on the
-      stored job and in its stores), then every SDK's job list, then Go,
-      the Python engine and Java, each by its own tests.
+      was listed as 200. Decided: the default is the route's code;
+      `status_code` on a step that doesn't settle is refused at load, and
+      so is a `settle` step with a condition or branches; a job that
+      waited for a signal keeps 202.
+- [ ] Implement D29, in this order:
+  - [ ] The core: the settle code in the route answer and the trace, the
+        settle end's label, the two load checks, `status_code` on the
+        stored job and in every store, and a job-list item the hosts can
+        use (with `settled_by`).
+  - [ ] .NET, Rust and Python on the core: their job lists report the
+        recorded code. The page shows "COMPLETED (settled)".
+  - [ ] Go, the Python engine and Java, each by its own tests.
+  - [ ] The public docs and `blueprint-reference.md`, once an engine ships
+        it.
