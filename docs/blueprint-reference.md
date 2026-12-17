@@ -745,6 +745,15 @@ few others), dropped any other name without a word, and ignored `activity`
 and `async` beside the name, so `ResponseAuditMiddleware` always ran
 `RecordResponseAuditLog`. Putting them under `config:` worked.
 
+Java takes them from 4.0.1. Up to 4.0.0 it matched a name by its parts, so
+`rate_limit` or `api_key` found nothing and any name containing "cache" or
+"audit" became that built-in; it read typed settings such as `limit` only
+beside the name, not under `config:`; and an audit without
+`type: post-request` never ran. Go has always read these names; from
+`go/v1.3.2` it also logs an unknown name, finds a middleware registered in
+code by any spelling of its name, and mounts a middleware that two
+blueprints name differently once.
+
 | Name (aliases) | Settings (default) |
 |---|---|
 | `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. |
