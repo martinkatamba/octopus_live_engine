@@ -4,7 +4,7 @@ import re
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Type, Union
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple, Type, Union
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
@@ -54,6 +54,41 @@ from .domain.services.replication_manager import DurableReplicationManager
 # FastAPI's docs pages (create_api_app serves /docs and /openapi.json; /redoc is
 # FastAPI's default).
 _API_DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
+
+
+def _middleware_key(name: str) -> str:
+    """A middleware name as the core compares it: case-insensitive, with `_`
+    and `-` ignored, so `rate_limit` and `RateLimit` are the same."""
+    return str(name or "").strip().lower().replace("_", "").replace("-", "")
+
+
+# The built-in middlewares' names and aliases, as the core accepts them
+# (`docs/blueprint-reference.md`, "Built-in middlewares"), keyed by
+# `_middleware_key`, each with the registry name of its class. Up to 4.2.0
+# only the exact registry names worked, and any other name was dropped.
+_BUILTIN_MIDDLEWARE_NAMES: Dict[str, str] = {
+    **dict.fromkeys(["bearerauthandclaimsmiddleware", "bearerauth", "bearerauthandclaims",
+                     "bearerauthmiddleware", "jwtauthmiddleware", "jwtauth"],
+                    "BearerAuthAndClaimsMiddleware"),
+    **dict.fromkeys(["apikeyauthmiddleware", "apikeyauth", "apikey", "apikeyauthmw"],
+                    "ApiKeyAuthMiddleware"),
+    **dict.fromkeys(["roleauthorizationmiddleware", "roleauthorization", "rbacmiddleware", "rbac"],
+                    "RoleAuthorizationMiddleware"),
+    **dict.fromkeys(["ratelimitmiddleware", "ratelimit", "ratelimiter"], "RateLimitMiddleware"),
+    **dict.fromkeys(["ipwhitelistmiddleware", "ipwhitelist", "whitelistmiddleware", "ipfilter",
+                     "ipfiltermiddleware"],
+                    "IpWhitelistMiddleware"),
+    **dict.fromkeys(["payloadvalidationmiddleware", "payloadvalidation", "badrequestmiddleware",
+                     "badrequest", "validationmiddleware", "validation", "inputvalidationmiddleware",
+                     "inputvalidation"],
+                    "PayloadValidationMiddleware"),
+    **dict.fromkeys(["correlationidmiddleware", "correlationid", "requestidmiddleware", "requestid"],
+                    "CorrelationIdMiddleware"),
+    **dict.fromkeys(["rediscachemiddleware", "rediscache", "cachemiddleware", "cache"],
+                    "RedisCacheMiddleware"),
+    **dict.fromkeys(["responseauditmiddleware", "responseaudit", "auditlogmiddleware", "auditmiddleware"],
+                    "ResponseAuditMiddleware"),
+}
 
 logger = logging.getLogger(__name__)
 
@@ -701,6 +736,21 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         """Fluent alias for add_middleware."""
         self.add_middleware(middleware)
 
+    def _lookup_middleware(self, name: str) -> Tuple[str, Optional[Any]]:
+        """The registry name and implementation a blueprint's middleware name
+        means: a name registered in code, exactly or as the core compares names,
+        or else a built-in's name or alias. (name, None) when it means none."""
+        if name in self._middleware_registry:
+            return name, self._middleware_registry[name]
+        key = _middleware_key(name)
+        for registered, impl in self._middleware_registry.items():
+            if _middleware_key(registered) == key:
+                return registered, impl
+        builtin = _BUILTIN_MIDDLEWARE_NAMES.get(key)
+        if builtin is not None:
+            return builtin, self._middleware_registry.get(builtin)
+        return name, None
+
     def _resolve_middlewares(self) -> List[Any]:
         """Collects explicitly added middlewares and resolves declared middlewares from blueprints."""
         resolved: List[Any] = list(self._middlewares)
@@ -708,9 +758,13 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
 
         for bp in self.blueprint_repo.list_all():
             for mw_cfg in bp.middlewares:
-                mw_name = mw_cfg.name
+                mw_name, factory_or_cls = self._lookup_middleware(mw_cfg.name)
+                # A `post-request` entry with an `activity` and no built-in or
+                # registered name runs that function after each response, as
+                # on the core.
+                ad_hoc = factory_or_cls is None and mw_cfg.type == "post-request" and bool(mw_cfg.activity)
                 # Check if already in resolved by matching name or instance
-                already_present = any(
+                already_present = bool(mw_name) and any(
                     getattr(m, "name", None) == mw_name or m.__class__.__name__ == mw_name
                     for m in resolved
                 )
@@ -734,8 +788,25 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                                 m.durable_store = self.durable_store
                     continue
 
-                # Look up from registry
-                factory_or_cls = self._middleware_registry.get(mw_name)
+                if ad_hoc:
+                    factory_or_cls = ResponseAuditMiddleware
+                if not factory_or_cls:
+                    logger.warning(
+                        "Middleware %r in workflow %r is neither a built-in nor registered in code; "
+                        "it is ignored. Check the spelling (see the built-in middlewares in the "
+                        "blueprint reference), or register it with register_middleware().",
+                        mw_cfg.name, bp.workflow_name,
+                    )
+                    continue
+                # `activity` and `async` beside the entry's name are its
+                # settings too (they were dropped up to 4.2.0).
+                entry_settings: Dict[str, Any] = {}
+                if mw_cfg.activity:
+                    entry_settings["activity"] = mw_cfg.activity
+                if mw_cfg.is_async is not None:
+                    entry_settings["is_async"] = mw_cfg.is_async
+                if ad_hoc and mw_cfg.name:
+                    entry_settings["name"] = mw_cfg.name
                 if factory_or_cls:
                     if isinstance(factory_or_cls, type):
                         import inspect
@@ -743,6 +814,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                             sig = inspect.signature(factory_or_cls.__init__)
                             has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
                             call_kwargs = dict(mw_cfg.config)
+                            call_kwargs.update(entry_settings)
                             call_kwargs.update({
                                 "excludes": mw_cfg.excludes,
                                 "includes": mw_cfg.includes,
@@ -789,6 +861,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                             sig = inspect.signature(factory_or_cls)
                             has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
                             call_kwargs = dict(mw_cfg.config)
+                            call_kwargs.update(entry_settings)
                             call_kwargs.update({
                                 "excludes": mw_cfg.excludes,
                                 "includes": mw_cfg.includes,

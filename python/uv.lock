@@ -133,21 +133,21 @@ wheels = [
 
 [[package]]
 name = "octopus-core"
-version = "0.4.0"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/21/e53606211d9ec3b4f193113b44a73a385784a6b70c938b0949d960b9b568/octopus_core-0.4.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:5d898f277df13708d8f4755ab82a6fa372eec9c2b410ecd5e77bbf7b36a04149", size = 11367631, upload-time = "2026-12-15T07:30:35.64Z" },
-    { url = "https://files.pythonhosted.org/packages/70/5d/bdf78658d4d8ebc7ccaed662bcf323b221f870ef292c68052c86ce1ab3c3/octopus_core-0.4.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:c45de721ee3e7ff52b79502c1e7198d9220367b6fa25622b6a4a21bd4b02b107", size = 11137031, upload-time = "2026-12-15T07:30:38.077Z" },
-    { url = "https://files.pythonhosted.org/packages/99/c2/178b141c1ec96d31f26de258d2be5d75a42de76025a3ed24b1d2a9497a03/octopus_core-0.4.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:5e988f7799b1c7c1edae770e8ac9a1f134bdb4fec518986235d7e8bdbe2af34b", size = 12316962, upload-time = "2026-12-15T07:30:41.17Z" },
-    { url = "https://files.pythonhosted.org/packages/55/50/39d805d6c7b9cdeea91bd85a5a46a1a61cd7c05a7d453060eccb67a271c4/octopus_core-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:4592bbe4305cc7dfa42accd80c11f0ae243c66cf471f0d20f4ea6a638f0137c3", size = 12140861, upload-time = "2026-12-15T07:30:44.285Z" },
-    { url = "https://files.pythonhosted.org/packages/77/06/4b0db3dada10719272f79501a3418d25265d7d19cc9f6cd75d374f487841/octopus_core-0.4.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a70a97fb8f4839f95489ee19ae44626710e779fab710429c2777430fe09b83b5", size = 12658873, upload-time = "2026-12-15T07:30:47.608Z" },
-    { url = "https://files.pythonhosted.org/packages/ef/8b/a460580a08df9ecbd06241030ebd742c9543dbba5b0572aace3ca4b5521c/octopus_core-0.4.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1cee5fb8d9ffeb0cc61e6050b9b3d9390685cf49f4edc4fb56f8c511df5b5207", size = 12992342, upload-time = "2026-12-15T07:30:51.024Z" },
-    { url = "https://files.pythonhosted.org/packages/62/d9/7df5be246ea19e514d5de48d13a036c32c274c34c74bb1eef5beb421e34c/octopus_core-0.4.0-cp310-abi3-win_amd64.whl", hash = "sha256:9fd9cfe6e70628889a4958c90e40f006c197ed575472ba45d2ece481761148f9", size = 11810155, upload-time = "2026-12-15T07:30:54.116Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/ef/4162a3b14853df204e6b65a45353fd64c3a167b95272d934c75f8db0465a/octopus_core-0.5.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:e5ef3395a21fbffdb1f39de47037eec9f90917b913ec888e7d8416804a6df8c1", size = 11383047, upload-time = "2026-12-17T14:27:00.373Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/d0/3c0f549e016b233fd3de1547495e8af30acc2900ffec02c158a0e13fce15/octopus_core-0.5.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:64c511df1510432962c3095c452b5ad50efce3024a87705c076354369ab7336c", size = 11125049, upload-time = "2026-12-17T14:27:02.638Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/e2/5b3657df15a871bf6023e844208048096c5a41a2d2883d5d5b603a0e4519/octopus_core-0.5.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d915ce16d62355f74b0a0877e690543ec2a9aae8df12e98aadd1522c50b2bca1", size = 12390257, upload-time = "2026-12-17T14:27:04.777Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/19/a5a302636907de0e65b3df19c84c7f95ab6291fa2ac4efb64ac82bca34a3/octopus_core-0.5.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:9e3f55b0c48c612375b659ab0088ade585eeb6678068e524e5e6bebee44c4c0b", size = 12163924, upload-time = "2026-12-17T14:27:07.857Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/dd/be57424486ff35059970e750da3add1ab4a3eb3fbc8edcc1b4e2bd50bf74/octopus_core-0.5.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:4138801f67e4abc1f02b9ec3b4f97fe36967fec65c37855fe4fe2c50185b839b", size = 12726033, upload-time = "2026-12-17T14:27:10.116Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/ed/5229ac11719dae4d25d58390345e7f4bfa0422c3b7d9381f53e83c8b4a3a/octopus_core-0.5.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1c8611f90b1590db6be1d18720440312580ef11a074a13a88573ecaa8106c7d7", size = 13008896, upload-time = "2026-12-17T14:27:12.46Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/d9/2cb67d29748f9cf7d024b8131f729091c2a6dc93d1c836747ac5db5d0bb4/octopus_core-0.5.0-cp310-abi3-win_amd64.whl", hash = "sha256:3f4cace630a0f3e3595efb3cab12fbae21eb75e6eb2773a2ff9bdc4bf27f31d1", size = 11792503, upload-time = "2026-12-17T14:27:15.214Z" },
 ]
 
 [[package]]
 name = "octopus-live-wire"
-version = "4.1.0"
+version = "4.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
@@ -173,8 +173,8 @@ dev = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.110.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
-    { name = "octopus-core", marker = "(platform_machine in 'x86_64 arm64' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = "==0.4.0" },
-    { name = "octopus-core", marker = "extra == 'core'", specifier = "==0.4.0" },
+    { name = "octopus-core", marker = "(platform_machine in 'x86_64 arm64' and sys_platform == 'darwin') or (platform_machine in 'x86_64 aarch64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32')", specifier = "==0.5.0" },
+    { name = "octopus-core", marker = "extra == 'core'", specifier = "==0.5.0" },
     { name = "opentelemetry-api", specifier = "<1.46" },
     { name = "pydantic", specifier = ">=2.6.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },

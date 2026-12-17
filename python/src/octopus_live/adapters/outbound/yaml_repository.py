@@ -86,7 +86,8 @@ class YamlBlueprintRepository(IBlueprintRepository):
                 name = m.get("name") or (raw_type if raw_type not in ("pre-request", "post-request") else "") or m.get("class") or ""
                 mw_type = raw_type if raw_type in ("pre-request", "post-request") else "pre-request"
                 activity = m.get("activity")
-                is_async = bool(m.get("async", m.get("is_async", False)))
+                raw_async = m.get("async", m.get("is_async"))
+                is_async = None if raw_async is None else bool(raw_async)
                 excludes = m.get("excludes") or m.get("exclude") or m.get("exclude_routes") or []
                 includes = m.get("includes") or m.get("include") or m.get("include_routes") or []
                 raw_exceptions = m.get("exceptions") or m.get("exception_handlers") or m.get("exception_mappings") or []

@@ -710,7 +710,7 @@ middlewares:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | — | A [built-in middleware](#built-in-middlewares), or one you register in code under this name. An unknown name is ignored, so check the spelling. |
+| `name` | — | A [built-in middleware](#built-in-middlewares), or one you register in code under this name. An unknown name is ignored, so check the spelling; the Python SDK logs a warning naming it (from `octopus-live-wire` 4.2.1). |
 | `type` | `pre-request` | `pre-request` runs before the steps. `post-request` with an `activity`, and no built-in `name`, runs that function after each response. |
 | `activity` | — | For `post-request` and `ResponseAuditMiddleware`: the function to run. |
 | `async` | false | Run that function in the background. Alias: `is_async`. |
@@ -732,6 +732,13 @@ register the middleware in code.
 
 Names are case-insensitive, and `_` and `-` are ignored, so
 `rate_limit`, `RateLimit` and `RateLimitMiddleware` are the same middleware.
+A name registered in code wins over a built-in's.
+
+The Python SDK takes these names from `octopus-live-wire` 4.2.1. Up to 4.2.0
+it took only the exact names in its own registry (each row's first name and a
+few others), dropped any other name without a word, and ignored `activity`
+and `async` beside the name, so `ResponseAuditMiddleware` always ran
+`RecordResponseAuditLog`. Putting them under `config:` worked.
 
 | Name (aliases) | Settings (default) |
 |---|---|
@@ -743,7 +750,7 @@ Names are case-insensitive, and `_` and `-` are ignored, so
 | `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). |
 | `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`). |
 | `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
-| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. |
+| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets `job_id`, `route`, `method`, `status_code`, `duration_ms`, `user_id` and `customer_tier`. In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
 
 ## Masking
 

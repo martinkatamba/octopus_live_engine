@@ -94,7 +94,7 @@ class VisualizerHtmlRenderer:
                     "name": mw.name,
                     "type": mw.type,
                     "activity": mw.activity,
-                    "is_async": mw.is_async,
+                    "is_async": bool(mw.is_async),
                     "excludes": mw.excludes,
                     "includes": mw.includes,
                     "config": mw.config,

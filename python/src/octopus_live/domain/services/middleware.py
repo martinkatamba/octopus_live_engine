@@ -1221,8 +1221,8 @@ class ResponseAuditMiddleware(LiveMiddleware):
         app: Optional[ASGIApp] = None,
         excludes: Optional[List[str]] = None,
         includes: Optional[List[str]] = None,
-        activity: Optional[str] = "RecordResponseAuditLog",
-        is_async: bool = True,
+        activity: Optional[str] = None,
+        is_async: Optional[bool] = None,
         activity_executor: Optional[Any] = None,
         temporal_replicator: Optional[Any] = None,
         name: Optional[str] = "ResponseAuditMiddleware",
@@ -1237,8 +1237,12 @@ class ResponseAuditMiddleware(LiveMiddleware):
             name=name,
             **config
         )
-        self.activity_name = activity or config.get("activity", "RecordResponseAuditLog")
-        self.is_async = is_async if is_async is not None else config.get("async", True)
+        # Given as arguments (from beside the YAML entry's `name`) or in
+        # `config`; up to 4.2.0 the defaults hid the `config` ones.
+        self.activity_name = activity or config.get("activity") or "RecordResponseAuditLog"
+        if is_async is None:
+            is_async = config.get("async", config.get("is_async", True))
+        self.is_async = bool(is_async)
 
     def core_config(self) -> Optional[Dict[str, Any]]:
         if self._overrides(ResponseAuditMiddleware, "process"):

@@ -109,7 +109,8 @@ class MiddlewareConfig:
     name: str
     type: str = "pre-request"
     activity: Optional[str] = None
-    is_async: bool = False
+    # None when the blueprint doesn't say, so the middleware's own default holds.
+    is_async: Optional[bool] = None
     excludes: List[str] = dc_field(default_factory=list)
     includes: List[str] = dc_field(default_factory=list)
     exceptions: List[MiddlewareExceptionConfig] = dc_field(default_factory=list)
