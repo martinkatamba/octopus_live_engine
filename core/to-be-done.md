@@ -1635,7 +1635,8 @@ Done so far is in done.md.
       release, outside the repo with an empty module cache: hello_world, on
       v1.3.0 from the proxy, answers its three README requests (200, 200,
       `{}` with a 400) and serves the visualizer.
-- [ ] Release `go/v1.3.1` (prepared 2026-12-17). Since `go/v1.3.0`, `go/`
+- [x] Release `go/v1.3.1` (prepared 2026-12-17; the Go proxy lists it,
+      checked 2026-12-17). Since `go/v1.3.0`, `go/`
       changed only in #130:
       - Security (D27): `?raw=1`, on `/execute` and declared routes, leaves
         `_injected_*`, `_auth_claims` and the injected values out of its
@@ -1782,8 +1783,9 @@ Done so far is in done.md.
       outside the repo: hello_world, on 2.0.0 from crates.io (which builds
       core 0.4.0 from crates.io too), answers its three README requests
       (200, 200, `{}` with a 400) and serves the visualizer.
-- [ ] Publish `octopus-live-core` 0.5.0, `octopus-live-ffi` 0.5.0 and
-      `octopus_live_engine` 2.1.0 (prepared 2026-12-17). Since 0.4.0 and
+- [x] Publish `octopus-live-core` 0.5.0, `octopus-live-ffi` 0.5.0 and
+      `octopus_live_engine` 2.1.0 (prepared 2026-12-17; crates.io has all
+      three, checked 2026-12-17). Since 0.4.0 and
       2.0.0, `core/crates/` and `rust/` changed in #130, #131 and #133:
       - Core 0.5.0:
         - #130, security (D27): a declared route's `?raw=1` answer
@@ -1811,6 +1813,35 @@ Done so far is in done.md.
         changes only from their next releases on core 0.5.0. The wheel's
         own `octopus_core.fastapi` answers through `call_route`, so it also
         gets the D27 fix then. The Python SDK pins `octopus-core==0.4.0`.
+      Lockfiles change only in their version lines.
+
+      By hand, on `main` after the merge, each needing the one before it on
+      crates.io:
+      ```sh
+      cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+      cd ../rust && cargo publish
+      ```
+- [ ] Publish `octopus-live-core` 0.5.1, `octopus-live-ffi` 0.5.1 and
+      `octopus_live_engine` 2.1.1 (prepared 2026-12-17). Since 0.5.0 and
+      2.1.0, `core/crates/` and `rust/` changed only in #137:
+      - Core 0.5.1, D4 with `compensation_mode: async`: each background
+        compensation's outcome is recorded in the stored job when it
+        finishes. Its `<step>.compensation` trace goes from `DISPATCHED` to
+        `COMPENSATED` with its output, or `FAILED` with the error, and the
+        output is merged into the stored job's data, masked; the state a
+        request returns is unchanged. The `DISPATCHED` trace's `started_at`
+        is taken before dispatching, and the diagram's new
+        `compensation_async` lets the inspector say it ran in the
+        background. A patch: no API change.
+      - ffi 0.5.1: the same version as the core (one workspace version), on
+        core 0.5.1. No change of its own; the C contract stays version 1.
+      - Rust SDK 2.1.1: requires core 0.5.1, so its users get the fix. No
+        change of its own. The README's "Upgrading to 2.1.1" says what
+        changed.
+      - Not in this release: the Python wheel (`octopus-core` 0.5.0) and
+        .NET 3.1.0 carry core 0.5.0, so Python and .NET users get the fix
+        only from their next releases on core 0.5.1. Go, Java and the
+        Python engine don't record async compensations yet (D4).
       Lockfiles change only in their version lines.
 
       By hand, on `main` after the merge, each needing the one before it on
