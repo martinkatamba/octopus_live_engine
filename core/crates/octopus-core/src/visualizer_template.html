@@ -1939,7 +1939,25 @@
             // Compensation
             if (data.compensation) {
                 document.getElementById('insp-comp-field').style.display = 'flex';
-                document.getElementById('insp-comp-status').innerHTML = '<span style="color:#fb923c; font-weight:600;">↩️ Rollback: ' + escapeHtml(data.compensation) + '()</span>';
+                // What became of it in this job, from its trace (<step>.compensation).
+                let compOutcome = '';
+                const cs = data.compensation_status;
+                if (cs === 'COMPENSATED') {
+                    const ms = (typeof data.compensation_duration_ms === 'number') ? ' (' + data.compensation_duration_ms.toFixed(2) + ' ms)' : '';
+                    compOutcome = '<div style="color:#4ade80; font-weight:600; margin-top:4px;">✓ Ran in this job' + ms + '</div>';
+                    if (data.compensation_output && Object.keys(data.compensation_output).length) {
+                        compOutcome += '<pre style="margin:4px 0 0; font-size:11px; white-space:pre-wrap;">' + escapeHtml(JSON.stringify(data.compensation_output, null, 2)) + '</pre>';
+                    }
+                } else if (cs === 'FAILED') {
+                    compOutcome = '<div style="color:#f87171; font-weight:600; margin-top:4px;">✗ Ran and failed: ' + escapeHtml(data.compensation_error || '') + '</div>';
+                } else if (cs === 'SKIPPED') {
+                    compOutcome = '<div style="color:#fbbf24; font-weight:600; margin-top:4px;">⚠ Not run: ' + escapeHtml(data.compensation_error || '') + '</div>';
+                } else if (cs === 'DISPATCHED') {
+                    compOutcome = '<div style="color:#38bdf8; font-weight:600; margin-top:4px;">⚡ Handed off to run in the background (compensation_mode: async)</div>';
+                } else if (data.executed) {
+                    compOutcome = '<div style="color:var(--text-muted); margin-top:4px;">Not run in this job</div>';
+                }
+                document.getElementById('insp-comp-status').innerHTML = '<span style="color:#fb923c; font-weight:600;">↩️ Rollback: ' + escapeHtml(data.compensation) + '()</span>' + compOutcome;
             } else {
                 document.getElementById('insp-comp-field').style.display = 'none';
             }
@@ -2323,11 +2341,24 @@
                     return;
                 }
 
-                // Count executed compensations
-                const rolledBackNodes = (data.nodes || []).filter(n => n.data && (n.data.status === 'ROLLED_BACK' || (n.data.type === 'compensation' && n.data.executed)));
+                // Count the compensations that ran, from their traces; a
+                // rolled-back job may have run none (after a pivot, say).
+                const compOf = st => (data.nodes || []).filter(n => n.data && n.data.compensation_status === st).length;
+                const compRan = compOf('COMPENSATED'), compFailed = compOf('FAILED'), compDispatched = compOf('DISPATCHED');
+                const rolledBackNodes = (data.nodes || []).filter(n => n.data && n.data.status === 'ROLLED_BACK');
+                const compPill = (bg, fg, border, text) => '<span style="background: ' + bg + '; color: ' + fg + '; border: 1px solid ' + border + '; padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 8px; font-size: 11px; letter-spacing: 0.5px;">' + text + '</span>';
                 let compBadge = '';
-                if (rolledBackNodes.length > 0) {
-                    compBadge = '<span style="background: rgba(234, 88, 12, 0.25); color: #fdba74; border: 1px solid #ea580c; padding: 2px 8px; border-radius: 4px; font-weight: 700; margin-left: 8px; font-size: 11px; letter-spacing: 0.5px;">↩️ ' + rolledBackNodes.length + ' SAGA COMPENSATED</span>';
+                if (compRan > 0) {
+                    compBadge += compPill('rgba(234, 88, 12, 0.25)', '#fdba74', '#ea580c', '↩️ ' + compRan + ' SAGA COMPENSATED');
+                }
+                if (compFailed > 0) {
+                    compBadge += compPill('rgba(239, 68, 68, 0.2)', '#fca5a5', '#ef4444', '✗ ' + compFailed + ' COMPENSATION FAILED');
+                }
+                if (compDispatched > 0) {
+                    compBadge += compPill('rgba(56, 189, 248, 0.15)', '#7dd3fc', '#38bdf8', '⚡ ' + compDispatched + ' COMPENSATION DISPATCHED');
+                }
+                if (!compBadge && status === 'ROLLED_BACK') {
+                    compBadge = compPill('rgba(100, 116, 139, 0.2)', '#cbd5e1', '#64748b', 'NO COMPENSATION RAN');
                 }
 
                 let icon = '✨';

@@ -1680,6 +1680,44 @@ through the Python SDK.
 - [x] A rollback a step triggers on purpose ignores `compensation_mode:
       async`'s dispatcher (2026-11-29, see done.md): both rollbacks now go
       through the dispatcher.
+- [x] A compensation that runs leaves no trace, and the visualizer
+      can't tell whether it ran (found 2026-12-17, on a tutorial's
+      checkout: a declarative `compensate` after a pivot rolled the job
+      back with nothing to undo, yet the banner said "1 SAGA COMPENSATED",
+      counting the red end node, and the inspector's "Rollback:
+      RefundPayment()" only repeats the blueprint). The only evidence was
+      the compensation's output merged into the job data. Fixed (prepared
+      2026-12-17):
+      - The core records a trace for each compensation, in the order they
+        ran, as `<step>.compensation` (as a pivot's is `<step>.pivot`),
+        with the compensation as its activity: `COMPENSATED` with its
+        output, `FAILED` with the error, `SKIPPED` when no activity has
+        that name, or `DISPATCHED` under `compensation_mode: async`. All
+        three places that compensate do it (a failed step, `compensate`,
+        and a job that can't be suspended).
+        `SagaManager::run_compensations_traced` is new;
+        `run_compensations` keeps its signature.
+      - The diagram gives each step with a `compensation` its
+        `compensation_status`, `compensation_output` (masked) and
+        `compensation_error`. The inspector says whether it ran ("Ran in
+        this job", "Ran and failed", "Not run in this job"), and the
+        banner counts the compensations that ran, failed or were
+        dispatched, or says "NO COMPENSATION RAN" for a rolled-back job
+        that undid nothing.
+      - `docs/blueprint-reference.md` describes the traces, and that a step
+        with `compensate: true` rolls back every time, without running its
+        activity.
+      - Tests (`engine.rs`): a failed step's compensations (one works, one
+        fails) are traced, stored and shown in the diagram; a pivot leaves
+        none; the async mode traces them as dispatched. Conformance stays
+        41/41 on the core and Rust (no case counts a rolled-back job's
+        traces); the .NET tests pass on it.
+      - Go, Java and the Python engine still don't trace compensations.
+        For them to follow, the trace's shape (step ID and statuses) wants
+        a decision; until then only the core's SDKs show it.
+      Ships with the core's next release, and with the Rust, Python and
+      .NET releases on it. Rolled-back jobs gain traces and the saga
+      manager a method, so that release is better a minor than a patch.
 - [x] A job a `settle` step ended reaches no end in the visualizer
       (prepared 2026-12-17). Found on the tutorial's checkout (episode 5):
       `step_finish_zero_order` settled a zero-total order, the job was

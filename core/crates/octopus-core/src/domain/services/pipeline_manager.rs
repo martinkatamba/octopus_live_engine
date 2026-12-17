@@ -16,7 +16,7 @@ use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::idempotency_manager::IdempotencyManager;
 use crate::domain::services::masking_service::{copy_map_recursive, mask_payload};
 use crate::domain::services::middleware::OctopusMiddlewareError;
-use crate::domain::services::saga_manager::{SagaAction, SagaManager};
+use crate::domain::services::saga_manager::{compensation_trace_id, SagaAction, SagaManager};
 use crate::json::{Value, ValueMap};
 use crate::vmap;
 
@@ -235,12 +235,7 @@ impl PipelineManager {
                 state.error = Some(reason.clone());
                 state.status = ExecutionStatus::RolledBack;
 
-                if bp.compensation_mode == "async" {
-                    self.dispatch_compensations(&saga_actions, &job_id);
-                } else {
-                    let (output, _) = self.saga_manager.run_compensations(&saga_actions);
-                    state.data.extend(output);
-                }
+                self.compensate(bp, &mut state, &saga_actions);
 
                 let now = now_utc();
                 state.finished_at = Some(now);
@@ -502,13 +497,7 @@ impl PipelineManager {
                         }
 
                         if !saga_actions.is_empty() {
-                            if bp.compensation_mode == "async" {
-                                self.dispatch_compensations(&saga_actions, &job_id);
-                            } else {
-                                let (output, _) =
-                                    self.saga_manager.run_compensations(&saga_actions);
-                                state.data.extend(output);
-                            }
+                            self.compensate(bp, &mut state, &saga_actions);
                             state.status = ExecutionStatus::RolledBack;
                         } else {
                             state.status = ExecutionStatus::Failed;
@@ -615,6 +604,42 @@ impl PipelineManager {
         });
 
         (state, None)
+    }
+
+    /// Runs a job's compensations, newest first, and records a trace for
+    /// each under `<step>.compensation`. In the sync mode their outputs are
+    /// merged into the job data and each trace says how it went
+    /// (`COMPENSATED`, `FAILED` or `SKIPPED`); under `compensation_mode:
+    /// async` they are handed off, and each trace says `DISPATCHED`.
+    fn compensate(
+        &self,
+        bp: &WorkflowBlueprint,
+        state: &mut ExecutionState,
+        saga_actions: &[SagaAction],
+    ) {
+        if bp.compensation_mode == "async" {
+            self.dispatch_compensations(saga_actions, &state.job_id);
+            let now = now_utc();
+            for action in saga_actions.iter().rev() {
+                if action.compensation.is_empty() {
+                    continue;
+                }
+                state.traces.push(StepExecutionTrace {
+                    step_id: compensation_trace_id(&action.step_id),
+                    activity_name: action.compensation.clone(),
+                    status: "DISPATCHED".to_string(),
+                    is_async: true,
+                    input_payload: action.payload.clone(),
+                    started_at: now.clone(),
+                    finished_at: now.clone(),
+                    ..Default::default()
+                });
+            }
+        } else {
+            let (output, _, traces) = self.saga_manager.run_compensations_traced(saga_actions);
+            state.data.extend(output);
+            state.traces.extend(traces);
+        }
     }
 
     /// Runs a job's compensations under `compensation_mode: async`, for a
@@ -960,8 +985,9 @@ impl PipelineManager {
         state.error_code = Some(code);
         state.status = ExecutionStatus::Failed;
         if !saga.is_empty() {
-            let (output, _) = self.saga_manager.run_compensations(saga);
+            let (output, _, traces) = self.saga_manager.run_compensations_traced(saga);
             state.data.extend(output);
+            state.traces.extend(traces);
             state.status = ExecutionStatus::RolledBack;
         }
         let now = now_utc();

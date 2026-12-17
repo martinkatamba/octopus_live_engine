@@ -268,7 +268,9 @@ A step can combine several keys. The engine checks them in this order:
 9. [`jump_to` / `jump_to_step_index`](#ending-early-and-jumping).
 
 So a step with `settle: true` and an `activity` ends the job without running
-the activity.
+the activity, and so does one with `compensate: true`: it rolls back every
+time. To undo the earlier steps only when an activity fails, leave
+`compensate` off; a failed step already starts the compensations.
 
 ### Activities and data
 
@@ -483,6 +485,16 @@ partway cleans up after itself (D10). A compensation's output is merged into
 the job's data, so the final state shows what was undone (D4).
 [`compensation_mode`](#top-level) decides whether compensations run inline or
 in the background.
+
+On the core (Rust, and the Python and .NET SDKs), each compensation leaves a
+trace in the job, after the step traces and in the order they ran, with the
+step ID of the step it undoes followed by `.compensation` (`step_charge.compensation`)
+and the compensation as its activity. Its status is `COMPENSATED` (with its
+output), `FAILED` (with the error), `SKIPPED` (no activity has that name) or,
+under `compensation_mode: async`, `DISPATCHED`. A rolled-back job with no such
+trace undid nothing, as after a pivot. The visualizer's step inspector shows
+what became of the step's compensation, and the banner counts the ones that
+ran.
 
 ### Ending early and jumping
 
