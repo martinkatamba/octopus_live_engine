@@ -294,7 +294,7 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             - [x] .NET 3.0.0's `?raw=1` answer still carries them, in the
               step traces' `input_payload` (the injected values and the
               token's claims); its data and the plain answer don't. Found
-              2026-12-15 against the published package. Fixed (#128, 3.0.1):
+              2026-12-15 against the published package. Fixed (#128, in 3.1.0):
               `PublicTraces` leaves them out of each trace's input and
               output, as Java's `publicTraces` does. Python's raw view
               leaves trace inputs out.
@@ -1167,8 +1167,11 @@ Done so far is in done.md.
         package's own library (200, 200, and `{}` with a 400; the
         visualizer answers). The package carries the library for all five
         platforms. A program against the package found that `?raw=1` still
-        carried the injected values in its traces; 3.0.1 fixes it.
-  - [ ] Publish 3.0.1 (prepared 2026-12-16): D27 in `?raw=1`. The raw
+        carried the injected values in its traces; 3.1.0 fixes it.
+  - [x] Publish 3.0.1 (prepared 2026-12-16; not published, folded into
+        3.1.0 on 2026-12-17: `ffi` builds the library from `main`, which
+        had core 0.5.0 by then, so a 3.0.1 from `main` would not have been
+        the patch its notes describe): D27 in `?raw=1`. The raw
         answer of `/execute` and of a declared route returned the job's
         traces as they were, so each step's `input_payload` carried the
         injected values and `_auth_claims` (the token's claims), though its
@@ -1181,8 +1184,24 @@ Done so far is in done.md.
         - A patch: no API change. The core library is unchanged.
         - The same gap was in Go's and the Rust SDK's `?raw=1`, and in the
           core's `run_declared_route` (Rust's declared routes), fixed under
-          D27 for core 0.4.1, Rust 2.0.1 and Go v1.3.1; Python's raw view
+          D27 for core 0.5.0, Rust 2.1.0 and Go v1.3.1; Python's raw view
           returns trace outputs only, and Java is fixed in 4.0.1.
+  - [ ] Publish 3.1.0 (prepared 2026-12-17), on core 0.5.0:
+        - The 3.0.1 fix above (D27 in `?raw=1`), never published on its
+          own.
+        - Core 0.5.0's library (#134): a trace per compensation,
+          `<step>.compensation` (`COMPENSATED`, `FAILED`, `SKIPPED` or
+          `DISPATCHED`), and the visualizer page with the compensation
+          outcome, the settle end and the jobs list's State and HTTP
+          columns. .NET serves the core's page (`octopus_visualizer_page`),
+          and its trace status is a string, so it needs no code change.
+        - `TestDotnetLiveEngineSagaCompensation` also checks the stored
+          job's `reserve.compensation` trace (`COMPENSATED`, with
+          `ReleaseFunds`' output). 68 tests pass and conformance is 41/41,
+          on a library built from `main` (core 0.5.0).
+        - A minor: rolled-back jobs gain traces; no API change. The
+          README's "Upgrading to 3.1.0" covers both. PackageCheck's usage
+          note says 3.1.0.
 
         By hand, after merging: run `ffi` on `main` with `publish`, then
         approve the `nuget` deployment.

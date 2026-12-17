@@ -108,7 +108,8 @@ only, unless `EngineOptions` says otherwise.
 The workflows run on the OCTOPUS core, a Rust library shared with the other
 SDKs. The package carries it for linux-x64, linux-arm64, osx-x64, osx-arm64 and
 win-x64; on any other platform, point `OCTOPUS_CORE_LIB` at a build of
-`core/crates/octopus-ffi` (0.4.0 or later for 3.0.0), or
+`core/crates/octopus-ffi` (0.5.0, as 3.1.0 carries; 3.0.0 and later need at
+least 0.4.0), or
 `new OctopusLiveEngine()` throws.
 
 ## Stores
@@ -122,12 +123,27 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
-## Upgrading to 3.0.1
+## Upgrading to 3.1.0
 
-A security fix (decision D27): the `?raw=1` answer of `/execute` and of a
-declared route leaves `_injected_*` and `_auth_claims` out of its steps'
-traces too. In 3.0.0 its `data` left them out, but each step's
-`input_payload` still had them, the token's claims included. No API change.
+3.1.0 carries core 0.5.0's library. No API change. (3.0.1 was never
+published; its fix is here.)
+
+- **A security fix** (decision D27): the `?raw=1` answer of `/execute` and of
+  a declared route leaves `_injected_*` and `_auth_claims` out of its steps'
+  traces too. In 3.0.0 its `data` left them out, but each step's
+  `input_payload` still had them, the token's claims included.
+- **Each compensation leaves a trace**, `<step>.compensation`, in the order
+  they ran, with the status `COMPENSATED`, `FAILED`, `SKIPPED` or
+  `DISPATCHED`. A rolled-back job's traces include them, so code that counts
+  a job's traces sees more.
+- **The visualizer:**
+  - The step inspector says whether a step's compensation ran in the job,
+    and the banner counts the compensations that ran, or says "NO
+    COMPENSATION RAN".
+  - A `settle` step ends at an end node of its own, labelled with the
+    route's code, instead of leading on to the next step.
+  - The jobs list shows a job's state and its HTTP code in separate
+    columns, with a filter for each.
 
 ## Upgrading to 3.0.0
 

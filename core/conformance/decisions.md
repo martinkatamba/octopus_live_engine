@@ -53,7 +53,7 @@ from 2026-12-13, by its own tests: Java from 4.0.0, and the core (so Rust,
 releases. On D28 every engine conforms from 2026-12-15, by its own tests:
 Go, Rust and Java already did, and Python (4.0.0) and .NET from their next
 releases. On D27 every engine conforms from 2026-12-16, by its own tests:
-Java from 4.0.1, .NET from 3.0.1, and the core (`?raw=1` on a declared
+Java from 4.0.1, .NET from 3.1.0, and the core (`?raw=1` on a declared
 route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
 D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
