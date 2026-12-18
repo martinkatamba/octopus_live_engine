@@ -32,6 +32,8 @@ older blueprints; write the main name.
 - [Error mapping (`exceptions:`)](#error-mapping-exceptions)
 - [Global error handler](#global-error-handler)
 - [Middlewares](#middlewares)
+  - [Built-in middlewares](#built-in-middlewares)
+  - [Who called, and how](#who-called-and-how)
 - [Masking](#masking)
 - [Persistence](#persistence)
 - [Refused keys](#refused-keys)
@@ -205,6 +207,7 @@ metadata:
 | `api` | list | — | The workflow's HTTP routes. See [Routes](#routes-api). |
 | `steps` | list | — | Steps for the built-in `/execute` and `/initiate` routes. A workflow with only `api:` routes can leave this out. See [Steps](#steps). |
 | `middlewares` | list | — | See [Middlewares](#middlewares). |
+| `auth` | string | `all` | How the auth middlewares that cover a path combine: `all` (each must pass) or `any` (one valid credential is enough, and the engine requires a caller). See [Who called, and how](#who-called-and-how). |
 | `masking`, `telemetry`, `redaction` | map | — | See [Masking](#masking). |
 | `error_handling`, `global_exception_handler` | map | — | See [Global error handler](#global-error-handler). |
 | `persistence` | map | — | See [Persistence](#persistence). |
@@ -799,15 +802,142 @@ blueprints name differently once.
 
 | Name (aliases) | Settings (default) |
 |---|---|
-| `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. |
-| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `valid_keys` or `api_keys`: the accepted keys. With none, it refuses every request. `header_name` (`X-API-Key`). |
+| `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. Records the caller: `auth: jwt`, `user_id` (the `user_id` claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`). `allow_anonymous` (false): let a request without a token on. |
+| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key. With none, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key` and `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list). `allow_anonymous` (false): let a request without a key on. |
 | `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the token's `roles` or `role` claim, or else from the `roles_header` header (`X-User-Roles`, comma-separated). |
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
 | `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
 | `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). |
 | `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`). |
 | `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
-| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets `job_id`, `route`, `method`, `status_code`, `duration_ms`, `user_id` and `customer_tier`. In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
+| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets the fields `fields` lists, or by default `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and `user_id`; see [Who called, and how](#who-called-and-how). In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
+
+### Who called, and how
+
+The auth middlewares record who called (decision D30), and the response
+audit and the activities can read it. From core 0.7.0 and every SDK's
+release with it: Python 6.0.0, .NET 5.0.0, Rust 4.0.0, Java 6.0.0 and
+`go/v1.5.0`.
+
+| Field | Meaning |
+|---|---|
+| `auth` | How the caller authenticated: `jwt`, `api_key`, or what a middleware registered in code records. Null when nobody did. |
+| `client_id` | The application that called: an API key's name, or a token's `client_id` claim (else `azp`). |
+| `user_id` | The person who called: a token's `user_id` claim (else `sub`). An API key never sets it. |
+
+**Name your API keys**, so the audit says which caller it was:
+
+```yaml
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    config:
+      api_keys:                    # a name for each key
+        checkout-web: "k-7f3a9c"
+        partner-acme: "k-91be42"
+```
+
+A list of keys keeps working; a caller with a listed key gets `key:` and
+the first 8 hex digits of the key's SHA-256 as its `client_id`, enough to
+tell keys apart and see which to rotate. The key itself never reaches the
+audit, the job or a log. Keys are compared in constant time.
+
+**`fields`** on the audit says what its activity gets, and nothing else:
+
+```yaml
+  - name: ResponseAuditMiddleware
+    activity: WriteAuditLog
+    config:
+      fields:
+        - job_id
+        - route
+        - status_code
+        - auth
+        - client_id
+        - user_id
+        - claim:tenant_id          # a claim of the caller's token
+        - header:X-Request-ID      # a request header
+        - query:channel            # a query parameter's first value
+```
+
+A field is a name (`job_id`, `route`, `method`, `status_code`,
+`duration_ms`, `client_ip`, `auth`, `client_id` or `user_id`), or
+`claim:<name>`, `header:<name>` (matched case-insensitively) or
+`query:<name>`. It arrives under the part after its prefix
+(`claim:tenant_id` as `tenant_id`), and is null when the request has no
+value for it, so the payload's shape never changes. `job_id` is the job the
+request ran. Without `fields` the activity gets the default set: `job_id`,
+`route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and
+`user_id`. Job data can't be listed: a step that needs the order belongs in
+the workflow.
+
+**Activities** get the caller as `_injected_auth` and `_injected_client_id`,
+like other injected values, and never under the bare names, so a
+`client_id` the request sends is left alone. `/execute` and `?raw=1` never
+show them.
+
+**Either credential.** With `auth: any` at the top of the blueprint, one
+valid credential among the auth middlewares covering a path is enough:
+
+```yaml
+auth: any
+
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    includes: [/api/v1/checkout/*, /api/v1/account/*]
+    excludes: [/api/v1/checkout/quote]
+    config: {jwt_secret: "change-me"}
+  - name: ApiKeyAuthMiddleware
+    includes: [/api/v1/checkout/*, /api/v1/partner/*]
+    config: {api_keys: {partner-acme: "k-91be42"}}
+```
+
+| Path | Covered by | No credentials | Accepted |
+|---|---|---|---|
+| `/api/v1/checkout/orders` | JWT and API key | 401 | either |
+| `/api/v1/checkout/quote` | API key (the JWT middleware excludes it) | 401 | an API key |
+| `/api/v1/account/me` | JWT | 401 | a JWT |
+| `/api/v1/catalog` | none | 200 | anyone |
+| `/health` | none (never checked) | 200 | anyone |
+
+- Each middleware's `includes` and `excludes` decide what it covers, as
+  they always have; there's no second list.
+- Under `any`, an auth middleware whose credential is missing lets the
+  request on. A credential that is present but wrong (a bad signature, an
+  expired token, an unknown key) is still refused.
+- After the last auth middleware, the engine checks that someone
+  authenticated: on a path an auth middleware covers, a request with no
+  caller gets 401 `UserNotAuthenticated`, naming what the path accepts
+  ("Authentication required: send an Authorization bearer token or an
+  X-API-Key header"). A request with two credentials gets 400
+  `BadRequestException`, as ambiguous. Both follow the auth middlewares'
+  `exceptions`.
+- With `all`, the default, every auth middleware covering a path must pass,
+  as before.
+- `allow_anonymous: true` on an auth middleware lets a request without its
+  credential through on its paths. Where every auth middleware covering a
+  path allows it, nothing is required there, and the audit shows
+  `auth: null`.
+- `RoleAuthorizationMiddleware` reads roles from the token, so a caller with
+  an API key has none.
+
+**A middleware registered in code** counts as auth when it's registered as
+auth, with what a caller sends it (for the 401's message). It records the
+caller it accepts under `auth` (and `client_id` or `user_id`), and lets a
+request without its credential on:
+
+| SDK | Register | Record the caller |
+|---|---|---|
+| Python | `engine.register_middleware("SessionAuth", SessionAuth, auth=True, credential="a session cookie")` | `request.state.auth = "session"` |
+| .NET | `engine.RegisterCustomMiddleware("SessionAuth", factory, auth: true, credential: "a session cookie")` | `context.Items["auth"] = "session"` |
+| Rust | `engine.register_custom_auth_middleware("SessionAuth", "a session cookie", factory)` | `c.set("auth", Value::String("session".into()))` |
+| Go | `engine.RegisterCustomAuthMiddleware("SessionAuth", "a session cookie", factory)` | `c.Set("auth", "session")` |
+| Java | `engine.addAuthMiddleware(new SessionAuth(), "a session cookie")` | `ctx.setAuth("session")` |
+
+**Upgrading.** The audit no longer sends `customer_tier`: list
+`claim:customer_tier` in `fields` to get it back. Java's audit no longer
+sends `auth_claims`, `response_data`, `workflow_name` or `status`. The
+Python engine's (without the core) no longer sends a `timestamp`, nor
+`client_ip` unless `fields` lists it.
 
 ## Masking
 
@@ -903,11 +1033,19 @@ ignored:
 | `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
+| `auth` (top) other than `all` or `any` | `all` or `any`. |
+| An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
+| An audit field that is unknown, arrives under the same name as another, or names a credential header (`Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own headers) | A name from the list, `claim:`, `header:` or `query:`; each arriving once. An audit never records a credential. |
 
 The last three (decision D29) are refused from core 0.6.0 and every SDK's
 release with it: Python 5.0.0, .NET 4.0.0, Rust 3.0.0, Java 5.0.0 and
 `go/v1.4.0`. Before that a settle step's condition and branches were
 ignored, as the step settled first.
+
+The `auth`, API key and audit field checks (decision D30) are made from
+core 0.7.0 and every SDK's release with it: Python 6.0.0, .NET 5.0.0,
+Rust 4.0.0, Java 6.0.0 and `go/v1.5.0`. Before that `auth` and `fields`
+were ignored, and API keys could only be given as a list.
 
 The Python SDK refuses `allowed_initiator_roles` (and its alias
 `allowed_roles`) from `octopus-live-wire` 2.0.0. Before that it accepted the
@@ -941,6 +1079,9 @@ with these differences:
 - A background step without `input` gets a masked field deeper in the data
   masked from `go/v1.3.0` (D25); up to `go/v1.2.0` only the top-level masked
   fields were left out.
+- `BearerAuthAndClaimsMiddleware` honours `includes` and `token_header` from
+  `go/v1.5.0`; up to `go/v1.4.0` it checked every path not excluded, in the
+  `Authorization` header.
 
 **Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
 2.2.0 failed 11), but reads fewer keys. It ignores:
@@ -958,6 +1099,12 @@ Also:
   that has steps from 4.0.0 (D18); up to 3.0.0 it drew the top-level steps.
 - A compensation's output is merged into the job data from 4.0.0 (D4), with
   `compensation_mode: sync`. Up to 3.0.0 it was dropped.
+- `RedisCacheMiddleware` reads the query string from 6.0.0, so its `query`
+  and `query:<name>` key strategies and `?no_cache` work. Up to 5.0.0 a
+  request's query parameters never reached the middlewares.
+- The response audit doesn't run for a request a middleware refused (nor in
+  .NET); in the other SDKs it does, when it's listed before the middleware
+  that refused.
 - An `exceptions` entry matches an error's base classes from 4.0.0 (D14).
   Up to 3.0.0 only its own class name and its message.
 - An async step's outcome, `ASYNC_COMPLETED` or `ASYNC_FAILED`, is recorded

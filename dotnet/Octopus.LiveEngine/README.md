@@ -108,7 +108,7 @@ only, unless `EngineOptions` says otherwise.
 The workflows run on the OCTOPUS core, a Rust library shared with the other
 SDKs. The package carries it for linux-x64, linux-arm64, osx-x64, osx-arm64 and
 win-x64; on any other platform, point `OCTOPUS_CORE_LIB` at a build of
-`core/crates/octopus-ffi` (0.6.0, as 4.0.0 carries; 3.0.0 and later need at
+`core/crates/octopus-ffi` (0.7.0, as 5.0.0 carries; 3.0.0 and later need at
 least 0.4.0), or
 `new OctopusLiveEngine()` throws.
 
@@ -122,6 +122,55 @@ store then doesn't replace it. The core calls your store from its own threads.
 `mode: hybrid` blueprints send their async steps to Temporal
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
+
+## Upgrading to 5.0.0
+
+5.0.0 carries core 0.7.0's library. What can break:
+
+- **The response audit no longer sends `customer_tier`** (decision D30). An
+  audit activity that reads it gets nothing: list `claim:customer_tier` in
+  the audit's `fields` to get it back. Without `fields` the activity gets
+  `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`,
+  `client_id` and `user_id`.
+- **Blueprints are refused when they load** for:
+  - a top-level `auth` other than `all` or `any`;
+  - an API key map with an empty name or key, a key that isn't a string, or
+    one key under two names;
+  - an audit field that is unknown, arrives under the same name as another,
+    or names a credential header (`Authorization`, `Cookie`,
+    `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own
+    headers).
+- **`MiddlewareConfig.ApiKeys` and `ValidKeys` are `object?`**, a list or a
+  map from a name to a key; they were `List<string>?`. Code that sets them
+  to a list still compiles; code that reads them as a list needs a cast.
+
+What's new:
+
+- **The auth middlewares record who called**: `auth` (`jwt` or `api_key`),
+  `client_id` (an API key's name, or a token's `client_id` or `azp` claim)
+  and `user_id` (a token's `user_id` or `sub` claim). The audit gets them,
+  and activities get `_injected_auth` and `_injected_client_id`.
+- **API keys can be named**: `api_keys: {checkout-web: "k-7f3a9c"}`. A key
+  given in a list is recorded as `key:` and 8 hex digits of its SHA-256.
+- **`fields` on the response audit** lists what its activity gets: names,
+  `claim:<name>`, `header:<name>` and `query:<name>`.
+- **`auth: any`** at the top of a blueprint: one valid credential among the
+  auth middlewares covering a path is enough, and the engine refuses a
+  request with no caller (401) or two credentials (400) on the paths they
+  cover. `allow_anonymous: true` on an auth middleware lets a request
+  without its credential through.
+- **A middleware registered in code can count as auth**:
+  `engine.RegisterCustomMiddleware("SessionAuth", factory, auth: true,
+  credential: "a session cookie")`. It sets `context.Items["auth"]` (and
+  `client_id` or `user_id`) for the caller it accepts, and lets a request
+  without its credential on.
+
+See the blueprint reference's [Who called, and
+how](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#who-called-and-how).
+
+Also: `WorkflowBlueprint.Auth` is new. The audit's `user_id` is the
+caller's: the token's `user_id` claim, else `sub`, as before, and null for
+an API key.
 
 ## Upgrading to 4.0.0
 

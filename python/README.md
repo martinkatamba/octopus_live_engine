@@ -16,6 +16,54 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 6.0.0
+
+6.0.0 runs on `octopus-core` 0.7.0, which pip installs with it. What can
+break, on both engines:
+
+- **The response audit no longer sends `customer_tier`** (decision D30). An
+  audit activity that reads it gets nothing: list `claim:customer_tier` in
+  the audit's `fields` to get it back. Without `fields` the activity gets
+  `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`,
+  `client_id` and `user_id`.
+- **Blueprints are refused when they load** for:
+  - a top-level `auth` other than `all` or `any`;
+  - an API key map with an empty name or key, a key that isn't a string, or
+    one key under two names;
+  - an audit field that is unknown, arrives under the same name as another,
+    or names a credential header (`Authorization`, `Cookie`,
+    `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own
+    headers).
+- **The Python engine's audit** (`engine="python"`, or where `octopus-core`
+  has no wheel) sends the job's real `job_id`; up to 5.0.0 it sent a request
+  ID. A missing `user_id` is null, not `"anonymous"`;
+  `customer_tier` isn't sent (it was `"STANDARD"` when missing); and there's
+  no `timestamp`, nor `client_ip` unless `fields` lists it.
+
+What's new:
+
+- **The auth middlewares record who called**: `auth` (`jwt` or `api_key`),
+  `client_id` (an API key's name, or a token's `client_id` or `azp` claim)
+  and `user_id` (a token's `user_id` or `sub` claim). The audit gets them,
+  and activities get `_injected_auth` and `_injected_client_id`.
+- **API keys can be named**: `api_keys: {checkout-web: "k-7f3a9c"}`. A key
+  given in a list is recorded as `key:` and 8 hex digits of its SHA-256.
+- **`fields` on the response audit** lists what its activity gets: names,
+  `claim:<name>`, `header:<name>` and `query:<name>`.
+- **`auth: any`** at the top of a blueprint: one valid credential among the
+  auth middlewares covering a path is enough, and the engine refuses a
+  request with no caller (401) or two credentials (400) on the paths they
+  cover. `allow_anonymous: true` on an auth middleware lets a request
+  without its credential through.
+- **A middleware registered in code can count as auth**:
+  `register_middleware("SessionAuth", SessionAuth, auth=True, credential="a
+  session cookie")`. It sets `request.state.auth` (and `client_id` or
+  `user_id`) for the caller it accepts, and lets a request without its
+  credential on.
+
+See the blueprint reference's [Who called, and
+how](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#who-called-and-how).
+
 ### Upgrading to 5.0.0
 
 5.0.0 runs on `octopus-core` 0.6.0, which pip installs with it. (4.2.1 was
