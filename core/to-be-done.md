@@ -2137,19 +2137,37 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.4.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Decide D30, who called, and how (proposed 2026-12-18;
-      see [D30 in detail](conformance/decisions.md#d30-who-called-and-how)).
+- [x] Decide D30, who called, and how (decided 2026-12-18, with the
+      proposed answers; see
+      [D30 in detail](conformance/decisions.md#d30-who-called-and-how)).
       Found on the tutorial's checkout: a caller with an API key is
       audited as `user_id: None`, since the API key middleware only checks
-      a list. Proposed: named API keys, `auth` and `client_id` in the
-      audit, a `fields` setting that declares the audit payload (names,
-      `claim:`, `header:`, `query:`), and one default payload in every
-      engine. A top-level `auth: any` lets a route take either a JWT or
-      an API key, and the engine requires a caller wherever an auth
-      middleware covers a path (by its `includes`/`excludes`).
-      Answered 2026-12-18: `customer_tier` leaves the payload with
-      D30 (few users yet); `claim:customer_tier` in `fields` gives it back.
-      Found while reading the code, to confirm by test: the Rust SDK's
-      host and Go never fill the audit's `user_id`; the Python engine's
-      audit sends a request ID as `job_id`; Java's sends every claim and
-      the response body. Eleven open questions remain there.
+      a list; and a route can't take either a JWT or an API key.
+- [ ] Implement D30, in this order:
+  - [ ] The core: named API keys (a map of name to key) and their load
+        checks; the caller in the request context (`auth`, `client_id`,
+        `user_id`; a fingerprint for a key in a list, never the key);
+        `fields` (names, `claim:`, `header:`, `query:`) with its load
+        checks; the default payload without `customer_tier`; the top-level
+        `auth: all|any`; the engine's check that someone authenticated,
+        scoped by each auth middleware's `includes`/`excludes`; two
+        credentials refused under `any`; `allow_anonymous`; the caller as
+        `_injected_auth` and `_injected_client_id`; a way to register a
+        middleware as auth.
+  - [ ] .NET, Rust and Python on the core: their hosts pass the caller
+        through. Found while reading the code, to confirm by test: the
+        Rust SDK's host never fills the audit's `user_id`.
+  - [ ] Go, the Python engine and Java, each by its own tests. Found while
+        reading the code, to confirm by test: Go's audit never gets
+        `user_id`; the Python engine's sends a request ID as `job_id`;
+        Java's sends every claim and the response body (they go).
+  - [ ] The public docs and `blueprint-reference.md`, with the releases.
+      Each release's "Upgrading to" notes must say that `customer_tier` is
+      no longer in the audit (`claim:customer_tier` in `fields` gives it
+      back), and Java's that `auth_claims` and `response_data` are gone.
+- [ ] After D30: read named API keys from the environment (such as
+      `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
+      (D30's answer 6).
+- [ ] After D30: roles for named keys
+      (`partner-acme: {key: ..., roles: [partner]}`), so a caller with an
+      API key can pass `RoleAuthorizationMiddleware` (D30's answer 12).

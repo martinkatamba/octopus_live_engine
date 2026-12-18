@@ -39,7 +39,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
-| D30 | **Proposed 2026-12-18, not decided.** The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
+| D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -58,13 +58,14 @@ Java from 5.0.0, .NET from 4.0.0, and the core (`?raw=1` on a declared
 route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
 D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
-D29 is in the core, and prepared in every SDK; each ships it with its next release.
-D30 is a proposal: nothing changes until it is decided.
+D29 is in every engine from the D29 release (core 0.6.0, Python 5.0.0, .NET 4.0.0,
+Rust 3.0.0, Java 5.0.0, `go/v1.4.0`).
+D30 is decided but not yet implemented anywhere.
 
 ## D30: who called, and how
 
-**Proposed 2026-12-18, not decided.** Open question 4 was answered the
-same day: `customer_tier` leaves the payload now.
+**Decided 2026-12-18** (proposed the same day); the open questions were
+settled as listed at the end.
 
 **Why.** `ResponseAuditMiddleware` runs an activity after each response with
 the caller's `user_id` and `customer_tier`. A caller that authenticates
@@ -246,45 +247,35 @@ middlewares:
 - **Roles.** `RoleAuthorizationMiddleware` reads roles from the token, so
   a caller with an API key has none and is refused on a role-guarded path.
 
-### Open questions
+### The open questions, as decided
 
-1. **Field names.** `auth` and `client_id` (proposed), or `auth_method` and
-   `api_key_name`?
-2. **A key given in a list.** A fingerprint as its `client_id` (proposed),
-   or null?
-3. **Activities.** The caller under `_injected_` names only (proposed),
-   also under the bare names (D27's usual rule, which overwrites a body's
-   `client_id`), or not at all?
-4. **`customer_tier`.** *Answered 2026-12-18:* drop it now, with D30,
-   rather than keep it until the next major round. The SDKs have few users
-   yet, so it's cheaper to change before more activities read it. A
-   blueprint that wants it lists `claim:customer_tier` in `fields`.
-5. **Java's extra fields.** Drop `auth_claims` and `response_data`
-   (proposed: they aren't fields a blueprint can declare, since every
-   claim and the whole response body are more than an audit should carry;
-   `claim:<name>` gives the claims that matter), or add them as declarable
-   fields?
-6. **Keys from the environment.** Blueprints don't expand `${...}`, so
-   named keys sit in the YAML, as keys do today. Should the middleware
-   also read them from an environment variable (such as
-   `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` does? Proposed
-   as a follow-up, not part of D30.
-7. **Renaming a field.** Let a blueprint choose the name a field arrives
-   under (`tenant: claim:tenant_id`), or always the part after the prefix
-   (proposed, for now; a clash is refused at load)?
-8. **Job data.** Leave `data:<path>` out (proposed), or add it, masked,
-   null when no job ran?
-9. **The setting's name.** `auth: any` (proposed), or `auth_mode: any`,
-   since the audit also has a field named `auth`?
-10. **Two credentials under `auth: any`.** Refuse the request (proposed:
-    it's almost always a client's mistake, and refusing leaves nothing to
-    guess), or let one win by a fixed rule, such as the JWT?
-11. **Auth middleware registered in code.** Count it as auth only when it's
-    registered as auth, with a flag on `register_middleware` (proposed), or
-    whenever it records a caller?
-12. **Roles for named keys.** Give a named key roles
-    (`partner-acme: {key: ..., roles: [partner]}`) so it can pass
-    `RoleAuthorizationMiddleware`, or leave that for later (proposed)?
+1. **Field names** are `auth` and `client_id`.
+2. **A key given in a list** gets a fingerprint as its `client_id`: `key:`
+   and the first 8 hex digits of its SHA-256.
+3. **Activities** get the caller as `_injected_auth` and
+   `_injected_client_id` only, never under the bare names, so a `client_id`
+   in the request's body is never overwritten.
+4. **`customer_tier`** leaves the payload now, with D30, rather than at the
+   next major round: the SDKs have few users yet, so it's cheaper to
+   change before more activities read it. A blueprint that wants it lists
+   `claim:customer_tier` in `fields`.
+5. **Java's extra fields**, `auth_claims` and `response_data`, go. They
+   aren't fields a blueprint can declare: every claim and the whole
+   response body are more than an audit should carry, and `claim:<name>`
+   gives the claims that matter.
+6. **Keys from the environment** are a follow-up, not part of D30. Named
+   keys sit in the YAML, as keys do today.
+7. **A field's name** is always the part after its prefix
+   (`claim:tenant_id` arrives as `tenant_id`); two fields that would arrive
+   under the same name are refused at load. No renaming for now.
+8. **Job data** can't be named in `fields`.
+9. **The setting's name** is `auth` (`auth: any`).
+10. **Two credentials under `auth: any`** are refused, 400: it's almost
+    always a client's mistake, and refusing leaves nothing to guess.
+11. **Auth middleware registered in code** counts as auth only when it's
+    registered as auth, with a flag on `register_middleware` (and each
+    SDK's equivalent).
+12. **Roles for named keys** are left for later.
 
 ### Implementing it
 
@@ -302,7 +293,7 @@ today's behaviour.
 Dropping `customer_tier` from the payload breaks an audit activity that
 reads it, so each release that carries D30 says so in its upgrade notes,
 with `claim:customer_tier` in `fields` as the fix. Java dropping
-`auth_claims` and `response_data` (open question 5) breaks the same way.
+`auth_claims` and `response_data` (answer 5) breaks the same way.
 
 ## D29: a status code for `settle`
 
