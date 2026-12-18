@@ -57,6 +57,21 @@ pub fn apply_injections(
     }
 }
 
+/// Gives activities the caller an auth middleware recorded (D30), as
+/// `_injected_auth` and `_injected_client_id`: never under the bare names, so
+/// a `client_id` the request sends is left alone. Call it after
+/// [`apply_injections`], which drops what the client sent under those keys.
+pub fn apply_caller(payload: &mut ValueMap, auth: Option<&Value>, client_id: Option<&Value>) {
+    for (key, value) in [("_injected_auth", auth), ("_injected_client_id", client_id)] {
+        match value {
+            Some(v) if !v.is_null() => {
+                payload.insert(key.to_string(), v.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Job data as clients may see it: masked, without injections.
 pub fn public_data(bp: &WorkflowBlueprint, data: &ValueMap) -> ValueMap {
     let (fields, mask_val) = bp.all_mask_fields();
@@ -299,6 +314,10 @@ pub struct RouteRequest {
     /// What middleware stored on the request.
     pub injections: Option<Value>,
     pub auth_claims: Option<Value>,
+    /// The caller, as auth middleware recorded it in the request context
+    /// (D30): its `auth` and `client_id`.
+    pub auth: Option<Value>,
+    pub client_id: Option<Value>,
     /// `?raw=true`: answer with the job's traces instead of its output.
     pub raw: bool,
 }
@@ -335,6 +354,7 @@ pub fn run_declared_route(
         req.injections.as_ref(),
         req.auth_claims.as_ref(),
     );
+    apply_caller(&mut payload, req.auth.as_ref(), req.client_id.as_ref());
 
     let start = Instant::now();
     let res = engine.execute_endpoint_sync(

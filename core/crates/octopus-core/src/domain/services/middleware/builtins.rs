@@ -12,16 +12,24 @@ use super::request::{
 };
 use super::*;
 use crate::adapters::outbound::redis_kv::RedisKv;
-use crate::crypto::{base64url_decode, constant_time_eq, hmac_sha256};
+use crate::crypto::{base64url_decode, constant_time_eq, hmac_sha256, sha256};
 use crate::domain::models::MiddlewareExceptionConfig;
 use crate::domain::ports::{IActivityExecutor, IAsyncActivityDispatcher};
 use crate::json::{self, Value, ValueMap};
 use crate::net::IpNet;
-use crate::vmap;
 
 fn skipped(req: &RequestMeta, excludes: &[String], includes: &[String]) -> bool {
     RouteMatcher::new().should_skip(req.path, excludes, includes)
 }
+
+/// The request-context keys an auth middleware records the caller under
+/// (D30): `auth` (`"jwt"`, `"api_key"`, or what a middleware registered as
+/// auth sets), `client_id` (an application) and `user_id` (a person). Hosts
+/// carry them from one middleware to the next, as `auth_claims`.
+pub const CALLER_AUTH: &str = "auth";
+pub const CALLER_CLIENT_ID: &str = "client_id";
+pub const CALLER_USER_ID: &str = "user_id";
+pub const CALLER_CONTEXT_KEYS: [&str; 3] = [CALLER_AUTH, CALLER_CLIENT_ID, CALLER_USER_ID];
 
 // --- A. Bearer (JWT) Auth Middleware ---
 
@@ -40,6 +48,12 @@ pub struct BearerAuthAndClaimsMiddleware {
     pub excludes: Vec<String>,
     pub includes: Vec<String>,
     pub errors: ErrorResponder,
+    /// The blueprint says `auth: any` (D30): a missing token lets the
+    /// request on, for another auth middleware (or the engine's check) to
+    /// decide.
+    pub auth_any: bool,
+    /// `allow_anonymous: true` (D30): a request without a token goes on.
+    pub allow_anonymous: bool,
 }
 
 impl BearerAuthAndClaimsMiddleware {
@@ -65,6 +79,8 @@ impl BearerAuthAndClaimsMiddleware {
             excludes,
             includes: Vec::new(),
             errors: ErrorResponder::new(exceptions, executor, dispatcher),
+            auth_any: false,
+            allow_anonymous: false,
         }
     }
 }
@@ -77,6 +93,9 @@ impl Middleware for BearerAuthAndClaimsMiddleware {
 
         let auth_header = req.header(&self.token_header);
         if auth_header.is_empty() {
+            if self.auth_any || self.allow_anonymous {
+                return Decision::next();
+            }
             return self.errors.reject(
                 req,
                 new_user_not_authenticated(&format!("Missing '{}' header", self.token_header)),
@@ -91,9 +110,26 @@ impl Middleware for BearerAuthAndClaimsMiddleware {
 
         match (self.token_validator)(&token) {
             Ok(claims) => match (self.claims_mapper)(&claims) {
-                Ok(injections) => Decision::next()
-                    .set("auth_claims", Value::Object(claims))
-                    .set("workflow_injections", Value::Object(injections)),
+                Ok(injections) => {
+                    // The caller (D30): a person's `user_id`, and the
+                    // application's `client_id` when the token names one.
+                    let claim = |names: &[&str]| {
+                        names
+                            .iter()
+                            .filter_map(|n| claims.get(*n))
+                            .find(|v| !v.is_null())
+                            .cloned()
+                    };
+                    let mut d = Decision::next().set(CALLER_AUTH, Value::from("jwt"));
+                    if let Some(user) = claim(&["user_id", "sub"]) {
+                        d = d.set(CALLER_USER_ID, user);
+                    }
+                    if let Some(client) = claim(&["client_id", "azp"]) {
+                        d = d.set(CALLER_CLIENT_ID, client);
+                    }
+                    d.set("auth_claims", Value::Object(claims))
+                        .set("workflow_injections", Value::Object(injections))
+                }
                 Err(err) => self.errors.reject(
                     req,
                     new_user_not_authorized(&format!("Claims mapping error: {}", err)),
@@ -163,11 +199,29 @@ pub fn verify_hs256_jwt(token: &str, secret: &str) -> Result<ValueMap, String> {
 // --- B. API Key Auth Middleware ---
 #[derive(Clone)]
 pub struct ApiKeyAuthMiddleware {
+    /// Keys given in a list; a caller with one is `key:` and the first 8
+    /// hex digits of its SHA-256 (D30).
     pub valid_keys: Vec<String>,
+    /// Keys given by name (`api_keys: {name: key}`, D30), as `(name, key)`;
+    /// a caller with one is its name.
+    pub named_keys: Vec<(String, String)>,
     pub header_name: String,
     pub excludes: Vec<String>,
     pub includes: Vec<String>,
     pub errors: ErrorResponder,
+    /// The blueprint says `auth: any` (D30): a missing key lets the request on.
+    pub auth_any: bool,
+    /// `allow_anonymous: true` (D30): a request without a key goes on.
+    pub allow_anonymous: bool,
+}
+
+/// A key's fingerprint, the `client_id` of a caller whose key was given in a
+/// list (D30): enough to tell keys apart and see which to rotate, never
+/// enough to use.
+pub fn api_key_fingerprint(key: &str) -> String {
+    let digest = sha256(key.as_bytes());
+    let hex: String = digest[..4].iter().map(|b| format!("{:02x}", b)).collect();
+    format!("key:{}", hex)
 }
 
 impl ApiKeyAuthMiddleware {
@@ -181,10 +235,13 @@ impl ApiKeyAuthMiddleware {
         let valid_keys: Vec<String> = keys.into_iter().filter(|k| !k.is_empty()).collect();
         Self {
             valid_keys,
+            named_keys: Vec::new(),
             header_name: "X-API-Key".to_string(),
             excludes,
             includes: Vec::new(),
             errors: ErrorResponder::new(exceptions, executor, dispatcher),
+            auth_any: false,
+            allow_anonymous: false,
         }
     }
 }
@@ -196,12 +253,25 @@ impl Middleware for ApiKeyAuthMiddleware {
         }
 
         let req_key = req.header(&self.header_name);
-        let matched = !req_key.is_empty()
-            && self
-                .valid_keys
+        if req_key.is_empty() && (self.auth_any || self.allow_anonymous) {
+            return Decision::next();
+        }
+        let presented = req_key.as_bytes();
+        let client_id = if req_key.is_empty() {
+            None
+        } else if let Some((name, _)) = self
+            .named_keys
+            .iter()
+            .find(|(_, k)| constant_time_eq(k.as_bytes(), presented))
+        {
+            Some(name.clone())
+        } else {
+            self.valid_keys
                 .iter()
-                .any(|k| constant_time_eq(k.as_bytes(), req_key.as_bytes()));
-        if !matched {
+                .find(|k| constant_time_eq(k.as_bytes(), presented))
+                .map(|k| api_key_fingerprint(k))
+        };
+        let Some(client_id) = client_id else {
             return self.errors.reject(
                 req,
                 new_invalid_api_key_exception(&format!(
@@ -209,8 +279,11 @@ impl Middleware for ApiKeyAuthMiddleware {
                     self.header_name
                 )),
             );
-        }
+        };
+        // The caller (D30): an application, so `client_id`, never `user_id`.
         Decision::next()
+            .set(CALLER_AUTH, Value::from("api_key"))
+            .set(CALLER_CLIENT_ID, Value::String(client_id))
     }
 }
 
@@ -835,6 +908,142 @@ impl Middleware for PayloadValidationMiddleware {
 
 // --- H. Response Audit Middleware (post-request) ---
 
+/// The names an audit's `fields` may list (D30).
+pub const AUDIT_FIELD_NAMES: [&str; 9] = [
+    "job_id",
+    "route",
+    "method",
+    "status_code",
+    "duration_ms",
+    "client_ip",
+    "auth",
+    "client_id",
+    "user_id",
+];
+
+/// The audit payload without `fields` (D30), the same in every engine.
+pub const DEFAULT_AUDIT_FIELDS: [&str; 8] = [
+    "job_id",
+    "route",
+    "method",
+    "status_code",
+    "duration_ms",
+    "auth",
+    "client_id",
+    "user_id",
+];
+
+/// Headers an audit may never record, as they carry credentials (D30); the
+/// API key and JWT middlewares' own headers are refused as well.
+pub const AUDIT_CREDENTIAL_HEADERS: [&str; 4] = [
+    "Authorization",
+    "Cookie",
+    "Proxy-Authorization",
+    "X-API-Key",
+];
+
+/// One entry of an audit's `fields` (D30).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuditField {
+    /// One of [`AUDIT_FIELD_NAMES`].
+    Name(String),
+    /// `claim:<name>`: a claim of the caller's token.
+    Claim(String),
+    /// `header:<name>`: a request header, matched case-insensitively.
+    Header(String),
+    /// `query:<name>`: a query parameter's first value.
+    Query(String),
+}
+
+impl AuditField {
+    pub fn parse(entry: &str) -> Result<Self, String> {
+        let entry = entry.trim();
+        if let Some((prefix, name)) = entry.split_once(':') {
+            let name = name.trim();
+            let field = match prefix.trim() {
+                "claim" => AuditField::Claim(name.to_string()),
+                "header" => AuditField::Header(name.to_string()),
+                "query" => AuditField::Query(name.to_string()),
+                other => {
+                    return Err(format!(
+                        "unknown audit field prefix {:?} in {:?}; use claim:, header: or query:",
+                        other, entry
+                    ))
+                }
+            };
+            if name.is_empty() {
+                return Err(format!("audit field {:?} names nothing", entry));
+            }
+            return Ok(field);
+        }
+        if AUDIT_FIELD_NAMES.contains(&entry) {
+            Ok(AuditField::Name(entry.to_string()))
+        } else {
+            Err(format!(
+                "unknown audit field {:?}; use one of {}, or claim:, header: or query:",
+                entry,
+                AUDIT_FIELD_NAMES.join(", ")
+            ))
+        }
+    }
+
+    /// The name the field arrives under: the part after its prefix.
+    pub fn key(&self) -> &str {
+        match self {
+            AuditField::Name(n)
+            | AuditField::Claim(n)
+            | AuditField::Header(n)
+            | AuditField::Query(n) => n,
+        }
+    }
+}
+
+/// The default audit payload's fields.
+pub fn default_audit_fields() -> Vec<AuditField> {
+    DEFAULT_AUDIT_FIELDS
+        .iter()
+        .map(|n| AuditField::Name(n.to_string()))
+        .collect()
+}
+
+/// An audit's `fields` setting (D30): the default set when absent. Refused:
+/// a value that is not a list of strings, an unknown name or prefix, two
+/// fields arriving under one name, and a header in `credential_headers`
+/// (matched case-insensitively).
+pub fn parse_audit_fields(
+    value: Option<&Value>,
+    credential_headers: &[String],
+) -> Result<Vec<AuditField>, String> {
+    let items = match value {
+        None | Some(Value::Null) => return Ok(default_audit_fields()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err("fields must be a list".to_string()),
+    };
+    let mut fields: Vec<AuditField> = Vec::with_capacity(items.len());
+    for item in items {
+        let entry = item
+            .as_str()
+            .ok_or_else(|| format!("audit field {} is not a string", item.to_json_string()))?;
+        let field = AuditField::parse(entry)?;
+        if let AuditField::Header(h) = &field {
+            if credential_headers.iter().any(|c| c.eq_ignore_ascii_case(h)) {
+                return Err(format!(
+                    "audit field {:?} would record a credential; an audit never records the {} header",
+                    entry, h
+                ));
+            }
+        }
+        if fields.iter().any(|f| f.key() == field.key()) {
+            return Err(format!(
+                "two audit fields arrive as {:?}; list each name once",
+                field.key()
+            ));
+        }
+        fields.push(field);
+    }
+    Ok(fields)
+}
+
 #[derive(Clone)]
 pub struct ResponseAuditMiddleware {
     pub activity: String,
@@ -842,6 +1051,8 @@ pub struct ResponseAuditMiddleware {
     pub excludes: Vec<String>,
     pub executor: Option<Arc<dyn IActivityExecutor>>,
     pub dispatcher: Option<Arc<dyn IAsyncActivityDispatcher>>,
+    /// What the activity gets (D30); [`default_audit_fields`] unless set.
+    pub fields: Vec<AuditField>,
 }
 
 impl ResponseAuditMiddleware {
@@ -858,7 +1069,44 @@ impl ResponseAuditMiddleware {
             excludes,
             executor,
             dispatcher,
+            fields: default_audit_fields(),
         }
+    }
+
+    /// The payload the activity gets: each field under its name, null when
+    /// the request has no value for it.
+    pub fn payload(&self, req: &RequestMeta, resp: &ResponseMeta) -> ValueMap {
+        let ctx = |key: &str| req.get(key).cloned().unwrap_or(Value::Null);
+        let text = |s: String| {
+            if s.is_empty() {
+                Value::Null
+            } else {
+                Value::String(s)
+            }
+        };
+        let mut out = ValueMap::new();
+        for field in &self.fields {
+            let value = match field {
+                AuditField::Name(n) => match n.as_str() {
+                    "route" => Value::from(req.path),
+                    "method" => Value::from(req.method),
+                    "status_code" => Value::from(resp.status as i64),
+                    "duration_ms" => Value::from(resp.duration_ms),
+                    "client_ip" => text(req.client_ip.to_string()),
+                    other => ctx(other),
+                },
+                AuditField::Claim(c) => req
+                    .get("auth_claims")
+                    .and_then(|v| v.as_object())
+                    .and_then(|claims| claims.get(c))
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                AuditField::Header(h) => text(req.header(h)),
+                AuditField::Query(q) => text(req.query(q)),
+            };
+            out.insert(field.key().to_string(), value);
+        }
+        out
     }
 }
 
@@ -875,18 +1123,7 @@ impl Middleware for ResponseAuditMiddleware {
             return;
         };
         let job_id = req.get("job_id").cloned().unwrap_or(Value::Null);
-        let user_id = req.get("user_id").cloned().unwrap_or(Value::Null);
-        let tier = req.get("customer_tier").cloned().unwrap_or(Value::Null);
-
-        let audit_payload = vmap! {
-            "job_id" => job_id.clone(),
-            "route" => req.path,
-            "method" => req.method,
-            "status_code" => resp.status as i64,
-            "duration_ms" => resp.duration_ms,
-            "user_id" => user_id,
-            "customer_tier" => tier,
-        };
+        let audit_payload = self.payload(req, resp);
 
         if !self.is_async {
             let _ = exec.execute_activity(&self.activity, &audit_payload);
@@ -909,6 +1146,99 @@ impl Middleware for ResponseAuditMiddleware {
                 let _ = exec_clone.execute_activity(&act_name, &audit_payload);
             });
         }
+    }
+}
+
+// --- J. The engine's check that someone authenticated (D30) ---
+
+/// What an auth middleware covers, for [`AuthCheckMiddleware`].
+#[derive(Clone, Debug, Default)]
+pub struct AuthCover {
+    pub name: String,
+    pub excludes: Vec<String>,
+    pub includes: Vec<String>,
+    pub allow_anonymous: bool,
+    /// What a caller sends it, for the refusal ("an X-API-Key header").
+    pub credential: String,
+    /// The header its credential comes in; empty when unknown (a middleware
+    /// registered in code as auth).
+    pub header: String,
+}
+
+/// Runs after the last auth middleware of a blueprint with `auth: any`
+/// (D30). On a path at least one of them covers, it refuses a request with
+/// two credentials (400, ambiguous) and, unless every covering middleware
+/// allows anonymous callers, a request no middleware recorded a caller for
+/// (401 `UserNotAuthenticated`, naming what the path accepts).
+#[derive(Clone)]
+pub struct AuthCheckMiddleware {
+    pub covers: Vec<AuthCover>,
+    pub errors: ErrorResponder,
+}
+
+/// The name of the check's link in the middleware chain. Nobody declares it.
+pub const AUTH_CHECK_NAME: &str = "octopus:auth_check";
+
+fn either(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} or {}", rest.join(", "), last),
+    }
+}
+
+impl Middleware for AuthCheckMiddleware {
+    fn before(&self, req: &RequestMeta) -> Decision {
+        let covering: Vec<&AuthCover> = self
+            .covers
+            .iter()
+            .filter(|c| !skipped(req, &c.excludes, &c.includes))
+            .collect();
+        if covering.is_empty() {
+            return Decision::next();
+        }
+
+        let mut presented: Vec<&str> = Vec::new();
+        let mut seen_headers: Vec<String> = Vec::new();
+        for c in &covering {
+            let header = c.header.to_ascii_lowercase();
+            if !header.is_empty()
+                && !seen_headers.contains(&header)
+                && !req.header(&c.header).is_empty()
+            {
+                seen_headers.push(header);
+                presented.push(&c.credential);
+            }
+        }
+        if presented.len() > 1 {
+            return self.errors.reject(
+                req,
+                new_bad_request_exception(&format!(
+                    "Send one credential, not several: this request has {}",
+                    presented.join(" and ")
+                )),
+            );
+        }
+
+        if covering.iter().all(|c| c.allow_anonymous) {
+            return Decision::next();
+        }
+        if req.get(CALLER_AUTH).is_some_and(|v| !v.is_null()) {
+            return Decision::next();
+        }
+        let mut accepted: Vec<&str> = Vec::new();
+        for c in &covering {
+            if !accepted.contains(&c.credential.as_str()) {
+                accepted.push(&c.credential);
+            }
+        }
+        self.errors.reject(
+            req,
+            new_user_not_authenticated(&format!(
+                "Authentication required: send {}",
+                either(&accepted)
+            )),
+        )
     }
 }
 

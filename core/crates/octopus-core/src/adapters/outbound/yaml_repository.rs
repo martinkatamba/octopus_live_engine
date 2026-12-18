@@ -105,6 +105,7 @@ impl IBlueprintRepository for YamlBlueprintRepository {
     fn save_blueprint(&self, mut blueprint: WorkflowBlueprint) -> Result<(), String> {
         blueprint.validate()?;
         crate::domain::services::validate_blueprint_conditions(&blueprint)?;
+        crate::domain::services::validate_blueprint_middleware(&blueprint)?;
         blueprint.normalize_endpoints();
         if blueprint.steps.is_empty()
             && !blueprint.api.is_empty()

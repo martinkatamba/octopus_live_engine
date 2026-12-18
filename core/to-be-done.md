@@ -2144,19 +2144,39 @@ through the Python SDK.
       audited as `user_id: None`, since the API key middleware only checks
       a list; and a route can't take either a JWT or an API key.
 - [ ] Implement D30, in this order:
-  - [ ] The core: named API keys (a map of name to key) and their load
-        checks; the caller in the request context (`auth`, `client_id`,
-        `user_id`; a fingerprint for a key in a list, never the key);
-        `fields` (names, `claim:`, `header:`, `query:`) with its load
-        checks; the default payload without `customer_tier`; the top-level
-        `auth: all|any`; the engine's check that someone authenticated,
-        scoped by each auth middleware's `includes`/`excludes`; two
-        credentials refused under `any`; `allow_anonymous`; the caller as
-        `_injected_auth` and `_injected_client_id`; a way to register a
-        middleware as auth.
+  - [x] The core (2026-12-18): named API keys (a map of name to key) and
+        their load checks; the caller in the request context (`auth`,
+        `client_id`, `user_id`; a fingerprint for a key in a list, never
+        the key); `fields` (names, `claim:`, `header:`, `query:`) with its
+        load checks; the default payload without `customer_tier`; the
+        top-level `auth: all|any`; the engine's check that someone
+        authenticated, scoped by each auth middleware's
+        `includes`/`excludes`; two credentials refused under `any`;
+        `allow_anonymous`; the caller as `_injected_auth` and
+        `_injected_client_id`; `register_auth_middleware`. The check is a
+        built-in link named `octopus:auth_check`, after the last auth
+        middleware, in `middleware_chain()` only under `auth: any`; hosts
+        with a stack per blueprint get it from `Engine::auth_check`
+        (`octopus_blueprint_auth_check_new`, the binding's `auth_check`).
+        Also: an audit's `activity` (and `async`) may sit under `config:`,
+        as D30's example has it; before, only the entry's own key counted.
   - [ ] .NET, Rust and Python on the core: their hosts pass the caller
         through. Found while reading the code, to confirm by test: the
-        Rust SDK's host never fills the audit's `user_id`.
+        Rust SDK's host never fills the audit's `user_id`. Each host:
+        - carries `auth`, `client_id` and `user_id` from one middleware's
+          context to the next (`CALLER_CONTEXT_KEYS`; Python and .NET pass
+          a fixed list of context keys today) and drops its own
+          `user_id`/`customer_tier` filling from claims;
+        - passes `auth` and `client_id` to `call_route` (the Rust SDK sets
+          `..Default::default()` for now) and calls `apply_caller` after
+          `apply_injections` on its other routes;
+        - runs the auth check where a stack is per blueprint (.NET:
+          `octopus_blueprint_auth_check_new`; Python: `auth_check`); the
+          Rust SDK gets it from the chain;
+        - sends the blueprint's `auth` with a config it builds itself
+          (`auth_mode` in the config JSON, as the core reads it);
+        - gives `register_middleware` an auth flag
+          (`register_auth_middleware`).
   - [ ] Go, the Python engine and Java, each by its own tests. Found while
         reading the code, to confirm by test: Go's audit never gets
         `user_id`; the Python engine's sends a request ID as `job_id`;

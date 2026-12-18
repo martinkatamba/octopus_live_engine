@@ -627,3 +627,344 @@ fn cache_hooks_set_the_key_and_the_bypass() {
     );
     assert_eq!(kept.headers["X-Cache"], "MISS");
 }
+
+// --- D30: who called, and how ---
+
+fn jwt(secret: &str, claims: &str) -> String {
+    let head = base64url_encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+    let claims = base64url_encode(claims.as_bytes());
+    let sig = base64url_encode(&hmac_sha256(
+        secret.as_bytes(),
+        format!("{}.{}", head, claims).as_bytes(),
+    ));
+    format!("{}.{}.{}", head, claims, sig)
+}
+
+fn mw_cfg(yaml: &str) -> crate::domain::models::MiddlewareConfig {
+    let v = crate::yaml::parse_yaml(yaml).unwrap();
+    crate::domain::models::MiddlewareConfig::from_value(&v).unwrap()
+}
+
+#[test]
+fn named_api_keys_record_the_caller_and_never_the_key() {
+    let mw = build_middleware(
+        &mw_cfg("name: ApiKeyAuthMiddleware\nconfig:\n  api_keys:\n    checkout-web: k-7f3a9c\n"),
+        None,
+        None,
+    )
+    .unwrap();
+    let ok = mw.before(&Req::new("GET", "/a").header("x-api-key", "k-7f3a9c").meta());
+    assert!(ok.is_next());
+    assert_eq!(ok.context["auth"], Value::String("api_key".into()));
+    assert_eq!(
+        ok.context["client_id"],
+        Value::String("checkout-web".into())
+    );
+    assert!(!ok.context.contains_key("user_id"));
+    assert!(!ok.context.values().any(|v| v.as_str() == Some("k-7f3a9c")));
+    let bad = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-nope").meta());
+    assert_eq!(status(&bad), Some(401));
+}
+
+#[test]
+fn a_listed_api_key_is_known_by_its_fingerprint() {
+    let mw = build_middleware(
+        &mw_cfg("name: ApiKeyAuthMiddleware\nconfig: {valid_keys: [k1]}\n"),
+        None,
+        None,
+    )
+    .unwrap();
+    let ok = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k1").meta());
+    // SHA-256("k1") starts 0ed5fdcb...
+    let id = ok.context["client_id"].as_str().unwrap().to_string();
+    assert_eq!(id, api_key_fingerprint("k1"));
+    assert!(id.starts_with("key:") && id.len() == 12, "{}", id);
+    assert_ne!(api_key_fingerprint("k1"), api_key_fingerprint("k2"));
+}
+
+#[test]
+fn named_api_keys_are_checked() {
+    let keys = |yaml: &str| api_keys_from_config(&mw_cfg(yaml).config);
+    assert!(keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {a: k1, b: k2}}\n").is_ok());
+    let dup = keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {a: k1, b: k1}}\n").unwrap_err();
+    assert!(dup.contains("same key"), "{}", dup);
+    let empty = keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {a: \"\"}}\n").unwrap_err();
+    assert!(empty.contains("empty"), "{}", empty);
+    let nameless =
+        keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {\"\": k1}}\n").unwrap_err();
+    assert!(nameless.contains("name"), "{}", nameless);
+    let number = keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {a: 12}}\n").unwrap_err();
+    assert!(number.contains("string"), "{}", number);
+}
+
+#[test]
+fn the_jwt_middleware_records_the_person_and_the_client() {
+    let secret = "s3cret";
+    let cfg = mw_cfg("name: BearerAuthAndClaimsMiddleware\nconfig: {jwt_secret: s3cret}\n");
+    let mw = build_middleware(&cfg, None, None).unwrap();
+    let call = |claims: &str| {
+        mw.before(
+            &Req::new("GET", "/me")
+                .header("Authorization", &format!("Bearer {}", jwt(secret, claims)))
+                .meta(),
+        )
+    };
+    let d = call(r#"{"sub":"u-1","azp":"web-app"}"#);
+    assert_eq!(d.context["auth"], Value::String("jwt".into()));
+    assert_eq!(d.context["user_id"], Value::String("u-1".into()));
+    assert_eq!(d.context["client_id"], Value::String("web-app".into()));
+    let d = call(r#"{"sub":"u-1","user_id":"u-42","client_id":"svc"}"#);
+    assert_eq!(d.context["user_id"], Value::String("u-42".into()));
+    assert_eq!(d.context["client_id"], Value::String("svc".into()));
+    let d = call(r#"{"scope":"x"}"#);
+    assert_eq!(d.context["auth"], Value::String("jwt".into()));
+    assert!(!d.context.contains_key("user_id") && !d.context.contains_key("client_id"));
+}
+
+#[test]
+fn a_missing_credential_goes_on_under_any_or_allow_anonymous() {
+    for yaml in [
+        "name: ApiKeyAuthMiddleware\nauth_mode: any\nconfig: {api_keys: [k1]}\n",
+        "name: ApiKeyAuthMiddleware\nconfig: {api_keys: [k1], allow_anonymous: true}\n",
+        "name: BearerAuthAndClaimsMiddleware\nauth_mode: any\nconfig: {jwt_secret: s}\n",
+        "name: BearerAuthAndClaimsMiddleware\nconfig: {jwt_secret: s, allow_anonymous: true}\n",
+    ] {
+        let mw = build_middleware(&mw_cfg(yaml), None, None).unwrap();
+        let d = mw.before(&Req::new("GET", "/a").meta());
+        assert!(d.is_next(), "{}", yaml);
+        assert!(!d.context.contains_key("auth"), "{}", yaml);
+        // A credential that is there but wrong is still refused.
+        let wrong = Req::new("GET", "/a")
+            .header("X-API-Key", "nope")
+            .header("Authorization", "Bearer nope");
+        assert_eq!(status(&mw.before(&wrong.meta())), Some(401), "{}", yaml);
+    }
+}
+
+fn audit_with(fields: &str) -> (ResponseAuditMiddleware, Arc<Mutex<ValueMap>>) {
+    let executor = CallableActivityExecutor::new();
+    let seen = Arc::new(Mutex::new(ValueMap::new()));
+    let seen2 = seen.clone();
+    executor.register_activity(
+        "Audit",
+        Arc::new(move |input: &ValueMap| {
+            *seen2.lock().unwrap() = input.clone();
+            Ok(ValueMap::new())
+        }),
+    );
+    let exec: Arc<dyn IActivityExecutor> = executor;
+    let yaml = format!("name: ResponseAuditMiddleware\nactivity: Audit\n{}", fields);
+    let mut mw = ResponseAuditMiddleware::new("Audit", false, vec![], Some(exec), None);
+    mw.fields = parse_audit_fields(mw_cfg(&yaml).config.get("fields"), &[]).unwrap();
+    (mw, seen)
+}
+
+fn run_audit(mw: &ResponseAuditMiddleware, req: &Req) {
+    mw.after(
+        &req.meta(),
+        &ResponseMeta {
+            status: 201,
+            body: b"",
+            duration_ms: 2.5,
+        },
+    );
+}
+
+#[test]
+fn the_default_audit_has_the_caller_and_no_customer_tier() {
+    let (mw, seen) = audit_with("");
+    let mut req = Req::new("POST", "/orders");
+    req.context
+        .insert("auth".into(), Value::String("api_key".into()));
+    req.context
+        .insert("client_id".into(), Value::String("checkout-web".into()));
+    req.context
+        .insert("customer_tier".into(), Value::String("GOLD".into()));
+    run_audit(&mw, &req);
+    let got = seen.lock().unwrap();
+    let keys: Vec<&str> = got.keys().map(|k| k.as_str()).collect();
+    let mut want = DEFAULT_AUDIT_FIELDS.to_vec();
+    want.sort();
+    assert_eq!(keys, want);
+    assert_eq!(got["auth"], Value::String("api_key".into()));
+    assert_eq!(got["client_id"], Value::String("checkout-web".into()));
+    assert_eq!(got["user_id"], Value::Null);
+    assert_eq!(got["job_id"], Value::Null);
+}
+
+#[test]
+fn audit_fields_declare_the_payload() {
+    let (mw, seen) = audit_with(
+        "fields: [route, status_code, client_ip, \"claim:tenant_id\", \"claim:customer_tier\", \"header:X-Request-ID\", \"query:channel\", \"query:missing\"]\n",
+    );
+    let mut req = Req::new("POST", "/orders").header("x-request-id", "r-9");
+    req.query
+        .insert("channel".into(), vec!["web".into(), "app".into()]);
+    req.context.insert(
+        "auth_claims".into(),
+        Value::Object(crate::vmap! {"tenant_id" => "t-1"}),
+    );
+    run_audit(&mw, &req);
+    let got = seen.lock().unwrap();
+    assert_eq!(got.len(), 8);
+    assert_eq!(got["route"], Value::String("/orders".into()));
+    assert_eq!(got["status_code"], Value::Int(201));
+    assert_eq!(got["client_ip"], Value::String("10.0.0.7".into()));
+    assert_eq!(got["tenant_id"], Value::String("t-1".into()));
+    assert_eq!(got["customer_tier"], Value::Null);
+    assert_eq!(got["X-Request-ID"], Value::String("r-9".into()));
+    assert_eq!(got["channel"], Value::String("web".into()));
+    assert_eq!(got["missing"], Value::Null);
+}
+
+#[test]
+fn audit_fields_are_checked() {
+    let creds: Vec<String> = AUDIT_CREDENTIAL_HEADERS
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
+    let check = |list: &str| {
+        let v = parse(list).unwrap();
+        parse_audit_fields(Some(&v), &creds)
+    };
+    assert!(check(r#"["job_id", "claim:sub", "header:X-Request-ID"]"#).is_ok());
+    for (list, says) in [
+        ("[\"customer_tier\"]", "unknown audit field"),
+        ("[\"data:total\"]", "unknown audit field prefix"),
+        ("[\"claim:\"]", "names nothing"),
+        ("[\"user_id\", \"claim:user_id\"]", "arrive as \"user_id\""),
+        ("[\"header:authorization\"]", "credential"),
+        ("[\"header:Cookie\"]", "credential"),
+        ("[\"header:x-api-key\"]", "credential"),
+        ("[1]", "not a string"),
+        ("\"route\"", "must be a list"),
+    ] {
+        let err = check(list).unwrap_err();
+        assert!(err.contains(says), "{} -> {}", list, err);
+    }
+}
+
+#[test]
+fn the_auth_check_names_what_a_path_accepts() {
+    let configs: Vec<_> = [
+        "name: BearerAuthAndClaimsMiddleware\nauth_mode: any\nincludes: [/api/checkout/*, /api/account/*]\nexcludes: [/api/checkout/quote]\n",
+        "name: CorrelationIdMiddleware\nauth_mode: any\n",
+        "name: ApiKeyAuthMiddleware\nauth_mode: any\nincludes: [/api/checkout/*, /api/partner/*]\n",
+        "name: ResponseAuditMiddleware\nauth_mode: any\nactivity: Audit\n",
+    ]
+    .iter()
+    .map(|y| mw_cfg(y))
+    .collect();
+    let (after, check) = build_auth_check(&configs, &BTreeMap::new(), None, None).unwrap();
+    assert_eq!(after, 2);
+    let message = |d: &Decision| body(d)["detail"].as_str().unwrap_or("").to_string();
+
+    let d = check.before(&Req::new("POST", "/api/checkout/orders").meta());
+    assert_eq!(status(&d), Some(401));
+    assert_eq!(
+        body(&d)["error"],
+        Value::String("UserNotAuthenticated".into())
+    );
+    assert_eq!(
+        message(&d),
+        "Authentication required: send an Authorization bearer token or an X-API-Key header"
+    );
+    let d = check.before(&Req::new("POST", "/api/checkout/quote").meta());
+    assert_eq!(
+        message(&d),
+        "Authentication required: send an X-API-Key header"
+    );
+    let d = check.before(&Req::new("GET", "/api/account/me").meta());
+    assert_eq!(
+        message(&d),
+        "Authentication required: send an Authorization bearer token"
+    );
+    for open in ["/api/catalog", "/health", "/healthz"] {
+        assert!(
+            check.before(&Req::new("GET", open).meta()).is_next(),
+            "{}",
+            open
+        );
+    }
+
+    let mut called = Req::new("POST", "/api/checkout/orders");
+    called
+        .context
+        .insert("auth".into(), Value::String("api_key".into()));
+    assert!(check.before(&called.meta()).is_next());
+
+    let both = Req::new("POST", "/api/checkout/orders")
+        .header("Authorization", "Bearer t")
+        .header("X-API-Key", "k");
+    let d = check.before(&both.meta());
+    assert_eq!(status(&d), Some(400));
+    assert!(message(&d).contains("one credential"), "{}", message(&d));
+    // Only the middleware that cover a path count: the JWT one excludes the quote.
+    let mut quote = Req::new("POST", "/api/checkout/quote")
+        .header("Authorization", "Bearer t")
+        .header("X-API-Key", "k");
+    quote
+        .context
+        .insert("auth".into(), Value::String("api_key".into()));
+    assert!(check.before(&quote.meta()).is_next());
+}
+
+#[test]
+fn the_auth_check_needs_any_and_respects_allow_anonymous() {
+    let all: Vec<_> = ["name: ApiKeyAuthMiddleware\nconfig: {api_keys: [k]}\n"]
+        .iter()
+        .map(|y| mw_cfg(y))
+        .collect();
+    assert!(build_auth_check(&all, &BTreeMap::new(), None, None).is_none());
+    assert!(build_auth_check(
+        &[mw_cfg("name: CorrelationIdMiddleware\nauth_mode: any\n")],
+        &BTreeMap::new(),
+        None,
+        None
+    )
+    .is_none());
+
+    let anon: Vec<_> = [
+        "name: BearerAuthAndClaimsMiddleware\nauth_mode: any\nconfig: {allow_anonymous: true}\n",
+        "name: ApiKeyAuthMiddleware\nauth_mode: any\nincludes: [/partner/*]\n",
+    ]
+    .iter()
+    .map(|y| mw_cfg(y))
+    .collect();
+    let (_, check) = build_auth_check(&anon, &BTreeMap::new(), None, None).unwrap();
+    assert!(check.before(&Req::new("GET", "/shop").meta()).is_next());
+    assert_eq!(
+        status(&check.before(&Req::new("GET", "/partner/x").meta())),
+        Some(401)
+    );
+}
+
+#[test]
+fn middleware_registered_as_auth_takes_part() {
+    let configs = vec![mw_cfg("name: SessionAuth\nauth_mode: any\n")];
+    assert!(build_auth_check(&configs, &BTreeMap::new(), None, None).is_none());
+    let code = BTreeMap::from([("SessionAuth".to_string(), "a session cookie".to_string())]);
+    let (_, check) = build_auth_check(&configs, &code, None, None).unwrap();
+    let d = check.before(&Req::new("GET", "/a").meta());
+    assert_eq!(
+        body(&d)["detail"],
+        Value::String("Authentication required: send a session cookie".into())
+    );
+    let code = BTreeMap::from([("SessionAuth".to_string(), String::new())]);
+    let (_, check) = build_auth_check(&configs, &code, None, None).unwrap();
+    let d = check.before(&Req::new("GET", "/a").meta());
+    assert_eq!(
+        body(&d)["detail"],
+        Value::String("Authentication required: send credentials for SessionAuth".into())
+    );
+}
+
+#[test]
+fn the_auth_check_follows_the_auth_middlewares_exceptions() {
+    let configs = vec![mw_cfg(
+        "name: ApiKeyAuthMiddleware\nauth_mode: any\nexceptions:\n  - exception: UserNotAuthenticated\n    code: 403\n    message: Who are you?\n",
+    )];
+    let (_, check) = build_auth_check(&configs, &BTreeMap::new(), None, None).unwrap();
+    let d = check.before(&Req::new("GET", "/a").meta());
+    assert_eq!(status(&d), Some(403));
+}

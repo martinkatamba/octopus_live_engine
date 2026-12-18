@@ -2,6 +2,7 @@
 //! pipeline, visualizer and middleware, behind one value a host holds. The
 //! Rust host and the FFI both build on it; neither wires the parts itself.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -21,8 +22,9 @@ use crate::domain::ports::{
     ISuspensionStore, IVisualizerCompiler, IWorkflowEngine, IntoActivityFunc,
 };
 use crate::domain::services::{
-    build_middleware, decide_tooling_access, declared_routes, run_declared_route, DeclaredRoute,
-    Middleware, PipelineManager, RouteAnswer, RouteRequest, ToolingDecision, VisualizerService,
+    build_auth_check, build_middleware, decide_tooling_access, declared_routes, run_declared_route,
+    DeclaredRoute, Middleware, PipelineManager, RouteAnswer, RouteRequest, ToolingDecision,
+    VisualizerService,
 };
 use crate::json::{Value, ValueMap};
 
@@ -53,6 +55,9 @@ pub struct Engine {
     /// Built on first use and kept, so rate-limit counters and caches live as
     /// long as the engine; registering a blueprint rebuilds it.
     middleware_chain: Mutex<Option<Arc<Vec<ChainLink>>>>,
+    /// Middleware registered in code as auth (D30): name to what a caller
+    /// sends it.
+    auth_middleware: Mutex<BTreeMap<String, String>>,
 }
 
 impl Engine {
@@ -87,6 +92,7 @@ impl Engine {
             temporal_dispatcher: None,
             options: EngineOptions::default(),
             middleware_chain: Mutex::new(None),
+            auth_middleware: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -468,8 +474,26 @@ impl Engine {
         constant_time_eq(presented.as_bytes(), self.api_key.as_bytes())
     }
 
+    /// Counts the middleware `name`, which the host runs from code, as auth
+    /// (D30): under `auth: any` it takes part in the engine's check that
+    /// someone authenticated. It records its caller by setting `auth` (and
+    /// `client_id` or `user_id`) in the request context, and lets a request
+    /// without its credential on. `credential` is what a caller sends it,
+    /// for the refusal ("a session cookie"); empty for "credentials for
+    /// <name>".
+    pub fn register_auth_middleware(&self, name: &str, credential: &str) {
+        self.auth_middleware
+            .lock()
+            .unwrap()
+            .insert(name.trim().to_string(), credential.to_string());
+        self.reset_middleware_chain();
+    }
+
     /// The middleware the registered blueprints declare, in order, one link per
     /// middleware name (the first blueprint to declare a name configures it).
+    /// Under `auth: any` (D30), the engine's check that someone authenticated
+    /// follows the last auth middleware, as a built-in named
+    /// [`AUTH_CHECK_NAME`](crate::domain::services::AUTH_CHECK_NAME).
     pub fn middleware_chain(&self) -> Arc<Vec<ChainLink>> {
         let mut guard = self.middleware_chain.lock().unwrap();
         if let Some(chain) = guard.as_ref() {
@@ -482,19 +506,67 @@ impl Engine {
                 if links.iter().any(|l| l.config.name == cfg.name) {
                     continue;
                 }
+                let mut cfg = cfg.clone();
+                // A blueprint built in code sets `auth` on itself only.
+                cfg.auth_mode = bp.auth.clone();
                 links.push(ChainLink {
                     middleware: build_middleware(
-                        cfg,
+                        &cfg,
                         Some(executor.clone()),
                         Some(self.async_dispatcher.clone()),
                     ),
-                    config: cfg.clone(),
+                    config: cfg,
                 });
             }
+        }
+        let configs: Vec<MiddlewareConfig> = links.iter().map(|l| l.config.clone()).collect();
+        let code_auth = self.auth_middleware.lock().unwrap().clone();
+        if let Some((after, check)) = build_auth_check(
+            &configs,
+            &code_auth,
+            Some(executor.clone()),
+            Some(self.async_dispatcher.clone()),
+        ) {
+            links.insert(
+                after + 1,
+                ChainLink {
+                    config: MiddlewareConfig {
+                        name: crate::domain::services::AUTH_CHECK_NAME.to_string(),
+                        r#type: "pre-request".to_string(),
+                        ..Default::default()
+                    },
+                    middleware: Some(check),
+                },
+            );
         }
         let chain = Arc::new(links);
         *guard = Some(chain.clone());
         chain
+    }
+
+    /// The engine's check that someone authenticated (D30) for one
+    /// blueprint, for a host that builds a middleware stack per blueprint,
+    /// and the index of the `middlewares:` entry it goes after. `None` when
+    /// the blueprint needs none (no auth middleware, or `auth: all`).
+    pub fn auth_check(&self, workflow: &str) -> Option<(usize, Arc<dyn Middleware>)> {
+        let bp = self.blueprint_repo.get_blueprint(workflow).ok()?;
+        let configs: Vec<MiddlewareConfig> = bp
+            .middlewares
+            .iter()
+            .map(|cfg| {
+                let mut cfg = cfg.clone();
+                cfg.auth_mode = bp.auth.clone();
+                cfg
+            })
+            .collect();
+        let code_auth = self.auth_middleware.lock().unwrap().clone();
+        let executor: Arc<dyn IActivityExecutor> = self.activity_executor.clone();
+        build_auth_check(
+            &configs,
+            &code_auth,
+            Some(executor),
+            Some(self.async_dispatcher.clone()),
+        )
     }
 
     fn reset_middleware_chain(&self) {
@@ -656,6 +728,7 @@ api:
                     injections: Some(Value::Object(inj)),
                     auth_claims: Some(Value::Object(claims)),
                     raw,
+                    ..Default::default()
                 },
             )
         };
@@ -1468,6 +1541,7 @@ api:
                     injections: None,
                     auth_claims: None,
                     raw: false,
+                    ..Default::default()
                 },
             );
             // A settled job answers with the route's code, as one that
@@ -1640,6 +1714,7 @@ api:
                 injections: None,
                 auth_claims: None,
                 raw,
+                ..Default::default()
             },
         )
     }
@@ -1908,5 +1983,341 @@ api:
         // Allowed: a settle step with a 2xx code, alone or in a branch.
         load("  - id: stop\n    settle: true\n    status_code: 202\n").unwrap();
         load("  - id: stop\n    terminate: true\n    status_code: 299\n").unwrap();
+    }
+
+    // --- D30: who called, and how ---
+
+    const EITHER: &str = r#"
+workflow_name: checkout
+version: "1.0.0"
+auth: any
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    includes: [/api/v1/checkout/*, /api/v1/account/*]
+    excludes: [/api/v1/checkout/quote]
+    config: {jwt_secret: change-me}
+  - name: ApiKeyAuthMiddleware
+    includes: [/api/v1/checkout/*, /api/v1/partner/*]
+    config: {api_keys: {partner-acme: k-91be42}}
+  - name: ResponseAuditMiddleware
+    activity: Audit
+steps:
+  - id: hello
+    activity: Hello
+"#;
+
+    fn token(claims: &str) -> String {
+        use crate::crypto::{base64url_encode, hmac_sha256};
+        let head = base64url_encode(br#"{"alg":"HS256","typ":"JWT"}"#);
+        let claims = base64url_encode(claims.as_bytes());
+        let sig = base64url_encode(&hmac_sha256(
+            b"change-me",
+            format!("{}.{}", head, claims).as_bytes(),
+        ));
+        format!("Bearer {}.{}.{}", head, claims, sig)
+    }
+
+    /// Runs the chain's `before`s as a host does, carrying each decision's
+    /// context to the next: the refusal's status, or the context.
+    fn run_chain(
+        engine: &Engine,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<ValueMap, (u16, String)> {
+        let headers: BTreeMap<String, String> = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let query = BTreeMap::new();
+        let mut ctx = ValueMap::new();
+        for link in engine.middleware_chain().iter() {
+            let Some(mw) = &link.middleware else { continue };
+            let req = RequestMeta {
+                method: "POST",
+                path,
+                headers: &headers,
+                query: &query,
+                client_ip: "127.0.0.1",
+                body: b"",
+                context: &ctx,
+            };
+            let d = mw.before(&req);
+            if let Some(r) = d.respond {
+                let body = crate::json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap();
+                let detail = body.as_object().unwrap()["detail"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                return Err((r.status, detail));
+            }
+            ctx.extend(d.context);
+        }
+        Ok(ctx)
+    }
+
+    #[test]
+    fn auth_any_takes_either_credential_where_both_cover() {
+        let mut engine = Engine::new("");
+        engine.register_blueprint_yaml(EITHER).unwrap();
+        let names: Vec<_> = engine
+            .middleware_chain()
+            .iter()
+            .map(|l| l.config.name.clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "BearerAuthAndClaimsMiddleware",
+                "ApiKeyAuthMiddleware",
+                crate::domain::services::AUTH_CHECK_NAME,
+                "ResponseAuditMiddleware"
+            ]
+        );
+        let jwt = token(r#"{"sub":"u-1"}"#);
+        let key = ("X-API-Key", "k-91be42");
+        let bearer = ("Authorization", jwt.as_str());
+
+        // The path table in decisions.md, D30.
+        let none = run_chain(&engine, "/api/v1/checkout/orders", &[]).unwrap_err();
+        assert_eq!(
+            none,
+            (401, "Authentication required: send an Authorization bearer token or an X-API-Key header".into())
+        );
+        let by_key = run_chain(&engine, "/api/v1/checkout/orders", &[key]).unwrap();
+        assert_eq!(by_key["client_id"], Value::String("partner-acme".into()));
+        let by_jwt = run_chain(&engine, "/api/v1/checkout/orders", &[bearer]).unwrap();
+        assert_eq!(by_jwt["auth"], Value::String("jwt".into()));
+        assert_eq!(by_jwt["user_id"], Value::String("u-1".into()));
+        assert_eq!(
+            run_chain(&engine, "/api/v1/checkout/orders", &[bearer, key])
+                .unwrap_err()
+                .0,
+            400
+        );
+
+        assert_eq!(
+            run_chain(&engine, "/api/v1/checkout/quote", &[])
+                .unwrap_err()
+                .1,
+            "Authentication required: send an X-API-Key header"
+        );
+        assert_eq!(
+            run_chain(&engine, "/api/v1/checkout/quote", &[bearer])
+                .unwrap_err()
+                .0,
+            401
+        );
+        assert!(run_chain(&engine, "/api/v1/checkout/quote", &[key]).is_ok());
+        assert_eq!(
+            run_chain(&engine, "/api/v1/account/me", &[key])
+                .unwrap_err()
+                .0,
+            401
+        );
+        assert!(run_chain(&engine, "/api/v1/account/me", &[bearer]).is_ok());
+        assert!(run_chain(&engine, "/api/v1/partner/orders", &[key]).is_ok());
+        let open = run_chain(&engine, "/api/v1/catalog", &[]).unwrap();
+        assert!(!open.contains_key("auth"));
+        assert!(run_chain(&engine, "/health", &[]).is_ok());
+
+        // Only a missing credential can be made up for by another.
+        let wrong = run_chain(
+            &engine,
+            "/api/v1/checkout/orders",
+            &[bearer, ("X-API-Key", "nope")],
+        );
+        assert_eq!(wrong.unwrap_err().0, 401);
+        let expired = token(r#"{"sub":"u-1","exp":1}"#);
+        let wrong = run_chain(
+            &engine,
+            "/api/v1/checkout/orders",
+            &[("Authorization", &expired)],
+        );
+        assert_eq!(wrong.unwrap_err().0, 401);
+
+        // A host with a stack per blueprint runs the same check.
+        let (after, _) = engine.auth_check("checkout").unwrap();
+        assert_eq!(after, 1);
+    }
+
+    #[test]
+    fn auth_all_is_todays_rule() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(&EITHER.replace("auth: any\n", ""))
+            .unwrap();
+        assert_eq!(engine.middleware_chain().len(), 3);
+        assert!(engine.auth_check("checkout").is_none());
+        let jwt = token(r#"{"sub":"u-1"}"#);
+        let only_key = run_chain(
+            &engine,
+            "/api/v1/checkout/orders",
+            &[("X-API-Key", "k-91be42")],
+        );
+        assert_eq!(only_key.unwrap_err().0, 401);
+        let both = run_chain(
+            &engine,
+            "/api/v1/checkout/orders",
+            &[("X-API-Key", "k-91be42"), ("Authorization", &jwt)],
+        )
+        .unwrap();
+        assert_eq!(both["user_id"], Value::String("u-1".into()));
+    }
+
+    #[test]
+    fn allow_anonymous_requires_nothing_where_every_cover_allows_it() {
+        let mut engine = Engine::new("");
+        let yaml = EITHER.replace(
+            "config: {jwt_secret: change-me}",
+            "config: {jwt_secret: change-me, allow_anonymous: true}",
+        );
+        engine.register_blueprint_yaml(&yaml).unwrap();
+        let ctx = run_chain(&engine, "/api/v1/account/me", &[]).unwrap();
+        assert!(!ctx.contains_key("auth"));
+        // The API key middleware covers checkout too, and allows no one.
+        assert_eq!(
+            run_chain(&engine, "/api/v1/checkout/orders", &[])
+                .unwrap_err()
+                .0,
+            401
+        );
+        let bad = run_chain(
+            &engine,
+            "/api/v1/account/me",
+            &[("Authorization", "Bearer junk")],
+        );
+        assert_eq!(bad.unwrap_err().0, 401);
+    }
+
+    #[test]
+    fn middleware_registered_as_auth_counts_under_any() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                "workflow_name: s\nversion: \"1\"\nauth: any\nmiddlewares:\n  - name: SessionAuth\nsteps:\n  - id: a\n    activity: A\n",
+            )
+            .unwrap();
+        assert_eq!(engine.middleware_chain().len(), 1);
+        engine.register_auth_middleware("SessionAuth", "a session cookie");
+        let chain = engine.middleware_chain();
+        assert_eq!(chain.len(), 2);
+        assert_eq!(
+            run_chain(&engine, "/api/s", &[]).unwrap_err(),
+            (401, "Authentication required: send a session cookie".into())
+        );
+    }
+
+    #[test]
+    fn d30_settings_are_checked_at_load() {
+        let load = |extra: &str, mws: &str| {
+            let mut engine = Engine::new("");
+            engine.register_blueprint_yaml(&format!(
+                "workflow_name: w\nversion: \"1\"\n{}middlewares:\n{}steps:\n  - id: a\n    activity: A\n",
+                extra, mws
+            ))
+        };
+        let err = load("auth: either\n", "").unwrap_err();
+        assert!(err.contains("auth must be all or any"), "{}", err);
+        let err = load("auth: true\n", "").unwrap_err();
+        assert!(err.contains("auth must be all or any"), "{}", err);
+        load("auth: ANY\n", "").unwrap();
+        load("auth: all\n", "").unwrap();
+        let err = load(
+            "",
+            "  - name: ApiKeyAuthMiddleware\n    config: {api_keys: {a: k1, b: k1}}\n",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("middleware \"ApiKeyAuthMiddleware\"") && err.contains("same key"),
+            "{}",
+            err
+        );
+        let err = load(
+            "",
+            "  - name: ResponseAuditMiddleware\n    activity: Audit\n    config: {fields: [job_id, customer_tier]}\n",
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("unknown audit field \"customer_tier\""),
+            "{}",
+            err
+        );
+        let err = load(
+            "",
+            "  - name: ApiKeyAuthMiddleware\n    config: {api_keys: [k], header_name: X-Partner-Key}\n  - name: ResponseAuditMiddleware\n    activity: Audit\n    config: {fields: [\"header:x-partner-key\"]}\n",
+        )
+        .unwrap_err();
+        assert!(err.contains("credential"), "{}", err);
+        load(
+            "",
+            "  - name: ResponseAuditMiddleware\n    config:\n      activity: Audit\n      fields: [job_id, \"claim:customer_tier\", \"header:X-Request-ID\"]\n",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn activities_get_the_caller_as_injected_values_only() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: who
+version: "1.0.0"
+api:
+  - route: /api/who
+    method: POST
+    steps:
+      - id: who
+        activity: Who
+        is_output: true
+"#,
+            )
+            .unwrap();
+        engine.register_activity_func(
+            "Who",
+            Arc::new(|input: &ValueMap| {
+                let mut out = ValueMap::new();
+                for k in ["_injected_auth", "_injected_client_id", "client_id", "auth"] {
+                    out.insert(k.into(), input.get(k).cloned().unwrap_or(Value::Null));
+                }
+                Ok(out)
+            }),
+        );
+        let route = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/who")
+            .unwrap();
+        let mut payload = ValueMap::new();
+        payload.insert("client_id".into(), Value::String("from-body".into()));
+        payload.insert("_injected_auth".into(), Value::String("forged".into()));
+        let answer = engine.call_route(
+            &route,
+            RouteRequest {
+                payload: payload.clone(),
+                auth: Some(Value::String("api_key".into())),
+                client_id: Some(Value::String("partner-acme".into())),
+                ..Default::default()
+            },
+        );
+        let body = answer.body.as_object().unwrap().clone();
+        assert_eq!(body["_injected_auth"], Value::String("api_key".into()));
+        assert_eq!(
+            body["_injected_client_id"],
+            Value::String("partner-acme".into())
+        );
+        assert_eq!(body["client_id"], Value::String("from-body".into()));
+        assert_eq!(body["auth"], Value::Null);
+
+        // Without a caller, what the client sent under those keys is dropped.
+        let answer = engine.call_route(
+            &route,
+            RouteRequest {
+                payload,
+                ..Default::default()
+            },
+        );
+        let body = answer.body.as_object().unwrap().clone();
+        assert_eq!(body["_injected_auth"], Value::Null);
     }
 }

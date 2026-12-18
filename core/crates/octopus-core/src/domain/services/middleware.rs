@@ -9,7 +9,10 @@ mod request;
 mod tests;
 
 pub use builtins::*;
-pub use factory::{build_middleware, build_middleware_with_hooks, MiddlewareHooks};
+pub use factory::{
+    api_keys_from_config, auth_cover, build_auth_check, build_middleware,
+    build_middleware_with_hooks, validate_blueprint_middleware, ApiKeys, MiddlewareHooks,
+};
 pub use request::{
     Decision, ErrorResponder, Middleware, RequestMeta, Response, ResponseMeta, JSON_CONTENT_TYPE,
 };

@@ -528,6 +528,11 @@ pub struct MiddlewareConfig {
     pub includes: Vec<String>,
     pub exceptions: Vec<MiddlewareExceptionConfig>,
     pub config: ValueMap,
+    /// The blueprint's top-level `auth` (`all`, the default, or `any`, D30),
+    /// copied to each of its middleware so an auth middleware built from
+    /// this entry alone knows how it combines with the others. A blueprint
+    /// sets it for all its entries; it is not read from the entry.
+    pub auth_mode: String,
 }
 
 impl MiddlewareConfig {
@@ -556,7 +561,18 @@ impl MiddlewareConfig {
         if !self.config.is_empty() {
             m.insert("config".to_string(), Value::Object(self.config.clone()));
         }
+        if !self.auth_mode.is_empty() {
+            m.insert(
+                "auth_mode".to_string(),
+                Value::String(self.auth_mode.clone()),
+            );
+        }
         Value::Object(m)
+    }
+
+    /// `auth: any` on the blueprint this entry came from (D30).
+    pub fn auth_any(&self) -> bool {
+        self.auth_mode == "any"
     }
 
     pub fn from_value(v: &Value) -> Option<Self> {
@@ -594,6 +610,7 @@ impl MiddlewareConfig {
             m.includes = to_string_vec(Some(inc));
         }
         m.exceptions = parse_middleware_exceptions(raw.get("exceptions"));
+        m.auth_mode = get_str(raw, "auth_mode").trim().to_lowercase();
 
         let mut cfg = ValueMap::new();
         if let Some(nested_cfg) = raw.get("config").and_then(|x| x.as_object()) {
@@ -610,6 +627,7 @@ impl MiddlewareConfig {
             "include",
             "exceptions",
             "config",
+            "auth_mode",
         ]
         .into_iter()
         .collect();
@@ -688,6 +706,9 @@ pub struct WorkflowBlueprint {
     pub mode: String,
     pub compensation_mode: String,
     pub allowed_initiator_roles: Vec<String>,
+    /// How the auth middlewares covering a path combine (D30): `all` (the
+    /// default when empty) or `any`. Any other value is refused at load.
+    pub auth: String,
     pub middlewares: Vec<MiddlewareConfig>,
     pub steps: Vec<WorkflowStep>,
     pub api: Vec<APIEndpointConfig>,
@@ -738,12 +759,19 @@ impl WorkflowBlueprint {
             mode: get_str(map, "mode"),
             compensation_mode: get_str(map, "compensation_mode"),
             allowed_initiator_roles: to_string_vec(map.get("allowed_initiator_roles")),
+            auth: match map.get("auth") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(s)) => s.trim().to_lowercase(),
+                // Not a string: kept as written, so `validate` names it.
+                Some(other) => other.to_json_string(),
+            },
             ..Default::default()
         };
 
         if let Some(mws) = map.get("middlewares").and_then(|x| x.as_array()) {
             for item in mws {
-                if let Some(mw) = MiddlewareConfig::from_value(item) {
+                if let Some(mut mw) = MiddlewareConfig::from_value(item) {
+                    mw.auth_mode = bp.auth.clone();
                     bp.middlewares.push(mw);
                 }
             }
@@ -906,6 +934,13 @@ impl WorkflowBlueprint {
             return Err(format!(
                 "blueprint {:?}: allowed_initiator_roles is not supported; use an auth middleware",
                 self.workflow_name
+            ));
+        }
+        // D30: how auth middlewares combine.
+        if !matches!(self.auth.as_str(), "" | "all" | "any") {
+            return Err(format!(
+                "blueprint {:?}: auth must be all or any, not {:?}",
+                self.workflow_name, self.auth
             ));
         }
 

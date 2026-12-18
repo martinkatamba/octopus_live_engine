@@ -1,11 +1,11 @@
 //! Builds the built-in middleware a blueprint's `middlewares:` list names.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::builtins::*;
-use super::request::Middleware;
-use crate::domain::models::MiddlewareConfig;
+use super::request::{ErrorResponder, Middleware};
+use crate::domain::models::{MiddlewareConfig, WorkflowBlueprint};
 use crate::domain::ports::{IActivityExecutor, IAsyncActivityDispatcher};
 use crate::json::{Value, ValueMap};
 
@@ -79,6 +79,8 @@ pub fn build_middleware_with_hooks(
             );
             mw.token_header = get_string_from_map(&cfg.config, "token_header", "Authorization");
             mw.includes = cfg.includes.clone();
+            mw.auth_any = cfg.auth_any();
+            mw.allow_anonymous = get_bool_from_map(&cfg.config, "allow_anonymous", false);
             Some(Arc::new(mw))
         }
         "ratelimitmiddleware" | "ratelimit" | "ratelimiter" => {
@@ -149,8 +151,7 @@ pub fn build_middleware_with_hooks(
             Some(Arc::new(mw))
         }
         "apikeyauthmiddleware" | "apikeyauth" | "apikey" | "apikeyauthmw" => {
-            let def_keys = get_string_slice_from_map(&cfg.config, "valid_keys", Vec::new());
-            let keys = get_string_slice_from_map(&cfg.config, "api_keys", def_keys);
+            let (keys, named) = api_keys_from_config(&cfg.config).unwrap_or_default();
             let mut mw = ApiKeyAuthMiddleware::new(
                 keys,
                 cfg.excludes.clone(),
@@ -160,6 +161,9 @@ pub fn build_middleware_with_hooks(
             );
             mw.header_name = get_string_from_map(&cfg.config, "header_name", "X-API-Key");
             mw.includes = cfg.includes.clone();
+            mw.named_keys = named;
+            mw.auth_any = cfg.auth_any();
+            mw.allow_anonymous = get_bool_from_map(&cfg.config, "allow_anonymous", false);
             Some(Arc::new(mw))
         }
         "rediscachemiddleware" | "rediscache" | "cachemiddleware" | "cache" => {
@@ -216,28 +220,246 @@ pub fn build_middleware_with_hooks(
             Some(Arc::new(mw))
         }
         "responseauditmiddleware" | "responseaudit" | "auditlogmiddleware" | "auditmiddleware" => {
-            Some(Arc::new(ResponseAuditMiddleware::new(
-                &cfg.activity,
-                cfg.is_async,
-                cfg.excludes.clone(),
-                executor,
-                dispatcher,
-            )))
+            Some(Arc::new(build_audit(cfg, executor, dispatcher)))
         }
         _ => {
             if cfg.r#type.eq_ignore_ascii_case("post-request") && !cfg.activity.is_empty() {
-                Some(Arc::new(ResponseAuditMiddleware::new(
-                    &cfg.activity,
-                    cfg.is_async,
-                    cfg.excludes.clone(),
-                    executor,
-                    dispatcher,
-                )))
+                Some(Arc::new(build_audit(cfg, executor, dispatcher)))
             } else {
                 None
             }
         }
     }
+}
+
+fn build_audit(
+    cfg: &MiddlewareConfig,
+    executor: Option<Arc<dyn IActivityExecutor>>,
+    dispatcher: Option<Arc<dyn IAsyncActivityDispatcher>>,
+) -> ResponseAuditMiddleware {
+    // `activity` may sit under `config:` too, as other settings do.
+    let activity = if cfg.activity.is_empty() {
+        get_string_from_map(&cfg.config, "activity", "")
+    } else {
+        cfg.activity.clone()
+    };
+    let is_async = cfg.is_async
+        || get_bool_from_map(&cfg.config, "async", false)
+        || get_bool_from_map(&cfg.config, "is_async", false);
+    let mut mw = ResponseAuditMiddleware::new(
+        &activity,
+        is_async,
+        cfg.excludes.clone(),
+        executor,
+        dispatcher,
+    );
+    // A blueprint's `fields` were checked when it loaded.
+    if let Ok(fields) = parse_audit_fields(cfg.config.get("fields"), &[]) {
+        mw.fields = fields;
+    }
+    mw
+}
+
+/// The built-in auth middleware a name means (D30), from its normalized name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuiltInAuth {
+    Bearer,
+    ApiKey,
+}
+
+fn built_in_auth(name: &str) -> Option<BuiltInAuth> {
+    match name.trim().to_lowercase().replace(['_', '-'], "").as_str() {
+        "bearerauthandclaimsmiddleware"
+        | "bearerauth"
+        | "bearerauthandclaims"
+        | "jwtauthmiddleware"
+        | "jwtauth" => Some(BuiltInAuth::Bearer),
+        "apikeyauthmiddleware" | "apikeyauth" | "apikey" | "apikeyauthmw" => {
+            Some(BuiltInAuth::ApiKey)
+        }
+        _ => None,
+    }
+}
+
+fn is_audit(cfg: &MiddlewareConfig) -> bool {
+    match cfg
+        .name
+        .trim()
+        .to_lowercase()
+        .replace(['_', '-'], "")
+        .as_str()
+    {
+        "responseauditmiddleware" | "responseaudit" | "auditlogmiddleware" | "auditmiddleware" => {
+            true
+        }
+        _ => cfg.r#type.eq_ignore_ascii_case("post-request") && !cfg.activity.is_empty(),
+    }
+}
+
+fn with_article(s: String) -> String {
+    let an = s.chars().next().is_some_and(|c| "aeiouxAEIOUX".contains(c));
+    format!("{} {}", if an { "an" } else { "a" }, s)
+}
+
+/// What `cfg` covers as an auth middleware (D30), or `None` when it isn't
+/// one. `code_auth` maps the names of middleware registered in code as auth
+/// to what a caller sends them; a name there wins over a built-in's.
+pub fn auth_cover(
+    cfg: &MiddlewareConfig,
+    code_auth: &BTreeMap<String, String>,
+) -> Option<AuthCover> {
+    let name = cfg.name.trim();
+    let (credential, header) = if let Some(credential) = code_auth.get(name) {
+        let credential = if credential.trim().is_empty() {
+            format!("credentials for {}", name)
+        } else {
+            credential.trim().to_string()
+        };
+        (credential, String::new())
+    } else {
+        match built_in_auth(name)? {
+            BuiltInAuth::Bearer => {
+                let h = get_string_from_map(&cfg.config, "token_header", "Authorization");
+                (with_article(format!("{} bearer token", h)), h)
+            }
+            BuiltInAuth::ApiKey => {
+                let h = get_string_from_map(&cfg.config, "header_name", "X-API-Key");
+                (with_article(format!("{} header", h)), h)
+            }
+        }
+    };
+    Some(AuthCover {
+        name: name.to_string(),
+        excludes: cfg.excludes.clone(),
+        includes: cfg.includes.clone(),
+        allow_anonymous: get_bool_from_map(&cfg.config, "allow_anonymous", false),
+        credential,
+        header,
+    })
+}
+
+/// The engine's check that someone authenticated (D30), for the middleware
+/// `configs` in chain order, and the index it goes after (the last auth
+/// middleware's). `None` when no auth middleware among them comes from a
+/// blueprint with `auth: any`: with `all`, each refuses a missing
+/// credential itself. Its refusals follow the auth middlewares' `exceptions`.
+pub fn build_auth_check(
+    configs: &[MiddlewareConfig],
+    code_auth: &BTreeMap<String, String>,
+    executor: Option<Arc<dyn IActivityExecutor>>,
+    dispatcher: Option<Arc<dyn IAsyncActivityDispatcher>>,
+) -> Option<(usize, Arc<dyn Middleware>)> {
+    let mut covers = Vec::new();
+    let mut exceptions = Vec::new();
+    let mut last = None;
+    for (i, cfg) in configs.iter().enumerate() {
+        let Some(cover) = auth_cover(cfg, code_auth) else {
+            continue;
+        };
+        last = Some(i);
+        if cfg.auth_any() {
+            covers.push(cover);
+            exceptions.extend(cfg.exceptions.iter().cloned());
+        }
+    }
+    if covers.is_empty() {
+        return None;
+    }
+    let check = AuthCheckMiddleware {
+        covers,
+        errors: ErrorResponder::new(exceptions, executor, dispatcher),
+    };
+    Some((last?, Arc::new(check)))
+}
+
+/// An API key middleware's keys: those given in a list, and those given by
+/// name as `(name, key)`.
+pub type ApiKeys = (Vec<String>, Vec<(String, String)>);
+
+/// An API key middleware's keys: `(listed, named)`. `api_keys` wins over
+/// `valid_keys`; each may be a list or a map from a name to a key (D30).
+/// Refused: a map with an empty name or key, a key that isn't a string,
+/// and one key under two names.
+pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
+    let value = config.get("api_keys").or_else(|| config.get("valid_keys"));
+    match value {
+        Some(Value::Array(items)) => Ok((
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect(),
+            Vec::new(),
+        )),
+        Some(Value::Object(map)) => {
+            let mut named: Vec<(String, String)> = Vec::with_capacity(map.len());
+            for (name, key) in map {
+                if name.trim().is_empty() {
+                    return Err("an API key's name can't be empty".to_string());
+                }
+                let key = match key {
+                    Value::String(k) if !k.is_empty() => k.clone(),
+                    Value::String(_) | Value::Null => {
+                        return Err(format!("API key {:?} is empty", name))
+                    }
+                    _ => return Err(format!("API key {:?} must be a string", name)),
+                };
+                if let Some((other, _)) = named.iter().find(|(_, k)| *k == key) {
+                    return Err(format!(
+                        "API keys {:?} and {:?} are the same key; give each caller its own",
+                        other, name
+                    ));
+                }
+                named.push((name.clone(), key));
+            }
+            Ok((Vec::new(), named))
+        }
+        _ => Ok((Vec::new(), Vec::new())),
+    }
+}
+
+/// The load checks on a blueprint's middleware (D30): API keys by name and
+/// an audit's `fields`, which may not name a credential header (the API key
+/// and JWT middlewares' own headers included).
+pub fn validate_blueprint_middleware(bp: &WorkflowBlueprint) -> Result<(), String> {
+    let mut credential_headers: Vec<String> = AUDIT_CREDENTIAL_HEADERS
+        .iter()
+        .map(|h| h.to_string())
+        .collect();
+    for cfg in &bp.middlewares {
+        let err = |msg: String| {
+            format!(
+                "blueprint {:?} middleware {:?}: {}",
+                bp.workflow_name, cfg.name, msg
+            )
+        };
+        match built_in_auth(&cfg.name) {
+            Some(BuiltInAuth::ApiKey) => {
+                api_keys_from_config(&cfg.config).map_err(err)?;
+                credential_headers.push(get_string_from_map(
+                    &cfg.config,
+                    "header_name",
+                    "X-API-Key",
+                ));
+            }
+            Some(BuiltInAuth::Bearer) => {
+                credential_headers.push(get_string_from_map(
+                    &cfg.config,
+                    "token_header",
+                    "Authorization",
+                ));
+            }
+            None => {}
+        }
+    }
+    for cfg in bp.middlewares.iter().filter(|c| is_audit(c)) {
+        parse_audit_fields(cfg.config.get("fields"), &credential_headers).map_err(|msg| {
+            format!(
+                "blueprint {:?} middleware {:?}: {}",
+                bp.workflow_name, cfg.name, msg
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn get_int_from_map(m: &ValueMap, key: &str, def: i32) -> i32 {

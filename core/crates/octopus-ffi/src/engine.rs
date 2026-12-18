@@ -937,7 +937,10 @@ fn string_list(v: Option<&Value>) -> Vec<String> {
 
 /// Runs a declared route and writes the answer `{status, headers, body}`.
 /// `request_json` is `{payload, job_id_candidates, client_ip, injections,
-/// auth_claims, raw}`; every field is optional.
+/// auth_claims, auth, client_id, raw}`; every field is optional. `auth` and
+/// `client_id` are the caller auth middleware recorded in the request
+/// context (D30); activities get them as `_injected_auth` and
+/// `_injected_client_id`.
 ///
 /// # Safety
 /// `engine` is a live engine; `method`, `route` and `request_json` are
@@ -974,6 +977,8 @@ pub unsafe extern "C" fn octopus_call_route(
                 .to_string(),
             injections: req.get("injections").cloned(),
             auth_claims: req.get("auth_claims").cloned(),
+            auth: req.get("auth").cloned(),
+            client_id: req.get("client_id").cloned(),
             raw: req.get("raw").and_then(|v| v.as_bool()).unwrap_or(false),
         };
         let answer = engine.call_route(&declared, request);
@@ -1340,14 +1345,19 @@ pub unsafe extern "C" fn octopus_blueprint_middleware_new(
             .blueprint_repo
             .get_blueprint(workflow)
             .map_err(Error::not_found)?;
-        let cfg = bp.middlewares.get(index).ok_or_else(|| {
-            Error::not_found(format!(
-                "'{}' has no middleware at index {}",
-                workflow, index
-            ))
-        })?;
+        let mut cfg = bp
+            .middlewares
+            .get(index)
+            .ok_or_else(|| {
+                Error::not_found(format!(
+                    "'{}' has no middleware at index {}",
+                    workflow, index
+                ))
+            })?
+            .clone();
+        cfg.auth_mode = bp.auth.clone();
         let executor: Arc<dyn IActivityExecutor> = engine.activity_executor.clone();
-        let mw = build_middleware(cfg, Some(executor), Some(engine.async_dispatcher.clone()))
+        let mw = build_middleware(&cfg, Some(executor), Some(engine.async_dispatcher.clone()))
             .ok_or_else(|| {
                 Error::not_found(format!("no built-in middleware named '{}'", cfg.name))
             })?;
@@ -1356,8 +1366,77 @@ pub unsafe extern "C" fn octopus_blueprint_middleware_new(
     })
 }
 
-/// Frees a middleware from [`octopus_middleware_new`] or
-/// [`octopus_blueprint_middleware_new`]. Null is ignored.
+/// The engine's check that someone authenticated (D30) for a registered
+/// blueprint with `auth: any`, stored in `*out`, and in `*after` the index
+/// of the `middlewares:` entry it runs after (the last auth middleware). A
+/// host that builds a middleware stack per blueprint runs it there, as a
+/// built-in. `OCTOPUS_ERR_NOT_FOUND` when the blueprint needs none (or is
+/// unknown).
+///
+/// # Safety
+/// `engine` is a live engine, `workflow` a NUL-terminated string, `after`
+/// and `out` writable. The middleware may outlive the engine.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_blueprint_auth_check_new(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    after: *mut usize,
+    out: *mut *mut OctopusMiddleware,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let out = out.as_mut().ok_or_else(|| Error::argument("out is null"))?;
+        *out = std::ptr::null_mut();
+        let after = after
+            .as_mut()
+            .ok_or_else(|| Error::argument("after is null"))?;
+        let workflow = text(workflow, "workflow")?;
+        let (index, mw) = e
+            .engine
+            .read()
+            .unwrap()
+            .auth_check(workflow)
+            .ok_or_else(|| Error::not_found(format!("'{}' needs no auth check", workflow)))?;
+        *after = index;
+        *out = Box::into_raw(Box::new(OctopusMiddleware { mw }));
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Counts the middleware `name`, which the host runs, as auth (D30): under
+/// `auth: any` it takes part in the engine's check that someone
+/// authenticated. It records its caller by setting `auth` (and `client_id`
+/// or `user_id`) in the request context. `credential` (may be null) is
+/// what a caller sends it, for the refusal.
+///
+/// # Safety
+/// `engine` is a live engine; `name` is a NUL-terminated string and
+/// `credential` one or null.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_register_auth_middleware(
+    engine: *const OctopusEngine,
+    name: *const c_char,
+    credential: *const c_char,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let name = text(name, "name")?;
+        let credential = if credential.is_null() {
+            ""
+        } else {
+            text(credential, "credential")?
+        };
+        e.engine
+            .read()
+            .unwrap()
+            .register_auth_middleware(name, credential);
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Frees a middleware from [`octopus_middleware_new`],
+/// [`octopus_blueprint_middleware_new`] or
+/// [`octopus_blueprint_auth_check_new`]. Null is ignored.
 ///
 /// # Safety
 /// `mw` is null or a middleware not yet freed, and no call is using it.
