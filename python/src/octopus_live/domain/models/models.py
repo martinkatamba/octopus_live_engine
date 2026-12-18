@@ -51,6 +51,9 @@ class WorkflowStep:
     terminate: bool = False
     settle: bool = False
     reason: Optional[str] = None
+    # On a settle/terminate step: the code a declared route answers when the
+    # job settles there, 200-299 (decision D29). None: the route's own code.
+    status_code: Optional[int] = None
     dynamic_branching: Optional[Dict[str, Any]] = None
     is_output: bool = False
     # A pivot is the point of no return: once it has run, earlier steps are
@@ -255,6 +258,10 @@ class WorkflowBlueprint:
         return fields, mask_value
 
 
+# The trace activity of the step that settled a job, in both engines.
+SETTLE_ACTIVITY = "terminate_settle"
+
+
 @dataclass
 class StepExecutionTrace:
     step_id: str
@@ -290,6 +297,10 @@ class ExecutionState:
     error_type: Optional[str] = None
     client_host: Optional[str] = None
     duration_ms: Optional[float] = None
+    # The HTTP code the request that ran the job was answered with (decision
+    # D29): a declared route's or its settle step's, the failure's, or 202 for
+    # /initiate. None until the job is answered, and for one started from code.
+    status_code: Optional[int] = None
     # The unmasked output a declared api: route responds with. Everything
     # else about a job is masked (decision D5); stores never persist this.
     route_output: Optional[Dict[str, Any]] = dc_field(default=None, repr=False, compare=False)

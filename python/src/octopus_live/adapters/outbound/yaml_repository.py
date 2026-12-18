@@ -430,6 +430,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
             terminate=terminate,
             settle=terminate,
             reason=raw_step.get("reason"),
+            status_code=raw_step.get("status_code"),
             dynamic_branching=raw_step.get("dynamic_branching"),
             is_output=is_output,
             pivot=bool(raw_step.get("pivot")),

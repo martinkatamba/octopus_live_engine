@@ -65,6 +65,12 @@ public class WorkflowStep
     public bool Terminate { get; set; }
     public bool Settle { get; set; }
     public string? Reason { get; set; }
+
+    /// <summary>
+    /// On a <c>settle</c> or <c>terminate</c> step: the code a declared route answers
+    /// when the job settles there, from 200 to 299 (D29). Null: the route's own code.
+    /// </summary>
+    public int? StatusCode { get; set; }
     public Dictionary<string, object>? DynamicBranching { get; set; }
     public bool IsOutput { get; set; }
     public bool Output { get; set; }
@@ -323,6 +329,13 @@ public class ExecutionState
     public string? Error { get; set; }
     public int? ErrorCode { get; set; }
     public string? ErrorType { get; set; }
+
+    /// <summary>
+    /// The HTTP code the request that ran the job was answered with (D29): a declared
+    /// route's code or its settle step's, the failure's code, or 202 for <c>/initiate</c>.
+    /// Null until the job is answered, and for a job started from code.
+    /// </summary>
+    public int? StatusCode { get; set; }
 
     /// <summary>
     /// The real output a declared <c>api:</c> route answers with, when the core ran the

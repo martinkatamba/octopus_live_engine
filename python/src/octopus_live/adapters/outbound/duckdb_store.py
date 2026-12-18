@@ -50,9 +50,12 @@ class DuckDbStateStore(IStateStore):
                 output_data VARCHAR,
                 error VARCHAR,
                 started_at VARCHAR,
-                finished_at VARCHAR
+                finished_at VARCHAR,
+                status_code INTEGER
             )
         """)
+        # A file from before status_code (decision D29) gets the column.
+        self._conn.execute("ALTER TABLE execution_states ADD COLUMN IF NOT EXISTS status_code INTEGER")
         self._conn.execute("""
             CREATE TABLE IF NOT EXISTS step_traces (
                 job_id VARCHAR,
@@ -81,11 +84,16 @@ class DuckDbStateStore(IStateStore):
             # Upsert into DuckDB
             self._conn.execute("DELETE FROM execution_states WHERE job_id = ?", [state.job_id])
             self._conn.execute("""
-                INSERT INTO execution_states VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO execution_states (
+                    job_id, workflow_name, status, route, method,
+                    current_step_id, current_index, total_steps,
+                    data, output_data, error, started_at, finished_at, status_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 state.job_id, state.workflow_name, status_str, state.route, state.method,
                 state.current_step_id, state.current_index, state.total_steps,
-                data_json, output_json, state.error, state.started_at, state.finished_at
+                data_json, output_json, state.error, state.started_at, state.finished_at,
+                state.status_code
             ])
 
             self._conn.execute("DELETE FROM step_traces WHERE job_id = ?", [state.job_id])
@@ -107,7 +115,7 @@ class DuckDbStateStore(IStateStore):
             res = self._conn.execute("""
                 SELECT job_id, workflow_name, status, route, method,
                        current_step_id, current_index, total_steps,
-                       data, output_data, error, started_at, finished_at
+                       data, output_data, error, started_at, finished_at, status_code
                 FROM execution_states WHERE job_id = ?
             """, [job_id]).fetchone()
 
@@ -154,6 +162,7 @@ class DuckDbStateStore(IStateStore):
                 error=res[10],
                 started_at=res[11],
                 finished_at=res[12],
+                status_code=int(res[13]) if res[13] is not None else None,
                 traces=traces
             )
 

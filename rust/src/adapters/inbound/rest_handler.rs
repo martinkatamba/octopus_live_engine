@@ -9,9 +9,9 @@ use crate::crypto::constant_time_eq;
 use crate::domain::models::{EngineOptions, ExecutionState, ExecutionStatus, WorkflowBlueprint};
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
-    apply_injections, choose_job_id, decide_tooling_access, failure_body, public_data,
-    public_traces, run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest, ToolingDecision,
-    ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
+    apply_injections, choose_job_id, decide_tooling_access, failure_body, job_list_item,
+    public_data, public_traces, run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest,
+    ToolingDecision, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
@@ -137,70 +137,6 @@ fn fail_response(
 ) {
     let (code, body) = failure_body(state, err, opts);
     c.json(code, body);
-}
-
-fn format_job_item(s: &ExecutionState) -> Value {
-    let status_str = s.status.as_str().to_string();
-    let is_completed = s.status == ExecutionStatus::Completed;
-    let is_failed = s.status == ExecutionStatus::Failed || s.status == ExecutionStatus::RolledBack;
-    let status_code: i64 = if is_failed {
-        s.error_code
-            .filter(|&c| c > 0)
-            .map(|c| c as i64)
-            .unwrap_or(500)
-    } else if !is_completed {
-        0
-    } else {
-        200
-    };
-
-    let client_host = if !s.client_host.is_empty() {
-        s.client_host.clone()
-    } else if let Some(ch) = s
-        .data
-        .get("client_host")
-        .and_then(|v| v.as_str())
-        .filter(|v| !v.is_empty())
-    {
-        ch.to_string()
-    } else if let Some(ci) = s
-        .data
-        .get("client_ip")
-        .and_then(|v| v.as_str())
-        .filter(|v| !v.is_empty())
-    {
-        ci.to_string()
-    } else {
-        "127.0.0.1".to_string()
-    };
-
-    let method = if s.method.is_empty() {
-        "POST".to_string()
-    } else {
-        s.method.to_uppercase()
-    };
-    let route = if s.route.is_empty() {
-        "-".to_string()
-    } else {
-        s.route.clone()
-    };
-
-    Value::Object(vmap! {
-        "job_id" => s.job_id.clone(),
-        "workflow_name" => s.workflow_name.clone(),
-        "workflow" => s.workflow_name.clone(),
-        "status" => status_str,
-        "status_code" => status_code,
-        "route" => route,
-        "method" => method,
-        "source_ip" => client_host.clone(),
-        "client_host" => client_host,
-        "duration_ms" => s.duration_ms,
-        "started_at" => s.started_at.clone(),
-        "finished_at" => s.finished_at.clone().map(Value::String).unwrap_or(Value::Null),
-        "error" => s.error.clone().map(Value::String).unwrap_or(Value::Null),
-        "error_type" => s.error_type.clone().map(Value::String).unwrap_or(Value::Null),
-    })
 }
 
 pub fn register_live_routes_with_config(
@@ -578,7 +514,7 @@ pub fn register_live_routes_with_config(
                     .unwrap_or(100);
                 match wf_uc.list_execution_states(&wf, limit) {
                     Ok(states) => {
-                        let items: Vec<Value> = states.iter().map(format_job_item).collect();
+                        let items: Vec<Value> = states.iter().map(job_list_item).collect();
                         c.json(200, Value::Array(items));
                     }
                     Err(e) => {
@@ -604,7 +540,7 @@ pub fn register_live_routes_with_config(
                     .unwrap_or(100);
                 match wf_uc.list_execution_states(&wf, limit) {
                     Ok(states) => {
-                        let items: Vec<Value> = states.iter().map(format_job_item).collect();
+                        let items: Vec<Value> = states.iter().map(job_list_item).collect();
                         c.json(200, Value::Array(items));
                     }
                     Err(e) => {
@@ -1038,7 +974,7 @@ pub fn register_live_routes_with_config(
                         .unwrap_or(100);
                     match wf_uc.list_execution_states(&w_name, limit) {
                         Ok(states) => {
-                            let items: Vec<Value> = states.iter().map(format_job_item).collect();
+                            let items: Vec<Value> = states.iter().map(job_list_item).collect();
                             c.json(200, Value::Array(items));
                         }
                         Err(e) => {
@@ -1100,7 +1036,12 @@ pub fn register_live_routes_with_config(
                     for (k, v) in &answer.headers {
                         c.header(k, v);
                     }
-                    c.json(answer.status, answer.body);
+                    // A 204 (a settle step's `status_code`, D29) has no body.
+                    if answer.status == 204 {
+                        c.no_content(204);
+                    } else {
+                        c.json(answer.status, answer.body);
+                    }
                 }),
             );
         }

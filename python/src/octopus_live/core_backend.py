@@ -128,8 +128,9 @@ def state_from_core(d: Optional[Dict[str, Any]]) -> Optional[ExecutionState]:
         return None
     fields = {k: v for k, v in d.items() if k in _STATE_FIELDS}
     fields["status"] = _status(fields.get("status", "IDLE"))
-    if fields.get("error_code") == 0:
-        fields["error_code"] = None
+    for key in ("error_code", "status_code"):
+        if fields.get(key) == 0:
+            fields[key] = None
     fields["traces"] = [
         StepExecutionTrace(**{k: v for k, v in t.items() if k in _TRACE_FIELDS}) for t in d.get("traces") or []
     ]

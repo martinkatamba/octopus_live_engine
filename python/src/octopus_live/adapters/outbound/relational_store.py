@@ -56,6 +56,7 @@ ADDED_COLUMNS: Tuple[Tuple[str, str, str], ...] = (
     ("execution_states", "duration_ms", "real"),
     ("execution_states", "error_code", "int"),
     ("execution_states", "error_type", "text"),
+    ("execution_states", "status_code", "int"),
     ("step_traces", "duration_ms", "real"),
 )
 
@@ -89,7 +90,8 @@ class SqliteDialect(SqlDialect):
                 client_host TEXT,
                 duration_ms REAL,
                 error_code INTEGER,
-                error_type TEXT
+                error_type TEXT,
+                status_code INTEGER
             )
         """
 
@@ -117,8 +119,8 @@ class SqliteDialect(SqlDialect):
                 job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                client_host, duration_ms, error_code, error_type, status_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(job_id) DO UPDATE SET
                 status=excluded.status,
                 route=excluded.route,
@@ -133,7 +135,8 @@ class SqliteDialect(SqlDialect):
                 client_host=excluded.client_host,
                 duration_ms=excluded.duration_ms,
                 error_code=excluded.error_code,
-                error_type=excluded.error_type
+                error_type=excluded.error_type,
+                status_code=excluded.status_code
         """
 
     def get_insert_step_trace_sql(self) -> str:
@@ -150,7 +153,7 @@ class SqliteDialect(SqlDialect):
             SELECT job_id, workflow_name, status, route, method,
                    current_step_id, current_index, total_steps,
                    data, output_data, error, started_at, finished_at,
-                   client_host, duration_ms, error_code, error_type
+                   client_host, duration_ms, error_code, error_type, status_code
             FROM execution_states WHERE job_id = ?
         """
 
@@ -201,7 +204,8 @@ class PostgresDialect(SqlDialect):
                 client_host VARCHAR(255),
                 duration_ms DOUBLE PRECISION,
                 error_code INT,
-                error_type VARCHAR(255)
+                error_type VARCHAR(255),
+                status_code INT
             );
             CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
         """
@@ -230,8 +234,8 @@ class PostgresDialect(SqlDialect):
                 job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                client_host, duration_ms, error_code, error_type, status_code
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (job_id) DO UPDATE SET
                 status = EXCLUDED.status,
                 route = EXCLUDED.route,
@@ -246,7 +250,8 @@ class PostgresDialect(SqlDialect):
                 client_host = EXCLUDED.client_host,
                 duration_ms = EXCLUDED.duration_ms,
                 error_code = EXCLUDED.error_code,
-                error_type = EXCLUDED.error_type
+                error_type = EXCLUDED.error_type,
+                status_code = EXCLUDED.status_code
         """
 
     def get_insert_step_trace_sql(self) -> str:
@@ -263,7 +268,7 @@ class PostgresDialect(SqlDialect):
             SELECT job_id, workflow_name, status, route, method,
                    current_step_id, current_index, total_steps,
                    data, output_data, error, started_at, finished_at,
-                   client_host, duration_ms, error_code, error_type
+                   client_host, duration_ms, error_code, error_type, status_code
             FROM execution_states WHERE job_id = %s
         """
 
@@ -315,6 +320,7 @@ class MySqlDialect(SqlDialect):
                 duration_ms DOUBLE,
                 error_code INT,
                 error_type VARCHAR(255),
+                status_code INT,
                 INDEX idx_exec_states_wf_started (workflow_name, started_at DESC)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         """
@@ -344,8 +350,8 @@ class MySqlDialect(SqlDialect):
                 job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                client_host, duration_ms, error_code, error_type, status_code
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 status = VALUES(status),
                 route = VALUES(route),
@@ -360,7 +366,8 @@ class MySqlDialect(SqlDialect):
                 client_host = VALUES(client_host),
                 duration_ms = VALUES(duration_ms),
                 error_code = VALUES(error_code),
-                error_type = VALUES(error_type)
+                error_type = VALUES(error_type),
+                status_code = VALUES(status_code)
         """
 
     def get_insert_step_trace_sql(self) -> str:
@@ -377,7 +384,7 @@ class MySqlDialect(SqlDialect):
             SELECT job_id, workflow_name, status, route, method,
                    current_step_id, current_index, total_steps,
                    data, output_data, error, started_at, finished_at,
-                   client_host, duration_ms, error_code, error_type
+                   client_host, duration_ms, error_code, error_type, status_code
             FROM execution_states WHERE job_id = %s
         """
 
@@ -433,7 +440,8 @@ class SqlServerDialect(SqlDialect):
                     client_host NVARCHAR(255),
                     duration_ms FLOAT,
                     error_code INT,
-                    error_type NVARCHAR(255)
+                    error_type NVARCHAR(255),
+                    status_code INT
                 );
                 CREATE INDEX idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
             END
@@ -467,7 +475,7 @@ class SqlServerDialect(SqlDialect):
                 SELECT %s AS job_id, %s AS workflow_name, %s AS status, %s AS route, %s AS method,
                        %s AS current_step_id, %s AS current_index, %s AS total_steps,
                        %s AS data, %s AS output_data, %s AS error, %s AS started_at, %s AS finished_at,
-                       %s AS client_host, %s AS duration_ms, %s AS error_code, %s AS error_type
+                       %s AS client_host, %s AS duration_ms, %s AS error_code, %s AS error_type, %s AS status_code
             ) AS source
             ON target.job_id = source.job_id
             WHEN MATCHED THEN
@@ -485,18 +493,19 @@ class SqlServerDialect(SqlDialect):
                     client_host = source.client_host,
                     duration_ms = source.duration_ms,
                     error_code = source.error_code,
-                    error_type = source.error_type
+                    error_type = source.error_type,
+                    status_code = source.status_code
             WHEN NOT MATCHED THEN
                 INSERT (
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
                     data, output_data, error, started_at, finished_at,
-                    client_host, duration_ms, error_code, error_type
+                    client_host, duration_ms, error_code, error_type, status_code
                 ) VALUES (
                     source.job_id, source.workflow_name, source.status, source.route, source.method,
                     source.current_step_id, source.current_index, source.total_steps,
                     source.data, source.output_data, source.error, source.started_at, source.finished_at,
-                    source.client_host, source.duration_ms, source.error_code, source.error_type
+                    source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code
                 );
         """
 
@@ -514,7 +523,7 @@ class SqlServerDialect(SqlDialect):
             SELECT job_id, workflow_name, status, route, method,
                    current_step_id, current_index, total_steps,
                    data, output_data, error, started_at, finished_at,
-                   client_host, duration_ms, error_code, error_type
+                   client_host, duration_ms, error_code, error_type, status_code
             FROM execution_states WHERE job_id = ?
         """
 
@@ -712,7 +721,8 @@ class RelationalSqlStateStore(IStateStore):
                 state.client_host,
                 state.duration_ms,
                 state.error_code,
-                state.error_type
+                state.error_type,
+                state.status_code
             ))
 
             # Delete old traces and insert updated traces
@@ -790,6 +800,7 @@ class RelationalSqlStateStore(IStateStore):
             duration_ms=float(row[14]) if len(row) > 14 and row[14] is not None else None,
             error_code=int(row[15]) if len(row) > 15 and row[15] is not None else None,
             error_type=row[16] if len(row) > 16 else None,
+            status_code=int(row[17]) if len(row) > 17 and row[17] is not None else None,
             traces=traces
         )
 

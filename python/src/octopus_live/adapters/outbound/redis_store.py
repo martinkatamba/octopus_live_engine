@@ -78,7 +78,8 @@ class RedisStateStore(IStateStore):
                 "output_data": json.dumps(state.output_data) if state.output_data is not None else "",
                 "error": state.error or "",
                 "started_at": state.started_at,
-                "finished_at": state.finished_at or ""
+                "finished_at": state.finished_at or "",
+                "status_code": state.status_code if state.status_code is not None else "",
             }
             await self._client.hset(self._state_key(state.job_id), mapping=state_dict)
             await self._client.expire(self._state_key(state.job_id), effective_ttl)
@@ -150,6 +151,7 @@ class RedisStateStore(IStateStore):
                 error=raw.get("error") or None,
                 started_at=raw.get("started_at", ""),
                 finished_at=raw.get("finished_at") or None,
+                status_code=int(raw["status_code"]) if raw.get("status_code") else None,
                 traces=traces
             )
         except Exception as ex:

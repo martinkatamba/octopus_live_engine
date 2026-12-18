@@ -6,8 +6,8 @@ using Xunit;
 namespace Octopus.LiveEngine.Tests;
 
 /// <summary>
-/// A database created before client_host, duration_ms, error_code and
-/// error_type gets them when a store opens it. Each case runs only when its
+/// A database created before client_host, duration_ms, error_code,
+/// error_type and status_code gets them when a store opens it. Each case runs only when its
 /// connection variable is set, as in ../rust/tests/state_store_integration_test.rs:
 ///   OCTOPUS_TEST_POSTGRES_DSN=postgresql://postgres:postgrespassword@localhost:5432/postgres?sslmode=disable
 ///   OCTOPUS_TEST_MYSQL_DSN=mysql://root:rootpassword@localhost:3306/mysql
@@ -139,6 +139,7 @@ public class StoreMigrationTests
                 DurationMs = 12.5,
                 ErrorCode = 502,
                 ErrorType = "UpstreamError",
+                StatusCode = 502,
                 Traces = { new StepExecutionTrace { StepId = "s1", ActivityName = "A", Status = "FAILED", DurationMs = 3.5 } },
             });
 
@@ -149,6 +150,7 @@ public class StoreMigrationTests
             Assert.Equal(12.5, got.DurationMs);
             Assert.Equal(502, got.ErrorCode);
             Assert.Equal("UpstreamError", got.ErrorType);
+            Assert.Equal(502, got.StatusCode);
             Assert.Single(got.Traces);
             Assert.Equal(3.5, got.Traces[0].DurationMs);
 

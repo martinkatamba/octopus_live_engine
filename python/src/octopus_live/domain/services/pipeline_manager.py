@@ -8,7 +8,7 @@ import time
 import traceback
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from ..models.models import ApiEndpointConfig, ExecutionState, ExecutionStatus, MiddlewareExceptionConfig, StepExecutionTrace, WorkflowBlueprint, WorkflowStep
+from ..models.models import SETTLE_ACTIVITY, ApiEndpointConfig, ExecutionState, ExecutionStatus, MiddlewareExceptionConfig, StepExecutionTrace, WorkflowBlueprint, WorkflowStep
 from ..ports.outbound import IActivityExecutor, IStateStore
 from .condition_evaluator import ConditionEvaluator
 from .idempotency_manager import IdempotencyManager
@@ -330,7 +330,7 @@ class PipelineManager:
             if step.terminate or step.settle:
                 trace = StepExecutionTrace(
                     step_id=step.id,
-                    activity_name="terminate_settle",
+                    activity_name=SETTLE_ACTIVITY,
                     status="COMPLETED",
                     output_payload={"settled": True, "reason": step.reason or "Workflow settled gracefully"}
                 )

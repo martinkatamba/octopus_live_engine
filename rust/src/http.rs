@@ -219,6 +219,14 @@ impl HttpContext {
         self.resp_body = val.to_json_string().into_bytes();
     }
 
+    /// An answer with no body and no `Content-Type`, as a `204` must be.
+    pub fn no_content(&mut self, status: u16) {
+        self.status_code = status;
+        self.resp_headers
+            .retain(|k, _| !k.eq_ignore_ascii_case("Content-Type"));
+        self.resp_body.clear();
+    }
+
     pub fn data(&mut self, status: u16, content_type: &str, bytes: Vec<u8>) {
         self.status_code = status;
         self.header("Content-Type", content_type);
@@ -633,10 +641,17 @@ fn handle_tcp_connection(mut stream: TcpStream, router: &Router) -> std::io::Res
 
     let reason = status_reason(ctx.status_code);
     write!(stream, "HTTP/1.1 {} {}\r\n", ctx.status_code, reason)?;
-    ctx.resp_headers.insert(
-        "Content-Length".to_string(),
-        ctx.resp_body.len().to_string(),
-    );
+    // A 204 or 304 has no body, and a 204 mustn't say how long it is.
+    if ctx.status_code == 204 || ctx.status_code == 304 {
+        ctx.resp_body.clear();
+        ctx.resp_headers
+            .retain(|k, _| !k.eq_ignore_ascii_case("Content-Length"));
+    } else {
+        ctx.resp_headers.insert(
+            "Content-Length".to_string(),
+            ctx.resp_body.len().to_string(),
+        );
+    }
     ctx.resp_headers
         .entry("Connection".to_string())
         .or_insert_with(|| "close".to_string());
@@ -673,6 +688,9 @@ fn status_reason(code: u16) -> &'static str {
         201 => "Created",
         202 => "Accepted",
         204 => "No Content",
+        205 => "Reset Content",
+        206 => "Partial Content",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
