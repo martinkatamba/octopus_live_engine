@@ -86,7 +86,14 @@ def create_live_router(
                 if key in claims and key not in injections:
                     payload[key] = claims[key]
 
-        # 3. The client's address
+        # 3. The caller auth middleware recorded (D30), as `_injected_*` only:
+        # a `client_id` the request sends is left alone.
+        for key in ("auth", "client_id"):
+            value = getattr(request.state, key, None)
+            if value is not None:
+                payload[f"_injected_{key}"] = value
+
+        # 4. The client's address
         client_host = extract_client_host(request)
         payload["_client_host"] = client_host
         payload["client_ip"] = client_host

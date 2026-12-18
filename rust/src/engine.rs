@@ -82,6 +82,28 @@ impl OctopusLiveEngine {
             .insert(name.to_string(), Arc::new(factory));
     }
 
+    /// `register_custom_middleware` for a middleware that authenticates
+    /// callers (D30). Under a blueprint's `auth: any` it takes part in the
+    /// engine's check that someone authenticated: it lets a request without
+    /// its credential on, and records the caller it accepts with
+    /// `c.set("auth", ...)` (and `client_id` for an application or `user_id`
+    /// for a person). `credential` is what a caller sends it, for the
+    /// refusal ("a session cookie"); empty for "credentials for <name>".
+    pub fn register_custom_auth_middleware<F>(&mut self, name: &str, credential: &str, factory: F)
+    where
+        F: Fn(
+                &MiddlewareConfig,
+                Option<Arc<dyn IActivityExecutor>>,
+                Option<Arc<dyn IAsyncActivityDispatcher>>,
+            ) -> HandlerFunc
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register_custom_middleware(name, factory);
+        self.core.register_auth_middleware(name, credential);
+    }
+
     pub fn use_middleware<F>(&mut self, mw: F)
     where
         F: Fn(&mut HttpContext) + Send + Sync + 'static,

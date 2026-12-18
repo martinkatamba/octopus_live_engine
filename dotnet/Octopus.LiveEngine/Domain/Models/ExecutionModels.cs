@@ -156,8 +156,10 @@ public class MiddlewareConfig
     public List<string>? KeyStrategy { get; set; }
     public List<string>? Methods { get; set; }
     public string? HeaderName { get; set; }
-    public List<string>? ValidKeys { get; set; }
-    public List<string>? ApiKeys { get; set; }
+    /// <summary>A list of keys, or a map from a caller's name to its key (D30).</summary>
+    public object? ValidKeys { get; set; }
+    /// <summary>A list of keys, or a map from a caller's name to its key (D30).</summary>
+    public object? ApiKeys { get; set; }
     public string? JwtSecret { get; set; }
     public string? Prefix { get; set; }
     public string? RedisUrl { get; set; }
@@ -195,6 +197,11 @@ public class WorkflowBlueprint
     public string Mode { get; set; } = "sync";
     public string CompensationMode { get; set; } = "sync";
     public List<string> AllowedInitiatorRoles { get; set; } = new();
+    /// <summary>
+    /// How the auth middlewares covering a path combine (D30): <c>all</c> (the default when
+    /// empty: each must pass) or <c>any</c> (one valid credential is enough).
+    /// </summary>
+    public string Auth { get; set; } = string.Empty;
     public List<MiddlewareConfig> Middlewares { get; set; } = new();
     public List<WorkflowStep> Steps { get; set; } = new();
     public List<ApiEndpointConfig> Api { get; set; } = new();

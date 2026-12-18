@@ -102,6 +102,19 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
         return handle == null ? null : new CoreMiddleware(bp.Middlewares[index].Name, handle, this);
     }
 
+    /// <summary>
+    /// The core's check that someone authenticated (D30) for <paramref name="bp"/>, and the
+    /// index of the middleware it runs after; null under <c>auth: all</c> or without auth
+    /// middleware.
+    /// </summary>
+    internal (int After, IOctopusMiddleware Check)? AuthCheck(WorkflowBlueprint bp)
+    {
+        SyncBlueprint(bp);
+        return Core.BlueprintAuthCheck(bp.WorkflowName) is { } found
+            ? (found.After, new CoreMiddleware("octopus:auth_check", found.Check, this))
+            : null;
+    }
+
     /// <summary>The visualizer's graph from the core, or null for an unknown workflow.</summary>
     internal async Task<string?> DiagramAsync(string workflowName, string? jobId, string? route, string? method)
     {

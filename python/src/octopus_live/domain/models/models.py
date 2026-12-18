@@ -135,6 +135,77 @@ class ErrorHandlingConfig:
     global_handler: Optional[GlobalExceptionHandlerConfig] = None
 
 
+# --- D30: who called, and how ---
+
+#: The names an audit's `fields` may list.
+AUDIT_FIELD_NAMES = ("job_id", "route", "method", "status_code", "duration_ms",
+                     "client_ip", "auth", "client_id", "user_id")
+#: The audit payload without `fields`, the same in every engine.
+DEFAULT_AUDIT_FIELDS = ("job_id", "route", "method", "status_code", "duration_ms",
+                        "auth", "client_id", "user_id")
+#: Headers an audit never records; the auth middlewares' own headers too.
+AUDIT_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization", "X-API-Key")
+
+
+def _middleware_name_key(name: str) -> str:
+    return str(name or "").strip().lower().replace("_", "").replace("-", "")
+
+
+def _auth_kind(name: str) -> Optional[str]:
+    key = _middleware_name_key(name)
+    if key in ("bearerauthandclaimsmiddleware", "bearerauth", "bearerauthandclaims",
+               "bearerauthmiddleware", "jwtauthmiddleware", "jwtauth"):
+        return "jwt"
+    if key in ("apikeyauthmiddleware", "apikeyauth", "apikey", "apikeyauthmw"):
+        return "api_key"
+    return None
+
+
+def _is_audit(mw: "MiddlewareConfig") -> bool:
+    key = _middleware_name_key(mw.name)
+    if key in ("responseauditmiddleware", "responseaudit", "auditlogmiddleware", "auditmiddleware"):
+        return True
+    return mw.type == "post-request" and bool(mw.activity)
+
+
+def parse_audit_fields(value: Any, credential_headers: List[str] = ()) -> List[str]:
+    """An audit's `fields` (D30): the default set when None. Raises
+    ValueError, as the core refuses them, for a value that isn't a list of
+    strings, an unknown name or prefix, two fields arriving under one name,
+    or a header in `credential_headers` (lowercase)."""
+    if value is None:
+        return list(DEFAULT_AUDIT_FIELDS)
+    if not isinstance(value, list):
+        raise ValueError("fields must be a list")
+    out: List[str] = []
+    keys: List[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"audit field {item!r} is not a string")
+        entry = item.strip()
+        if ":" in entry:
+            prefix, name = (p.strip() for p in entry.split(":", 1))
+            if prefix not in ("claim", "header", "query"):
+                raise ValueError(f"unknown audit field prefix {prefix!r} in {entry!r}; use claim:, header: or query:")
+            if not name:
+                raise ValueError(f"audit field {entry!r} names nothing")
+            if prefix == "header" and name.lower() in credential_headers:
+                raise ValueError(
+                    f"audit field {entry!r} would record a credential; an audit never records the {name} header")
+            key = name
+        elif entry in AUDIT_FIELD_NAMES:
+            key = entry
+        else:
+            raise ValueError(
+                f"unknown audit field {entry!r}; use one of {', '.join(AUDIT_FIELD_NAMES)}, "
+                "or claim:, header: or query:")
+        if key in keys:
+            raise ValueError(f"two audit fields arrive as {key!r}; list each name once")
+        keys.append(key)
+        out.append(entry)
+    return out
+
+
 @dataclass
 class WorkflowBlueprint:
     workflow_name: str
@@ -144,6 +215,10 @@ class WorkflowBlueprint:
     mode: str = "sync"
     compensation_mode: str = "sync"
     allowed_initiator_roles: List[str] = dc_field(default_factory=list)
+    # How the auth middlewares covering a path combine (D30): "all" (the
+    # default when empty) or "any". Kept as written, so `validate` names a
+    # wrong value.
+    auth: Any = ""
     middlewares: List[MiddlewareConfig] = dc_field(default_factory=list)
     steps: List[WorkflowStep] = dc_field(default_factory=list)
     api: List[ApiEndpointConfig] = dc_field(default_factory=list)
@@ -173,6 +248,43 @@ class WorkflowBlueprint:
         for steps in [self.steps] + [ep.steps for ep in self.api or []]:
             self._refuse_signal_waits(steps)
             self._check_settle_steps(steps)
+        self._check_auth_settings()
+
+    def _check_auth_settings(self) -> None:
+        """D30's load checks, as the core makes them: the top-level `auth`,
+        API keys by name, and an audit's `fields`."""
+        auth = self.auth.strip().lower() if isinstance(self.auth, str) else self.auth
+        if auth not in ("", "all", "any", None):
+            raise ValueError(f"blueprint {self.workflow_name!r}: auth must be all or any, not {self.auth!r}")
+        credential_headers = [h.lower() for h in AUDIT_CREDENTIAL_HEADERS]
+        for mw in self.middlewares:
+            kind = _auth_kind(mw.name)
+            where = f"blueprint {self.workflow_name!r} middleware {mw.name!r}"
+            if kind == "api_key":
+                keys = mw.config.get("api_keys", mw.config.get("valid_keys"))
+                if isinstance(keys, dict):
+                    seen: Dict[str, str] = {}
+                    for name, key in keys.items():
+                        if not str(name or "").strip():
+                            raise ValueError(f"{where}: an API key's name can't be empty")
+                        if key is None or key == "":
+                            raise ValueError(f"{where}: API key {name!r} is empty")
+                        if not isinstance(key, str):
+                            raise ValueError(f"{where}: API key {name!r} must be a string")
+                        if key in seen:
+                            raise ValueError(
+                                f"{where}: API keys {seen[key]!r} and {name!r} are the same key; give each caller its own")
+                        seen[key] = name
+                credential_headers.append(str(mw.config.get("header_name") or "X-API-Key").lower())
+            elif kind == "jwt":
+                credential_headers.append(str(mw.config.get("token_header") or "Authorization").lower())
+        for mw in self.middlewares:
+            if _is_audit(mw):
+                where = f"blueprint {self.workflow_name!r} middleware {mw.name!r}"
+                try:
+                    parse_audit_fields(mw.config.get("fields"), credential_headers)
+                except ValueError as ex:
+                    raise ValueError(f"{where}: {ex}") from None
 
     def _check_settle_steps(self, steps: List[WorkflowStep]) -> None:
         """What a settle step can't do (decision D29), refused as the core

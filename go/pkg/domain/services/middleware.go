@@ -416,6 +416,10 @@ type BearerAuthAndClaimsMiddleware struct {
 	Exceptions       []models.MiddlewareExceptionConfig
 	ActivityExecutor ports.IActivityExecutor
 	Dispatcher       ports.IAsyncActivityDispatcher
+	// AuthAny is the blueprint's `auth: any` (D30): a missing token lets the
+	// request on. AllowAnonymous (`allow_anonymous: true`) does too.
+	AuthAny        bool
+	AllowAnonymous bool
 }
 
 func NewBearerAuthAndClaimsMiddleware(
@@ -461,6 +465,10 @@ func (m *BearerAuthAndClaimsMiddleware) Handler() gin.HandlerFunc {
 
 		authHeader := c.GetHeader(m.TokenHeader)
 		if authHeader == "" {
+			if m.AuthAny || m.AllowAnonymous {
+				c.Next()
+				return
+			}
 			RespondMiddlewareError(c, NewUserNotAuthenticated(fmt.Sprintf("Missing '%s' header", m.TokenHeader)), m.Exceptions, m.ActivityExecutor, m.Dispatcher)
 			return
 		}
@@ -479,6 +487,15 @@ func (m *BearerAuthAndClaimsMiddleware) Handler() gin.HandlerFunc {
 		injections := m.ClaimsMapper(claims)
 		c.Set("auth_claims", claims)
 		c.Set("workflow_injections", injections)
+		// The caller (D30): a person's user_id, and the application's
+		// client_id when the token names one.
+		c.Set(CallerAuth, "jwt")
+		if v := firstClaim(claims, "user_id", "sub"); v != nil {
+			c.Set(CallerUserID, v)
+		}
+		if v := firstClaim(claims, "client_id", "azp"); v != nil {
+			c.Set(CallerClientID, v)
+		}
 		c.Next()
 	}
 }
@@ -522,7 +539,13 @@ func VerifyHS256JWT(token, secret string) (map[string]interface{}, error) {
 
 // --- B. API Key Auth Middleware ---
 type ApiKeyAuthMiddleware struct {
-	ValidKeys        map[string]bool
+	// ValidKeys are keys given in a list; a caller with one is `key:` and
+	// the first 8 hex digits of its SHA-256 (D30).
+	ValidKeys map[string]bool
+	// NamedKeys are keys given by name (D30); a caller with one is its name.
+	NamedKeys        []models.NamedKey
+	AuthAny          bool
+	AllowAnonymous   bool
 	HeaderName       string
 	Excludes         []string
 	Includes         []string
@@ -561,10 +584,18 @@ func (m *ApiKeyAuthMiddleware) Handler() gin.HandlerFunc {
 		}
 
 		reqKey := c.GetHeader(m.HeaderName)
-		if reqKey == "" || !m.ValidKeys[reqKey] {
+		if reqKey == "" && (m.AuthAny || m.AllowAnonymous) {
+			c.Next()
+			return
+		}
+		clientID := m.match(reqKey)
+		if clientID == "" {
 			RespondMiddlewareError(c, NewInvalidApiKeyException(fmt.Sprintf("Invalid or missing '%s' header", m.HeaderName)), m.Exceptions, m.ActivityExecutor, m.Dispatcher)
 			return
 		}
+		// The caller (D30): an application, so client_id, never user_id.
+		c.Set(CallerAuth, "api_key")
+		c.Set(CallerClientID, clientID)
 		c.Next()
 	}
 }
@@ -1192,7 +1223,12 @@ func BuildMiddlewareFromConfig(
 		if mapFn, ok := cfg.Config["claims_mapper"].(ClaimsMapperFunc); ok {
 			mapper = mapFn
 		}
-		return NewBearerAuthAndClaimsMiddleware(validator, mapper, cfg.Excludes, cfg.Exceptions, executor, dispatcher).Handler()
+		mw := NewBearerAuthAndClaimsMiddleware(validator, mapper, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
+		mw.TokenHeader = getStringFromMap(cfg.Config, "token_header", "Authorization")
+		mw.Includes = cfg.Includes
+		mw.AuthAny = strings.EqualFold(cfg.AuthMode, "any")
+		mw.AllowAnonymous = getBoolFromMap(cfg.Config, "allow_anonymous", false)
+		return mw.Handler()
 
 	case "RateLimitMiddleware":
 		limit := getIntFromMap(cfg.Config, "limit", getIntFromMap(cfg.Config, "default_limit", 60))
@@ -1230,10 +1266,14 @@ func BuildMiddlewareFromConfig(
 		return NewCorrelationIdMiddleware(hdr, cfg.Excludes).Handler()
 
 	case "ApiKeyAuthMiddleware":
-		keys := getStringSliceFromMap(cfg.Config, "api_keys", getStringSliceFromMap(cfg.Config, "valid_keys", nil))
+		// A blueprint's keys were checked when it loaded.
+		keys, named, _ := models.ParseAPIKeys(cfg.Config)
 		mw := NewApiKeyAuthMiddleware(keys, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
+		mw.NamedKeys = named
 		mw.HeaderName = getStringFromMap(cfg.Config, "header_name", "X-API-Key")
 		mw.Includes = cfg.Includes
+		mw.AuthAny = strings.EqualFold(cfg.AuthMode, "any")
+		mw.AllowAnonymous = getBoolFromMap(cfg.Config, "allow_anonymous", false)
 		return mw.Handler()
 
 	case "RedisCacheMiddleware":
@@ -1254,11 +1294,11 @@ func BuildMiddlewareFromConfig(
 		return NewPayloadValidationMiddleware(maxSize, reqHeaders, reqFields, reqFieldsMap, cfg.Excludes, cfg.Includes, cfg.Exceptions, executor, dispatcher).Handler()
 
 	case "ResponseAuditMiddleware":
-		return NewResponseAuditMiddleware(cfg.Activity, cfg.IsAsync, cfg.Excludes, executor, dispatcher).Handler()
+		return buildAudit(cfg, executor, dispatcher).Handler()
 
 	default:
 		if strings.EqualFold(cfg.Type, "post-request") && cfg.Activity != "" {
-			return NewResponseAuditMiddleware(cfg.Activity, cfg.IsAsync, cfg.Excludes, executor, dispatcher).Handler()
+			return buildAudit(cfg, executor, dispatcher).Handler()
 		}
 		return nil
 	}
@@ -1274,6 +1314,8 @@ type ResponseAuditMiddleware struct {
 	Excludes   []string
 	Executor   ports.IActivityExecutor
 	Dispatcher ports.IAsyncActivityDispatcher
+	// Fields is what the activity gets (D30); the default set unless set.
+	Fields []models.AuditField
 }
 
 func NewResponseAuditMiddleware(activity string, isAsync bool, excludes []string, executor ports.IActivityExecutor, dispatcher ...ports.IAsyncActivityDispatcher) *ResponseAuditMiddleware {
@@ -1287,6 +1329,7 @@ func NewResponseAuditMiddleware(activity string, isAsync bool, excludes []string
 		Excludes:   excludes,
 		Executor:   executor,
 		Dispatcher: disp,
+		Fields:     models.DefaultAuditFieldList(),
 	}
 }
 
@@ -1303,19 +1346,14 @@ func (m *ResponseAuditMiddleware) Handler() gin.HandlerFunc {
 		durationMs := float64(time.Since(start).Microseconds()) / 1000.0
 
 		if m.Activity != "" && m.Executor != nil {
-			jobID, _ := c.Get("job_id")
-			userID, _ := c.Get("user_id")
-			tier, _ := c.Get("customer_tier")
-
-			auditPayload := map[string]interface{}{
-				"job_id":        jobID,
-				"route":         path,
-				"method":        c.Request.Method,
-				"status_code":   c.Writer.Status(),
-				"duration_ms":   durationMs,
-				"user_id":       userID,
-				"customer_tier": tier,
+			// The job the request ran (D30): the routes answer with its ID.
+			if _, ok := c.Get("job_id"); !ok {
+				if id := c.Writer.Header().Get("X-Job-ID"); id != "" {
+					c.Set("job_id", id)
+				}
 			}
+			jobID, _ := c.Get("job_id")
+			auditPayload := m.Payload(c, path, durationMs)
 
 			if m.IsAsync {
 				if m.Dispatcher != nil {

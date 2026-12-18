@@ -62,7 +62,10 @@ public class LiveHttpServer {
             pipeline.addMiddleware(cm);
         }
         if (bp != null && bp.getMiddlewares() != null) {
-            pipeline.buildFromBlueprintConfigs(bp.getMiddlewares());
+            pipeline.buildFromBlueprintConfigs(bp.getMiddlewares(), bp.getAuth());
+        }
+        if (bp != null) {
+            pipeline.addAuthCheck(bp.getAuth(), engine.getAuthMiddlewares());
         }
         return pipeline;
     }
@@ -96,6 +99,20 @@ public class LiveHttpServer {
         return server != null ? server.getAddress().getPort() : port;
     }
 
+    /** A query string's parameters, each with its first value (as the core reads {@code query:} audit fields). */
+    static Map<String, String> firstQueryValues(String rawQuery) {
+        Map<String, String> out = new HashMap<>();
+        if (rawQuery == null || rawQuery.isEmpty()) return out;
+        for (String pair : rawQuery.split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            String k = java.net.URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, java.nio.charset.StandardCharsets.UTF_8);
+            String v = eq >= 0 ? java.net.URLDecoder.decode(pair.substring(eq + 1), java.nio.charset.StandardCharsets.UTF_8) : "";
+            out.putIfAbsent(k, v);
+        }
+        return out;
+    }
+
     /** Keys only trusted middleware sets: a client can't send them (D27). */
     static boolean isInjectedKey(String key) {
         return key.startsWith("_injected_") || "_auth_claims".equals(key);
@@ -125,6 +142,10 @@ public class LiveHttpServer {
         if (ctx.getAuthClaims() != null && !ctx.getAuthClaims().isEmpty()) {
             payload.put("_auth_claims", new HashMap<>(ctx.getAuthClaims()));
         }
+        // The caller an auth middleware recorded (D30), never under the bare
+        // names, so a client_id the request sends is left alone.
+        if (ctx.getAuth() != null) payload.put("_injected_auth", ctx.getAuth());
+        if (ctx.getClientId() != null) payload.put("_injected_client_id", ctx.getClientId());
     }
 
     /** Job data as clients may see it: without what middleware injected (the core's {@code public_data}). */
@@ -772,6 +793,7 @@ public class LiveHttpServer {
                 }
             }
             ctx.setHeaders(headers);
+            ctx.setQueryParams(firstQueryValues(exchange.getRequestURI().getRawQuery()));
 
             ctx.setClientIp(clientIp(exchange));
 

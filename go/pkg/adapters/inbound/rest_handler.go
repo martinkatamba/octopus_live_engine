@@ -150,6 +150,13 @@ func RegisterLiveRoutesWithConfig(
 				payload["_auth_claims"] = claimsMap
 			}
 		}
+		// The caller an auth middleware recorded (D30), never under the bare
+		// names, so a client_id the request sends is left alone.
+		for _, key := range []string{services.CallerAuth, services.CallerClientID} {
+			if v, exists := c.Get(key); exists && v != nil {
+				payload["_injected_"+key] = v
+			}
+		}
 	}
 
 	// bindJSON reads a JSON body; an empty body is fine, malformed JSON is a 400.

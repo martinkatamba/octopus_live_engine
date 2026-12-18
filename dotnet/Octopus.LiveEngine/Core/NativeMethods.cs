@@ -168,6 +168,12 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_blueprint_middleware_new(IntPtr engine, string workflow, nuint index, out IntPtr middleware);
 
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_blueprint_auth_check_new(IntPtr engine, string workflow, out nuint after, out IntPtr middleware);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_register_auth_middleware(IntPtr engine, string name, string? credential);
+
     [LibraryImport(Library)]
     internal static partial void octopus_middleware_free(IntPtr middleware);
 

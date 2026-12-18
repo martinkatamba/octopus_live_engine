@@ -489,6 +489,12 @@ impl Engine {
         self.reset_middleware_chain();
     }
 
+    /// The middleware registered in code as auth (D30): name to what a caller
+    /// sends it.
+    pub fn auth_middleware(&self) -> BTreeMap<String, String> {
+        self.auth_middleware.lock().unwrap().clone()
+    }
+
     /// The middleware the registered blueprints declare, in order, one link per
     /// middleware name (the first blueprint to declare a name configures it).
     /// Under `auth: any` (D30), the engine's check that someone authenticated

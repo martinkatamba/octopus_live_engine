@@ -20,6 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.types import ASGIApp
 
 from ..models.models import MiddlewareExceptionConfig, ExecutionState, ExecutionStatus, StepExecutionTrace
+from ..models.models import parse_audit_fields
 
 logger = logging.getLogger("OctopusLive.Middleware")
 
@@ -484,6 +485,8 @@ class LiveMiddleware(BaseHTTPMiddleware):
     core_reads_response: bool = False
     #: Whether a hook may be async; the check then runs off the event loop.
     core_hooks_async: bool = False
+    #: The blueprint's top-level `auth` (D30), for an auth middleware.
+    auth_mode: str = ""
 
     def core_config(self) -> Optional[Dict[str, Any]]:
         """This middleware as a core built-in, `{"name", "config", ...}`, or
@@ -541,7 +544,9 @@ class LiveMiddleware(BaseHTTPMiddleware):
 
     def _core_request(self, request: Request, body: bytes = b"") -> Dict[str, Any]:
         context: Dict[str, Any] = {}
-        for key in ("auth_claims", "workflow_injections", "correlation_id", "job_id"):
+        # The caller (D30) is `auth`, `client_id` and `user_id`.
+        for key in ("auth_claims", "workflow_injections", "correlation_id", "job_id",
+                    "auth", "client_id", "user_id"):
             value = getattr(request.state, key, None)
             if value is not None:
                 context[key] = value
@@ -605,10 +610,16 @@ class LiveMiddleware(BaseHTTPMiddleware):
                                 media_type=response.media_type or "application/json")
 
         req["context"].update(context)
-        claims = req["context"].get("auth_claims") or {}
-        req["context"].setdefault("job_id", response.headers.get("X-Job-ID") or req["context"].get("correlation_id"))
-        req["context"].setdefault("user_id", claims.get("user_id") or claims.get("sub"))
-        req["context"].setdefault("customer_tier", claims.get("customer_tier"))
+        # The job the request ran (D30): the routes answer with its ID. The
+        # caller, and the token's claims, are what the auth middleware after
+        # this one recorded.
+        for key in ("auth", "client_id", "user_id", "auth_claims"):
+            value = getattr(request.state, key, None)
+            if value is not None:
+                req["context"].setdefault(key, value)
+        job_id = response.headers.get("X-Job-ID")
+        if job_id:
+            req["context"].setdefault("job_id", job_id)
         mw.after(req, response.status_code, content, (time.perf_counter() - started) * 1000.0)
         return response
 
@@ -683,7 +694,9 @@ class BearerAuthAndClaimsMiddleware(LiveMiddleware):
         cfg: Dict[str, Any] = {"token_header": self.token_header}
         if self.jwt_secret:
             cfg["jwt_secret"] = self.jwt_secret
-        return {"name": "BearerAuthAndClaimsMiddleware", "config": cfg}
+        if self.config.get("allow_anonymous"):
+            cfg["allow_anonymous"] = True
+        return {"name": "BearerAuthAndClaimsMiddleware", "config": cfg, "auth_mode": self.auth_mode}
 
     def core_hooks(self) -> Dict[str, Callable[..., Any]]:
         hooks: Dict[str, Callable[..., Any]] = {}
@@ -705,6 +718,10 @@ class BearerAuthAndClaimsMiddleware(LiveMiddleware):
     async def process(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         auth_header = request.headers.get(self.token_header) or request.headers.get(self.token_header.lower())
         if not auth_header:
+            # Under `auth: any`, or with `allow_anonymous`, a request without
+            # a token goes on; the engine's check decides (D30).
+            if _auth_any(self.auth_mode) or self.config.get("allow_anonymous"):
+                return await call_next(request)
             raise UserNotAuthenticated(f"Missing '{self.token_header}' header")
 
         token = auth_header
@@ -729,6 +746,15 @@ class BearerAuthAndClaimsMiddleware(LiveMiddleware):
         # 3. Attach claims to request state so router and engine merge into workflow data
         request.state.auth_claims = claims
         request.state.workflow_injections = injections
+        # 4. The caller (D30): a person's user_id, and the application's
+        # client_id when the token names one.
+        request.state.auth = "jwt"
+        user_id = _first_claim(claims, "user_id", "sub")
+        if user_id is not None:
+            request.state.user_id = user_id
+        client_id = _first_claim(claims, "client_id", "azp")
+        if client_id is not None:
+            request.state.client_id = client_id
 
         return await call_next(request)
 
@@ -757,6 +783,11 @@ class ApiKeyAuthMiddleware(LiveMiddleware):
         )
         # No configured keys means no request passes: there are no built-in keys to fall back on.
         keys_input = api_keys if api_keys is not None else config.get("valid_keys")
+        # Keys by name (D30): the caller is known by its key's name.
+        self.named_keys: Dict[str, str] = {}
+        if isinstance(keys_input, dict):
+            self.named_keys = {str(name): str(key) for name, key in keys_input.items() if key}
+            keys_input = list(self.named_keys.values())
         if isinstance(keys_input, str):
             self.valid_keys: Set[str] = {keys_input}
         else:
@@ -766,14 +797,40 @@ class ApiKeyAuthMiddleware(LiveMiddleware):
     def core_config(self) -> Optional[Dict[str, Any]]:
         if self._overrides(ApiKeyAuthMiddleware, "process"):
             return None
-        return {"name": "ApiKeyAuthMiddleware",
-                "config": {"api_keys": sorted(self.valid_keys), "header_name": self.header_name}}
+        cfg: Dict[str, Any] = {
+            "api_keys": dict(self.named_keys) if self.named_keys else sorted(self.valid_keys),
+            "header_name": self.header_name,
+        }
+        if self.config.get("allow_anonymous"):
+            cfg["allow_anonymous"] = True
+        return {"name": "ApiKeyAuthMiddleware", "config": cfg, "auth_mode": self.auth_mode}
 
     async def process(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         req_key = request.headers.get(self.header_name) or request.headers.get(self.header_name.lower())
-        if not req_key or req_key not in self.valid_keys:
+        if not req_key and (_auth_any(self.auth_mode) or self.config.get("allow_anonymous")):
+            return await call_next(request)
+        client_id = self.match(req_key or "")
+        if client_id is None:
             raise InvalidApiKeyException(f"Invalid or missing '{self.header_name}' header")
+        # The caller (D30): an application, so client_id, never user_id.
+        request.state.auth = "api_key"
+        request.state.client_id = client_id
         return await call_next(request)
+
+    def match(self, key: str) -> Optional[str]:
+        """The client_id of the caller with `key`: its name for a key given by
+        name, else its fingerprint; None when no key matches. Keys are
+        compared in constant time."""
+        if not key:
+            return None
+        presented = key.encode()
+        for name, k in self.named_keys.items():
+            if hmac.compare_digest(k.encode(), presented):
+                return name
+        for k in self.valid_keys:
+            if hmac.compare_digest(k.encode(), presented):
+                return api_key_fingerprint(k)
+        return None
 
 
 class RoleAuthorizationMiddleware(LiveMiddleware):
@@ -1243,33 +1300,26 @@ class ResponseAuditMiddleware(LiveMiddleware):
         if is_async is None:
             is_async = config.get("async", config.get("is_async", True))
         self.is_async = bool(is_async)
+        # What the activity gets (D30): `(kind, key)` pairs, the default set
+        # unless `fields` is given. A blueprint's were checked when it loaded.
+        self.fields = [_audit_field(e) for e in parse_audit_fields(config.get("fields"), [])]
 
     def core_config(self) -> Optional[Dict[str, Any]]:
         if self._overrides(ResponseAuditMiddleware, "process"):
             return None
-        return {"name": "ResponseAuditMiddleware", "activity": self.activity_name or "", "async": bool(self.is_async)}
+        cfg: Dict[str, Any] = {"name": "ResponseAuditMiddleware", "activity": self.activity_name or "",
+                               "async": bool(self.is_async)}
+        # What the activity gets (D30); the core's default set without it.
+        if self.config.get("fields") is not None:
+            cfg["config"] = {"fields": self.config["fields"]}
+        return cfg
 
     async def process(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         start_time = time.time()
         response = await call_next(request)
         duration_ms = (time.time() - start_time) * 1000
 
-        job_id = getattr(request.state, "correlation_id", None) or f"req_{int(time.time()*1000)}_{uuid.uuid4().hex[:6]}"
-        auth_claims = getattr(request.state, "auth_claims", {}) or {}
-        user_id = auth_claims.get("user_id") or auth_claims.get("sub") or "anonymous"
-        customer_tier = auth_claims.get("customer_tier") or "STANDARD"
-
-        audit_payload = {
-            "job_id": job_id,
-            "route": request.url.path,
-            "method": request.method,
-            "status_code": response.status_code,
-            "duration_ms": round(duration_ms, 2),
-            "user_id": user_id,
-            "customer_tier": customer_tier,
-            "client_ip": request.client.host if request.client else "127.0.0.1",
-            "timestamp": int(time.time() * 1000)
-        }
+        audit_payload = self.payload(request, response, round(duration_ms, 2))
 
         if self.activity_name:
             if self.is_async:
@@ -1284,6 +1334,173 @@ class ResponseAuditMiddleware(LiveMiddleware):
                     await self._run_handler_activity(self.activity_name, audit_payload)
 
         return response
+
+    def payload(self, request: Request, response: Response, duration_ms: float) -> Dict[str, Any]:
+        """What the audit activity gets: each of its fields under its name,
+        None when the request has no value for it (D30)."""
+        state = request.state
+        # The job the request ran: the routes answer with its ID.
+        job_id = getattr(state, "job_id", None) or response.headers.get("X-Job-ID") or None
+        out: Dict[str, Any] = {}
+        for kind, key in self.fields:
+            if kind == "claim":
+                claims = getattr(state, "auth_claims", None)
+                value = claims.get(key) if isinstance(claims, dict) else None
+            elif kind == "header":
+                value = request.headers.get(key) or None
+            elif kind == "query":
+                values = request.query_params.getlist(key)
+                value = (values[0] or None) if values else None
+            elif key == "job_id":
+                value = job_id
+            elif key == "route":
+                value = request.url.path
+            elif key == "method":
+                value = request.method
+            elif key == "status_code":
+                value = response.status_code
+            elif key == "duration_ms":
+                value = duration_ms
+            elif key == "client_ip":
+                value = self.client_ip(request) or None
+            else:
+                value = getattr(state, key, None)
+            out[key] = value
+        return out
+
+
+class AuthCheckMiddleware(LiveMiddleware):
+    """The engine's check that someone authenticated (D30), when the engine
+    runs without the core: under a blueprint's `auth: any`, after the last
+    auth middleware. On a path an auth middleware covers it refuses a
+    request with two credentials (400) and, unless every covering middleware
+    allows anonymous callers, one no middleware recorded a caller for (401
+    `UserNotAuthenticated`, naming what the path accepts). Nobody declares
+    it; its refusals follow the auth middlewares' `exceptions`.
+
+    `covers` are dicts with excludes, includes, allow_anonymous, credential
+    (what a caller sends, "an X-API-Key header") and header (where it comes;
+    empty when unknown)."""
+
+    def __init__(self, covers: List[Dict[str, Any]], exceptions: Optional[List[MiddlewareExceptionConfig]] = None,
+                 activity_executor: Optional[Any] = None):
+        super().__init__(exceptions=exceptions, activity_executor=activity_executor, name="octopus:auth_check")
+        self.covers = list(covers)
+
+    def should_skip(self, path: str, method: str = "GET") -> bool:
+        # Each auth middleware's includes and excludes decide.
+        return False
+
+    async def process(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        path = request.url.path
+        covering = [c for c in self.covers
+                    if not RouteMatcher.should_skip(path, c.get("excludes") or [], c.get("includes") or [])]
+        if not covering:
+            return await call_next(request)
+        presented: List[str] = []
+        seen: Set[str] = set()
+        for c in covering:
+            header = (c.get("header") or "").lower()
+            if header and header not in seen and request.headers.get(header):
+                seen.add(header)
+                presented.append(c["credential"])
+        if len(presented) > 1:
+            raise BadRequestException(f"Send one credential, not several: this request has {' and '.join(presented)}")
+        if all(c.get("allow_anonymous") for c in covering) or getattr(request.state, "auth", None) is not None:
+            return await call_next(request)
+        accepted: List[str] = []
+        for c in covering:
+            if c["credential"] not in accepted:
+                accepted.append(c["credential"])
+        raise UserNotAuthenticated(f"Authentication required: send {_either(accepted)}")
+
+
+def auth_cover(mw: Any, code_auth: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """What an auth middleware covers, for `AuthCheckMiddleware`, or None
+    when `mw` isn't one. `code_auth` maps the names of middleware registered
+    with `auth=True` to what a caller sends them; a name there wins."""
+    name = getattr(mw, "name", None) or mw.__class__.__name__
+    key = _middleware_name_key(name)
+    code = next((cred for n, cred in code_auth.items() if n == name or _middleware_name_key(n) == key), None)
+    config = getattr(mw, "config", None) or {}
+    if code is not None:
+        credential, header = (code.strip() or f"credentials for {name}"), ""
+    elif isinstance(mw, BearerAuthAndClaimsMiddleware):
+        header = mw.token_header
+        credential = _with_article(f"{header} bearer token")
+    elif isinstance(mw, ApiKeyAuthMiddleware):
+        header = mw.header_name
+        credential = _with_article(f"{header} header")
+    else:
+        return None
+    return {
+        "name": name,
+        "excludes": list(getattr(mw, "excludes", None) or []),
+        "includes": list(getattr(mw, "includes", None) or []),
+        "allow_anonymous": bool(config.get("allow_anonymous")),
+        "credential": credential,
+        "header": header,
+    }
+
+
+def api_key_fingerprint(key: str) -> str:
+    """The client_id of a caller whose key was given in a list (D30): `key:`
+    and the first 8 hex digits of its SHA-256, enough to tell keys apart and
+    see which to rotate, never enough to use."""
+    return "key:" + hashlib.sha256(key.encode()).hexdigest()[:8]
+
+
+def _audit_field(entry: str) -> tuple:
+    if ":" in entry:
+        prefix, name = (p.strip() for p in entry.split(":", 1))
+        return prefix, name
+    return "name", entry
+
+
+def _auth_any(mode: Any) -> bool:
+    return isinstance(mode, str) and mode.strip().lower() == "any"
+
+
+def _first_claim(claims: Dict[str, Any], *names: str) -> Any:
+    for n in names:
+        if claims.get(n) is not None:
+            return claims[n]
+    return None
+
+
+def _middleware_name_key(name: str) -> str:
+    return (name or "").strip().replace("_", "").replace("-", "").lower()
+
+
+def _with_article(s: str) -> str:
+    return ("an " if s[:1] in "aeiouxAEIOUX" and s else "a ") + s
+
+
+def _either(items: List[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " or " + items[-1]
+
+
+class CoreAuthCheck(LiveMiddleware):
+    """The engine's check that someone authenticated (D30), from the core:
+    under a blueprint's `auth: any`, after the last auth middleware, it
+    refuses a request on a path an auth middleware covers when none of them
+    recorded a caller (401 `UserNotAuthenticated`, naming what the path
+    accepts), or when it carries two credentials (400). Nobody declares it;
+    its refusals follow the auth middlewares' `exceptions`."""
+
+    def __init__(self, check: Any, exceptions: Optional[List[MiddlewareExceptionConfig]] = None,
+                 activity_executor: Optional[Any] = None):
+        super().__init__(exceptions=exceptions, activity_executor=activity_executor, name="octopus:auth_check")
+        self._check = check
+
+    def should_skip(self, path: str, method: str = "GET") -> bool:
+        # Each auth middleware's includes and excludes decide, in the core.
+        return False
+
+    def _core_middleware(self) -> Optional[Any]:
+        return self._check
 
 
 class RedisCacheMiddleware(LiveMiddleware):

@@ -267,6 +267,9 @@ type MiddlewareConfig struct {
 	Includes   []string                    `json:"includes,omitempty" yaml:"includes,omitempty"`
 	Exceptions []MiddlewareExceptionConfig `json:"exceptions,omitempty" yaml:"exceptions,omitempty"`
 	Config     map[string]interface{}      `json:"config,omitempty" yaml:"config,omitempty"`
+	// AuthMode is the blueprint's top-level `auth` (D30), set when the
+	// middleware is built; not read from the entry.
+	AuthMode string `json:"-" yaml:"-"`
 }
 
 func (m *MiddlewareConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
@@ -496,6 +499,7 @@ type WorkflowBlueprint struct {
 	Mode                   string                        `json:"mode,omitempty" yaml:"mode,omitempty"`
 	CompensationMode       string                        `json:"compensation_mode,omitempty" yaml:"compensation_mode,omitempty"`
 	AllowedInitiatorRoles  []string                      `json:"allowed_initiator_roles,omitempty" yaml:"allowed_initiator_roles,omitempty"`
+	Auth                   string                        `json:"auth,omitempty" yaml:"auth,omitempty"` // D30: how auth middlewares combine, "all" (default) or "any"
 	Middlewares            []MiddlewareConfig            `json:"middlewares,omitempty" yaml:"middlewares,omitempty"`
 	Steps                  []WorkflowStep                `json:"steps" yaml:"steps"`
 	API                    APIEndpoints                  `json:"api,omitempty" yaml:"api,omitempty"`
@@ -673,6 +677,9 @@ func (s *WorkflowStep) SignalName() string {
 func (b *WorkflowBlueprint) Validate() error {
 	if len(b.AllowedInitiatorRoles) > 0 {
 		return fmt.Errorf("blueprint %q: allowed_initiator_roles is not supported; use an auth middleware", b.WorkflowName)
+	}
+	if err := b.validateAuthSettings(); err != nil {
+		return err
 	}
 	var check func(steps []WorkflowStep) error
 	check = func(steps []WorkflowStep) error {

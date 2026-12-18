@@ -289,6 +289,32 @@ internal sealed unsafe class CoreEngine : IDisposable
         return handle;
     }
 
+    /// <summary>
+    /// The core's check that someone authenticated (D30) for a registered blueprint with
+    /// <c>auth: any</c>, and the index of the middleware it runs after; null when the
+    /// blueprint needs none.
+    /// </summary>
+    public (int After, CoreMiddlewareHandle Check)? BlueprintAuthCheck(string workflow)
+    {
+        var status = NativeMethods.octopus_blueprint_auth_check_new(Ptr, workflow, out var after, out var mw);
+        GC.KeepAlive(this);
+        if (status == NativeMethods.ErrNotFound) return null;
+        Check(status);
+        var handle = new CoreMiddlewareHandle();
+        handle.Set(mw);
+        return ((int)after, handle);
+    }
+
+    /// <summary>
+    /// Counts the middleware <paramref name="name"/>, run in .NET, as auth (D30), with what a
+    /// caller sends it (<paramref name="credential"/>) for the core's refusal.
+    /// </summary>
+    public void RegisterAuthMiddleware(string name, string? credential)
+    {
+        Check(NativeMethods.octopus_register_auth_middleware(Ptr, name, credential));
+        GC.KeepAlive(this);
+    }
+
     /// <summary>The client's IP; forwarded headers count only from the engine's trusted proxies (D11).</summary>
     public string ClientIp(string? peer, string? forwardedFor, string? realIp)
     {

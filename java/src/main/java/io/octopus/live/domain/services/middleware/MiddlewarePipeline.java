@@ -32,6 +32,11 @@ public class MiddlewarePipeline {
     }
 
     public void buildFromBlueprintConfigs(List<MiddlewareConfig> configs) {
+        buildFromBlueprintConfigs(configs, "");
+    }
+
+    /** The blueprint's middlewares; {@code authMode} is its top-level {@code auth} (D30). */
+    public void buildFromBlueprintConfigs(List<MiddlewareConfig> configs, String authMode) {
         if (configs == null || configs.isEmpty()) return;
 
         for (MiddlewareConfig mc : configs) {
@@ -95,14 +100,10 @@ public class MiddlewarePipeline {
             } else if (builtin.equals("ApiKeyAuthMiddleware")) {
                 ApiKeyAuthMiddleware akMw = new ApiKeyAuthMiddleware();
                 Map<String, Object> cfg = mc.getConfig() != null ? mc.getConfig() : Map.of();
-                Object keys = cfg.get("api_keys") != null ? cfg.get("api_keys") : cfg.get("valid_keys");
-                Set<String> keySet = new HashSet<>();
-                if (keys instanceof List<?> list) {
-                    for (Object o : list) if (o != null && !String.valueOf(o).isBlank()) keySet.add(String.valueOf(o));
-                } else if (keys != null && !String.valueOf(keys).isBlank()) {
-                    keySet.add(String.valueOf(keys));
-                }
-                akMw.setValidKeys(keySet);
+                // A list, or a map from a name to a key (D30); checked when the blueprint loaded.
+                Caller.ApiKeys keys = Caller.parseApiKeys(cfg);
+                akMw.setValidKeys(new HashSet<>(keys.listed()));
+                akMw.setNamedKeys(keys.named());
                 // A top-level header_name lands in the cache header field (default X-Cache), so check config: first.
                 if (cfg.get("header_name") != null) {
                     akMw.setHeaderName(String.valueOf(cfg.get("header_name")));
@@ -204,11 +205,43 @@ public class MiddlewarePipeline {
                 mw.setIncludes(mc.getIncludes());
                 mw.setExceptions(mc.getExceptions());
                 mw.setConfig(mc.getConfig());
+                mw.setAuthMode(authMode);
                 mw.setActivityExecutor(activityExecutor);
                 mw.setAsyncDispatcher(asyncDispatcher);
                 middlewares.add(mw);
             }
         }
+    }
+
+    /**
+     * Under {@code auth: any}, adds the engine's check that someone
+     * authenticated after the last auth middleware (D30): a built-in one,
+     * or one added in code as auth ({@code codeAuth}, name to what a caller
+     * sends it). Its refusals follow the auth middlewares' exceptions.
+     */
+    public void addAuthCheck(String authMode, Map<String, String> codeAuth) {
+        if (!Caller.authAny(authMode)) return;
+        int last = -1;
+        List<AuthCheckMiddleware.Cover> covers = new ArrayList<>();
+        List<io.octopus.live.domain.models.MiddlewareExceptionConfig> exceptions = new ArrayList<>();
+        for (int i = 0; i < middlewares.size(); i++) {
+            LiveMiddleware mw = middlewares.get(i);
+            AuthCheckMiddleware.Cover cover = AuthCheckMiddleware.coverFor(mw, codeAuth);
+            if (cover == null) continue;
+            last = i;
+            covers.add(cover);
+            exceptions.addAll(mw.getExceptions());
+        }
+        if (covers.isEmpty()) return;
+        AuthCheckMiddleware check = new AuthCheckMiddleware(covers);
+        check.setExceptions(exceptions);
+        check.setActivityExecutor(activityExecutor);
+        check.setAsyncDispatcher(asyncDispatcher);
+        middlewares.add(last + 1, check);
+    }
+
+    public List<LiveMiddleware> getMiddlewares() {
+        return java.util.Collections.unmodifiableList(middlewares);
     }
 
     public void process(LiveRequestContext ctx) throws OctopusMiddlewareException {
