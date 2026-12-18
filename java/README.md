@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>4.0.1</version>
+    <version>5.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:4.0.1")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:5.0.0")`.
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -28,7 +28,35 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
-### Upgrading to 4.0.1
+### Upgrading to 5.0.0
+
+(4.0.1 was never published; its fixes are below.) What can break:
+
+- **`POST /initiate` answers `202 Accepted`**, with the same body. Up to
+  4.0.0 it answered `200`. A client that checks for `200` must accept
+  `202`.
+- **Three kinds of blueprint are refused when they load** (decision D29),
+  naming the step:
+  - a `settle` or `terminate` step with `condition`, `conditions`,
+    `branching_step`, `then_steps` or `else_steps`. The step settled before
+    checking them, so they never took effect. To settle only sometimes, put
+    the settle step in a branch: `then_steps: [{id: stop, settle: true}]`;
+  - `status_code` on a step that doesn't settle;
+  - a settle step's `status_code` outside 200–299.
+
+What's new:
+
+- **A settle step can set the answer's code** (D29). `status_code` on a
+  `settle` step is what a declared route answers when the job settles there,
+  `?raw=1` included; without it, the route's own code, as before. A `204`
+  answers with no body. The settle step's trace output gains `status_code`.
+- **The stored job records the code its request was answered with**, in
+  `ExecutionState.getStatusCode()` and in the SQL store's new `status_code`
+  column, added to an existing database: a declared route's code or its
+  settle step's, a failure's code, or `202` for `/initiate`. A job run with
+  `executeSync` has none. A repeated `job_id` answers with the first
+  request's code. The job lists report it, and `settled_by`, the step that
+  settled the job.
 
 A security fix (decision D27), on `/execute`, `/initiate` and declared
 routes, as in the other SDKs. Up to 4.0.0:
@@ -65,9 +93,8 @@ It also fixes how a blueprint's `middlewares` are found and set up. Up to
   `post-request` entry becomes an audit only when it has an `activity`.
 
 If a blueprint declares a middleware under one of the newly found names, it
-runs from 4.0.1: check that its settings are what you want.
+runs from 5.0.0: check that its settings are what you want.
 
-No API change.
 
 ### Upgrading to 4.0.0
 
@@ -290,7 +317,7 @@ API docs.
 
 `executeSync` runs a workflow's top-level `steps` in the request. The server
 also serves every workflow under `/api/v1.0.0/<workflow>`: `POST /execute`
-runs it in the request, and `POST /initiate` returns a job ID and runs it in
+runs it in the request, and `POST /initiate` answers `202` with a job ID and runs it in
 the background; follow it with `/status/<job_id>` or `/timeline/<job_id>`.
 The Java SDK has no live stream (`/stream/<job_id>`) yet.
 

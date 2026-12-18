@@ -108,7 +108,7 @@ only, unless `EngineOptions` says otherwise.
 The workflows run on the OCTOPUS core, a Rust library shared with the other
 SDKs. The package carries it for linux-x64, linux-arm64, osx-x64, osx-arm64 and
 win-x64; on any other platform, point `OCTOPUS_CORE_LIB` at a build of
-`core/crates/octopus-ffi` (0.5.0, as 3.1.0 carries; 3.0.0 and later need at
+`core/crates/octopus-ffi` (0.6.0, as 4.0.0 carries; 3.0.0 and later need at
 least 0.4.0), or
 `new OctopusLiveEngine()` throws.
 
@@ -123,11 +123,41 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
-## Upgrading to 3.1.0
+## Upgrading to 4.0.0
 
-3.1.0 carries core 0.5.0's library. No API change. (3.0.1 was never
-published; its fix is here.)
+4.0.0 carries core 0.6.0's library. (3.0.1 and 3.1.0 were never published;
+their changes are here.) What can break:
 
+- **`POST /initiate` answers `202 Accepted`**, with the same body. Up to
+  3.0.0 it answered `200`. A client that checks for `200` must accept
+  `202`.
+- **Three kinds of blueprint are refused when they load** (decision D29),
+  naming the step:
+  - a `settle` or `terminate` step with `condition`, `conditions`,
+    `branching_step`, `then_steps` or `else_steps`. The step settled before
+    checking them, so they never took effect. To settle only sometimes, put
+    the settle step in a branch: `then_steps: [{id: stop, settle: true}]`;
+  - `status_code` on a step that doesn't settle;
+  - a settle step's `status_code` outside 200–299.
+
+What's new:
+
+- **A settle step can set the answer's code** (D29). `status_code` on a
+  `settle` step is what a declared route answers when the job settles there,
+  `?raw=1` included; without it, the route's own code, as before. A `204`
+  answers with no body. The settle step's trace output gains `status_code`.
+- **The stored job records the code its request was answered with**, in
+  `ExecutionState.StatusCode` (and `WorkflowStep.StatusCode` holds a settle
+  step's) and in the SQL store's new `status_code` column, added to an
+  existing database: a declared route's code or its settle step's, a
+  failure's code, or `202` for `/initiate`. A repeated `job_id` answers with
+  the first request's code. The job lists report it, and `settled_by`, the
+  step that settled the job.
+- **Background compensations are recorded in the stored job** (decision
+  D4). With `compensation_mode: async`, each compensation's
+  `<step>.compensation` trace in the stored job goes from `DISPATCHED` to
+  `COMPENSATED` with its output, or `FAILED` with the error, when it
+  finishes, and its output is merged into the stored job's data, masked.
 - **A security fix** (decision D27): the `?raw=1` answer of `/execute` and of
   a declared route leaves `_injected_*` and `_auth_claims` out of its steps'
   traces too. In 3.0.0 its `data` left them out, but each step's
@@ -140,8 +170,9 @@ published; its fix is here.)
   - The step inspector says whether a step's compensation ran in the job,
     and the banner counts the compensations that ran, or says "NO
     COMPENSATION RAN".
-  - A `settle` step ends at an end node of its own, labelled with the
-    route's code, instead of leading on to the next step.
+  - A `settle` step ends at an end node of its own, labelled with its code
+    (its `status_code`, else the route's), instead of leading on to the next
+    step.
   - The jobs list shows a job's state and its HTTP code in separate
     columns, with a filter for each.
 

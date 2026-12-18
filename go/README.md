@@ -15,6 +15,42 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.4.0
+
+(`go/v1.3.2` was never tagged; its fix is below.) What can break:
+
+- **`POST /initiate` answers `202 Accepted`**, with the same body. Up to
+  `go/v1.3.1` it answered `200`. A client that checks for `200` must
+  accept `202`.
+- **Three kinds of blueprint are refused when they load** (decision D29),
+  naming the step:
+  - a `settle` or `terminate` step with `condition`, `conditions`,
+    `branching_step`, `then_steps` or `else_steps`. The step settled before
+    checking them, so they never took effect. To settle only sometimes, put
+    the settle step in a branch: `then_steps: [{id: stop, settle: true}]`;
+  - `status_code` on a step that doesn't settle;
+  - a settle step's `status_code` outside 200–299.
+
+What's new:
+
+- **A settle step can set the answer's code** (D29). `status_code` on a
+  `settle` step is what a declared route answers when the job settles there,
+  `?raw=1` included; without it, the route's own code, as before. A `204`
+  answers with no body. The settle step's trace output gains `status_code`.
+- **The stored job records the code its request was answered with**, in
+  `models.ExecutionState.StatusCode` and in the SQL store's new
+  `status_code` column, added to an existing database: a declared route's
+  code or its settle step's, a failure's code, or `202` for `/initiate`. A
+  job that waits for a signal keeps its code when it resumes; a job run with
+  `ExecuteSync` has none. A repeated `job_id` answers with the first
+  request's code. The job lists report it, and `settled_by`, the step that
+  settled the job.
+- **Middleware names** (from the untagged `go/v1.3.2`): an unknown name is
+  logged, a `RegisterCustomMiddleware` name matches as the core matches
+  names (case-insensitive, `_` and `-` ignored), and a middleware two
+  blueprints name differently mounts once. `services.MiddlewareNameKey` and
+  `services.MiddlewareIdentity` are new.
+
 ## Hello world
 
 A route whose steps are declared in YAML, and run as Go functions in your
@@ -129,7 +165,7 @@ API docs.
 
 `ExecuteSync` runs a workflow's top-level `steps` in the request. The router
 also serves every workflow under `/api/v1.0.0/<workflow>`: `POST /execute` runs
-it in the request, and `POST /initiate` returns a job ID and runs it in the
+it in the request, and `POST /initiate` answers `202` with a job ID and runs it in the
 background.
 
 ```go
