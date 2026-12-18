@@ -39,6 +39,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
+| D30 | **Proposed 2026-12-18, not decided.** The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. Every engine sends the same audit payload, with the real `job_id`; a `claims` setting copies the token claims you name, and `customer_tier` is no longer sent unless `claims` names it (answered 2026-12-18). See [D30 in detail](#d30-who-called-in-the-audit). | — (each SDK's own tests) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -58,6 +59,132 @@ route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
 D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
 D29 is in the core, and prepared in every SDK; each ships it with its next release.
+D30 is a proposal: nothing changes until it is decided.
+
+## D30: who called, in the audit
+
+**Proposed 2026-12-18, not decided.** Open question 4 was answered the
+same day: `customer_tier` leaves the payload now.
+
+**Why.** `ResponseAuditMiddleware` runs an activity after each response with
+the caller's `user_id` and `customer_tier`. A caller that authenticates
+with an API key comes out as nobody. Found on the tutorial's checkout, which
+uses `ApiKeyAuthMiddleware`:
+
+```
+{'customer_tier': None, 'duration_ms': 197.55, 'job_id': 'job_13c9...',
+ 'method': 'POST', 'route': '/api/v1/checkout/orders', 'status_code': 201,
+ 'user_id': None}
+```
+
+The API key middleware only checks that the key is in a list
+(`valid_keys`/`api_keys`), so it knows nothing about who sent it. The audit
+can't tell an API-key caller from an anonymous one, or one key's caller from
+another's, so a leaked key can't be traced to its holder.
+
+The audit also differs from one engine to the next (from reading the code,
+2026-12-18):
+
+- **The core** (Python on the core, .NET, the Rust SDK) sends `job_id`,
+  `route`, `method`, `status_code`, `duration_ms`, `user_id` and
+  `customer_tier`. It reads the last two from the request's context, which
+  the Python and .NET hosts fill from a JWT's claims. The Rust SDK's host
+  doesn't seem to, so there they would always be null. A test with a JWT
+  on Python (core engine) recorded `user_id` and `customer_tier`.
+- **Go** sends the same fields, read from Gin context keys that nothing
+  sets, so `user_id` and `customer_tier` would always be null.
+- **The Python engine** sends a request ID of its own (`req_...`) as
+  `job_id`, which matches no job. It adds `client_ip` and `timestamp`, and
+  defaults to `"anonymous"` and `"STANDARD"`.
+- **Java** sends `workflow_name`, `client_ip` and `status`, every claim of
+  the token as `auth_claims`, and the response body as `response_data`. It
+  leaves `user_id` and `customer_tier` out when the token lacks them.
+
+`customer_tier` is one application's claim built into a general-purpose
+middleware: most blueprints have no tier, and others want `tenant_id` or
+`role` instead, which they can't get.
+
+### The blueprint
+
+```yaml
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    config:
+      api_keys:                    # a name for each key
+        checkout-web: "k-7f3a9c"
+        partner-acme: "k-91be42"
+  - name: ResponseAuditMiddleware
+    config:
+      activity: WriteAuditLog
+      claims: [tenant_id]          # token claims to copy into the audit
+```
+
+A list of keys (`api_keys: ["k-7f3a9c"]`) keeps working.
+
+### Rules
+
+- **Named keys.** `api_keys` (or `valid_keys`) may be a map from a name to a
+  key. Refused at load: an empty name or key, and the same key under two
+  names. Keys are compared as today, in constant time.
+- **The API key middleware records the caller** when a key matches:
+  `auth: "api_key"` and `client_id`, the key's name. For a key given in a
+  list, `client_id` is `key:` and the first 8 hex digits of the key's
+  SHA-256: enough to tell keys apart and to see which one to rotate. The
+  key itself never reaches the context, the audit, the job or a log.
+- **The JWT middleware records** `auth: "jwt"`, `user_id` (the `user_id`
+  claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`, as
+  OAuth client-credentials tokens carry; else null).
+- **Without an auth middleware**, or on a path it excludes, `auth`,
+  `client_id` and `user_id` are null.
+- **The audit payload is the same in every engine:** `job_id` (the job the
+  request ran, else null), `route`, `method`, `status_code` (the code the
+  client got), `duration_ms`, `auth`, `client_id` and `user_id`. Each claim
+  named in `claims` is added from the token, null when it's missing.
+  `customer_tier` is no longer sent unless `claims` names it:
+  `claims: [customer_tier]` gives it back.
+- **`user_id` is for people.** An API key identifies an application, so its
+  name goes in `client_id`, never in `user_id`.
+- **Activities** get the caller as `_injected_auth` and
+  `_injected_client_id`, like other injected values (D27), but not under
+  the bare names, so they never overwrite a `client_id` field the request
+  sends.
+
+### Open questions
+
+1. **Field names.** `auth` and `client_id` (proposed), or `auth_method` and
+   `api_key_name`?
+2. **A key given in a list.** A fingerprint as its `client_id` (proposed),
+   or null?
+3. **Activities.** The caller under `_injected_` names only (proposed),
+   also under the bare names (D27's usual rule, which overwrites a body's
+   `client_id`), or not at all?
+4. **`customer_tier`.** *Answered 2026-12-18:* drop it now, with D30,
+   rather than keep it until the next major round. The SDKs have few users
+   yet, so it's cheaper to change before more activities read it. A
+   blueprint that wants it lists it in `claims`.
+5. **Java's extra fields.** Drop `auth_claims` and `response_data`
+   (proposed: every claim and the whole response body are more than an
+   audit should carry, and `claims` covers what's needed), or offer them
+   in every engine behind a setting?
+6. **Keys from the environment.** Blueprints don't expand `${...}`, so
+   named keys sit in the YAML, as keys do today. Should the middleware
+   also read them from an environment variable (such as
+   `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` does? Proposed
+   as a follow-up, not part of D30.
+
+### Implementing it
+
+The core first: named keys and the load checks, the caller in the context,
+the audit payload and `claims`. Then the hosts: the Rust SDK and Go fill
+`user_id` (a fix), the Python engine sends the real `job_id` and drops its
+defaults, and Java's payload matches. Each SDK's own tests cover it, as the
+conformance runner can't see middleware.
+
+Versions: named keys, `auth`, `client_id` and `claims` are additions.
+Dropping `customer_tier` from the payload breaks an audit activity that
+reads it, so each release that carries D30 says so in its upgrade notes,
+with `claims: [customer_tier]` as the fix. Java dropping `auth_claims` and
+`response_data` (open question 5) breaks the same way.
 
 ## D29: a status code for `settle`
 
