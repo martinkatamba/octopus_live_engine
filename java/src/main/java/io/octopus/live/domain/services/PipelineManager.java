@@ -88,7 +88,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             String method,
             Map<String, Object> payload
     ) {
-        return execute(workflowName, endpoint, route, method, payload, null);
+        return execute(workflowName, endpoint, route, method, payload, null, null);
     }
 
     /** Where a job was started from, recorded on it instead of the route matched (/initiate). */
@@ -100,7 +100,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             String route,
             String method,
             Map<String, Object> payload,
-            Origin origin
+            Origin origin,
+            Integer answered
     ) {
         WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(workflowName);
         if (blueprint == null) {
@@ -159,6 +160,12 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         state.setData(payload != null ? new HashMap<>(payload) : new HashMap<>());
         state.getData().put("job_id", jobId);
         state.setStartedAt(Instant.now().toString());
+        // The code its request was already answered with (202 for /initiate),
+        // or the route's own until the job records what it answered (D29).
+        state.setStatusCode(answered);
+        if (targetEndpoint != null) {
+            state.setRouteStatusCode(targetEndpoint.getStatusCode() > 0 ? targetEndpoint.getStatusCode() : 200);
+        }
 
         save(state, blueprint);
         stateStore.publishEvent(jobId, new LiveEvent("workflow_started", snapshot(state, blueprint)));
@@ -184,12 +191,17 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 String reason = step.getReason() != null ? step.getReason() : "Workflow settled gracefully";
                 StepExecutionTrace settleTrace = new StepExecutionTrace();
                 settleTrace.setStepId(step.getId());
-                settleTrace.setActivityName("terminate_settle");
+                settleTrace.setActivityName(ExecutionState.SETTLE_ACTIVITY);
                 settleTrace.setStatus("COMPLETED");
                 Map<String, Object> settleOut = new HashMap<>();
                 settleOut.put("settled", true);
                 settleOut.put("reason", reason);
-                settleTrace.setOutputPayload(maskPayload(blueprint, step, settleOut));
+                Map<String, Object> maskedOut = new HashMap<>(maskPayload(blueprint, step, settleOut));
+                if (step.getStatusCode() != null) {
+                    // The code a declared route answers with (decision D29).
+                    maskedOut.put("status_code", step.getStatusCode());
+                }
+                settleTrace.setOutputPayload(maskedOut);
                 settleTrace.setStartedAt(Instant.now().toString());
                 settleTrace.setFinishedAt(Instant.now().toString());
                 state.getTraces().add(settleTrace);
@@ -211,6 +223,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 }
 
                 state.setFinishedAt(Instant.now().toString());
+                state.recordAnswerCode();
                 save(state, blueprint);
                 stateStore.publishEvent(jobId, new LiveEvent("workflow_rolled_back", snapshot(state, blueprint)));
                 throw new IllegalStateException(reason);
@@ -380,6 +393,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         }
         state.setFinishedAt(Instant.now().toString());
         state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
+        state.recordAnswerCode();
         ExecutionState result = returned(state, blueprint);
         idempotencyManager.set(jobId, result);
         save(state, blueprint);
@@ -517,6 +531,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         state.setFinishedAt(Instant.now().toString());
         state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
+        state.recordAnswerCode();
 
         save(state, blueprint);
         stateStore.publishEvent(jobId, new LiveEvent("workflow_failed", snapshot(state, blueprint)));
@@ -802,6 +817,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         if (route != null) state.setRoute(route);
         if (method != null) state.setMethod(method);
         if (clientHost != null) state.setClientHost(clientHost);
+        // /initiate answers 202 Accepted, and the job records it (D29).
+        state.setStatusCode(202);
 
         // Masked like every stored job (D5); a missing blueprint fails in
         // executeSync below.
@@ -813,7 +830,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         CompletableFuture.runAsync(() -> {
             try {
-                execute(workflowName, null, "", "", runPayload, origin);
+                execute(workflowName, null, "", "", runPayload, origin, 202);
             } catch (Exception ignored) {}
         });
 

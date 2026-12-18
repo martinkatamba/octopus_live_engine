@@ -541,8 +541,9 @@ public class LiveHttpServer {
                         item.put("method", s.getMethod() != null ? s.getMethod() : "POST");
                         item.put("route_method", s.getMethod() != null ? s.getMethod() : "POST");
                         item.put("status", s.getStatus() != null ? s.getStatus().name() : "IDLE");
-                        int sc = s.getErrorCode() != null ? s.getErrorCode() : (s.getStatus() == ExecutionStatus.COMPLETED ? 200 : (s.getStatus() == ExecutionStatus.FAILED ? 500 : 0));
-                        item.put("status_code", sc);
+                        item.put("status_code", listedCode(s));
+                        StepExecutionTrace settle = s.settledBy();
+                        item.put("settled_by", settle != null ? settle.getStepId() : null);
                         item.put("source_ip", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                         item.put("client_host", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                         double dur = s.getDurationMs() != null ? Math.round(s.getDurationMs() * 100.0) / 100.0 : 0.0;
@@ -817,6 +818,7 @@ public class LiveHttpServer {
                 failedState.setError(exc.getDetail());
                 failedState.setErrorType(exc.getErrorName());
                 failedState.setErrorCode(exc.getStatusCode());
+                failedState.setStatusCode(exc.getStatusCode());
                 failedState.setRoute(ctx != null ? ctx.getPath() : exchange.getRequestURI().getPath());
                 failedState.setMethod(ctx != null ? ctx.getMethod() : exchange.getRequestMethod());
                 failedState.setClientHost(ctx != null ? ctx.getClientIp() : "127.0.0.1");
@@ -914,7 +916,9 @@ public class LiveHttpServer {
                 exchange.getResponseHeaders().set("X-Execution-Status", state.getStatus().name());
                 exchange.getResponseHeaders().set("X-Execution-Duration-Ms", String.format(Locale.US, "%.2f", durationMs));
 
-                int sc = ep.getStatusCode() > 0 ? ep.getStatusCode() : 200;
+                // The code the job recorded, or a settle step's or a failure's,
+                // else the route's own (D29).
+                int sc = state.answerCode(ep.getStatusCode() > 0 ? ep.getStatusCode() : 200);
                 // A declared route answers with the real output (D5); the
                 // state itself, and its raw view, are masked.
                 // Its fallback to the job data leaves out what middleware injected (D27).
@@ -932,7 +936,11 @@ public class LiveHttpServer {
                 // Execute Post-Request Middlewares (Auditing, Metrics, etc.)
                 runPostMiddlewares(exchange, bp, ctx, finalPayload, sc, durationMs, state);
 
-                if ("true".equals(qp.get("raw")) || "1".equals(qp.get("raw"))) {
+                if (sc == 204) {
+                    // No Content: no body, even in the raw view.
+                    exchange.sendResponseHeaders(204, -1);
+                    exchange.close();
+                } else if ("true".equals(qp.get("raw")) || "1".equals(qp.get("raw"))) {
                     Map<String, Object> rawResp = new HashMap<>();
                     rawResp.put("job_id", state.getJobId());
                     rawResp.put("workflow_name", state.getWorkflowName());
@@ -1052,7 +1060,8 @@ public class LiveHttpServer {
                 ExecutionState state = engine.initiateAsync(wfName, payload, uri.getPath(), method, ctx.getClientIp());
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
-                sendJson(exchange, 200, Map.of(
+                // 202 Accepted: the job runs on; the job records it (D29).
+                sendJson(exchange, 202, Map.of(
                     "status", "INITIATED",
                     "job_id", state.getJobId(),
                     "workflow_name", state.getWorkflowName()
@@ -1088,8 +1097,9 @@ public class LiveHttpServer {
                     item.put("method", s.getMethod() != null ? s.getMethod() : "POST");
                     item.put("route_method", s.getMethod() != null ? s.getMethod() : "POST");
                     item.put("status", s.getStatus() != null ? s.getStatus().name() : "IDLE");
-                    int sc = s.getErrorCode() != null ? s.getErrorCode() : (s.getStatus() == ExecutionStatus.COMPLETED ? 200 : (s.getStatus() == ExecutionStatus.FAILED ? 500 : 0));
-                    item.put("status_code", sc);
+                    item.put("status_code", listedCode(s));
+                    StepExecutionTrace settle = s.settledBy();
+                    item.put("settled_by", settle != null ? settle.getStepId() : null);
                     item.put("source_ip", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                     item.put("client_host", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                     double dur = s.getDurationMs() != null ? Math.round(s.getDurationMs() * 100.0) / 100.0 : 0.0;
@@ -1270,6 +1280,7 @@ public class LiveHttpServer {
                 failedState.setError(detail);
                 failedState.setErrorType(errName);
                 failedState.setErrorCode(sc);
+                failedState.setStatusCode(sc);
 
                 if (engine.getStateStore() != null) {
                     engine.saveExecutionState(failedState);
@@ -1366,6 +1377,19 @@ public class LiveHttpServer {
 
         private Map<String, Object> readJsonBody(HttpExchange exchange) {
             return readJsonBody(exchange, null);
+        }
+
+        /**
+         * A listed job's status_code: the code its request was answered with
+         * (D29), else, for a job saved before it was recorded, 200 when
+         * completed, its error code (else 500) when failed, and 0 otherwise.
+         */
+        private static int listedCode(ExecutionState s) {
+            if (s.getStatusCode() != null && s.getStatusCode() > 0) return s.getStatusCode();
+            if (s.getErrorCode() != null) return s.getErrorCode();
+            if (s.getStatus() == ExecutionStatus.COMPLETED) return 200;
+            if (s.getStatus() == ExecutionStatus.FAILED) return 500;
+            return 0;
         }
 
         private void sendJson(HttpExchange exchange, int status, Object data) throws IOException {

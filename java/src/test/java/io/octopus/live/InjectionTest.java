@@ -91,7 +91,7 @@ public class InjectionTest {
                 req.header("Authorization", "Bearer " + token(Map.of("sub", "alice", "user_id", "alice", "exp", later)));
             }
             HttpResponse<String> res = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, res.statusCode(), res.body());
+            assertEquals(route.equals("initiate") ? 202 : 200, res.statusCode(), res.body());
 
             for (int i = 0; i < 150 && seen.isEmpty(); i++) Thread.sleep(20);
             assertEquals(1, seen.size());

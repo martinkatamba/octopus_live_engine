@@ -28,7 +28,8 @@ func TestInitiateRecordsRouteMethodAndClient(t *testing.T) {
 
 	const path = "/api/v1.0.0/origin/initiate"
 	w := do(router, "POST", path, "{}", "127.0.0.1:50000", nil)
-	if w.Code != 200 {
+	// Accepted: the job runs on after the answer, and records 202 (D29).
+	if w.Code != 202 {
 		t.Fatalf("initiate: %d %s", w.Code, w.Body.String())
 	}
 	var body map[string]interface{}
@@ -42,6 +43,9 @@ func TestInitiateRecordsRouteMethodAndClient(t *testing.T) {
 		}
 		if st.Route != path || st.Method != "POST" || st.ClientHost != "127.0.0.1" {
 			t.Fatalf("%s: route %q, method %q, client %q", when, st.Route, st.Method, st.ClientHost)
+		}
+		if st.StatusCode == nil || *st.StatusCode != 202 {
+			t.Fatalf("%s: status_code %v, want 202", when, st.StatusCode)
 		}
 		return st
 	}

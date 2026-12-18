@@ -2,8 +2,8 @@
 `204` goes out with no body, and the job lists report the code each job was
 answered with and the step that settled it.
 
-The route answers need the core (the Python engine follows on its own); the
-job list and the stores are checked for both."""
+Both engines; the core's tests are skipped with an `octopus_core` older than
+0.6.0."""
 
 import asyncio
 import importlib.util
@@ -30,6 +30,7 @@ def _core_with_d29() -> bool:
 
 
 needs_core = pytest.mark.skipif(not _core_with_d29(), reason="needs octopus_core 0.6.0 or newer (D29)")
+ENGINES = ["python", pytest.param("core", marks=needs_core)]
 
 BLUEPRINT = """
 workflow_name: orders
@@ -74,9 +75,9 @@ def _explode(payload):
     raise RuntimeError("boom")
 
 
-def _client(tmp_path, store=None):
+def _client(tmp_path, store=None, mode="core"):
     kwargs = {"state_store": store} if store is not None else {}
-    e = OctopusLiveEngine(engine="core", **kwargs)
+    e = OctopusLiveEngine(engine=mode, **kwargs)
     e.register_activity("Mark", lambda p: {"marked": True})
     e.register_activity("Charge", lambda p: {"charged": True})
     e.register_activity("Explode", _explode)
@@ -97,11 +98,14 @@ def _listed(client, job_id):
     return found[0]
 
 
-@needs_core
-@pytest.mark.parametrize("python_store", [False, True])
-def test_a_settled_order_answers_with_the_settle_code_and_is_listed_so(tmp_path, python_store):
+@pytest.mark.parametrize("mode,python_store", [
+    ("python", False),
+    pytest.param("core", False, marks=needs_core),
+    pytest.param("core", True, marks=needs_core),
+])
+def test_a_settled_order_answers_with_the_settle_code_and_is_listed_so(tmp_path, mode, python_store):
     store = SqliteStateStore(str(tmp_path / "jobs.sqlite")) if python_store else None
-    client = _client(tmp_path, store)
+    client = _client(tmp_path, store, mode)
 
     res = client.post("/api/v1/orders", json={"total": 0})
     assert res.status_code == 200, res.text
@@ -121,10 +125,15 @@ def test_a_settled_order_answers_with_the_settle_code_and_is_listed_so(tmp_path,
     # ?raw=1 answers with the same code.
     assert client.post("/api/v1/orders?raw=1", json={"total": 0}).status_code == 200
 
+    # A repeated job id answers with the code the first request got.
+    first = client.post("/api/v1/orders", json={"total": 0, "job_id": "job-repeat"})
+    again = client.post("/api/v1/orders", json={"total": 0, "job_id": "job-repeat"})
+    assert (first.status_code, again.status_code) == (200, 200), again.text
 
-@needs_core
-def test_a_204_settle_answers_with_no_body(tmp_path):
-    client = _client(tmp_path)
+
+@pytest.mark.parametrize("mode", ENGINES)
+def test_a_204_settle_answers_with_no_body(tmp_path, mode):
+    client = _client(tmp_path, mode=mode)
     res = client.post("/api/v1/orders/cancel", json={})
     assert res.status_code == 204
     assert res.content == b""
@@ -136,9 +145,9 @@ def test_a_204_settle_answers_with_no_body(tmp_path):
     assert item["settled_by"] == "cancelled"
 
 
-@needs_core
-def test_a_failed_job_is_listed_with_the_code_it_was_answered_with(tmp_path):
-    client = _client(tmp_path)
+@pytest.mark.parametrize("mode", ENGINES)
+def test_a_failed_job_is_listed_with_the_code_it_was_answered_with(tmp_path, mode):
+    client = _client(tmp_path, mode=mode)
     res = client.post("/api/v1/orders/fail", json={})
     assert res.status_code == 500, res.text
     item = _listed(client, res.headers["X-Job-ID"])
@@ -146,9 +155,9 @@ def test_a_failed_job_is_listed_with_the_code_it_was_answered_with(tmp_path):
     assert item["status"] == "FAILED"
 
 
-@needs_core
-def test_a_settle_code_outside_200_to_299_is_refused_at_load(tmp_path):
-    e = OctopusLiveEngine(engine="core")
+@pytest.mark.parametrize("mode", ENGINES)
+def test_a_settle_code_outside_200_to_299_is_refused_at_load(tmp_path, mode):
+    e = OctopusLiveEngine(engine=mode)
     bp_file = tmp_path / "bad.yaml"
     bp_file.write_text(
         """
@@ -183,9 +192,7 @@ def test_a_settled_job_is_completed_and_names_its_settle_step(tmp_path, mode):
     client = TestClient(e.create_api_app())
 
     res = client.post("/api/v1/orders", json={"total": 0})
-    # The Python engine answers with the route's code until it takes up D29's
-    # settle codes (core/to-be-done.md); the core answers with the step's.
-    assert res.status_code == (200 if mode == "core" else 201), res.text
+    assert res.status_code == 200, res.text
     st = asyncio.run(e.get_execution_state(res.headers["X-Job-ID"]))
     assert st.status == ExecutionStatus.COMPLETED
     assert st.traces[-1].activity_name == SETTLE_ACTIVITY
@@ -230,3 +237,35 @@ def test_the_python_stores_keep_the_code(tmp_path, kind):
     asyncio.run(store.save_state(ExecutionState(job_id="j2", workflow_name="wf")))
     assert asyncio.run(store.get_state("j1")).status_code == 202
     assert asyncio.run(store.get_state("j2")).status_code is None
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+@pytest.mark.parametrize("step,want", [
+    ("      - id: stop\n        activity: Mark\n        status_code: 201\n", "only for a settle or terminate step"),
+    ("      - id: stop\n        settle: true\n        condition:\n          field: total\n"
+     "          operator: equals\n          value: 0\n", "can't have condition"),
+])
+def test_settle_codes_and_settle_conditions_are_checked_at_load(tmp_path, mode, step, want):
+    e = OctopusLiveEngine(engine=mode)
+    bp_file = tmp_path / "bad.yaml"
+    bp_file.write_text(
+        'workflow_name: bad\nversion: "1.0.0"\napi:\n  - route: /api/v1/bad\n    method: POST\n    steps:\n' + step
+    )
+    with pytest.raises(Exception) as err:
+        e.load_blueprint_file(str(bp_file))
+        asyncio.run(e.execute_sync("bad", {}))
+    assert want in str(err.value) and "stop" in str(err.value)
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+def test_initiate_answers_202_and_the_job_records_it(tmp_path, mode):
+    client = _client(tmp_path, mode=mode)
+    res = client.post("/api/v1.0.0/orders/initiate", json={"total": 10})
+    assert res.status_code == 202, res.text
+    job_id = res.json()["job_id"]
+    for _ in range(150):
+        item = next((i for i in client.get("/api/jobs").json() if i["job_id"] == job_id), None)
+        if item and item["status"] == "COMPLETED":
+            break
+        asyncio.run(asyncio.sleep(0.02))
+    assert item["status"] == "COMPLETED" and item["status_code"] == 202

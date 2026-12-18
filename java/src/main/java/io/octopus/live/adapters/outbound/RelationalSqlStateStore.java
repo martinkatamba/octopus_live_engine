@@ -51,7 +51,8 @@ public class RelationalSqlStateStore implements IStateStore {
                     client_host VARCHAR(255),
                     duration_ms DOUBLE PRECISION,
                     error_code INT,
-                    error_type VARCHAR(255)
+                    error_type VARCHAR(255),
+                    status_code INT
                 );
                 CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
             """;
@@ -80,8 +81,8 @@ public class RelationalSqlStateStore implements IStateStore {
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
                     data, output_data, error, started_at, finished_at,
-                    client_host, duration_ms, error_code, error_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_host, duration_ms, error_code, error_type, status_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (job_id) DO UPDATE SET
                     status = EXCLUDED.status,
                     route = EXCLUDED.route,
@@ -96,22 +97,23 @@ public class RelationalSqlStateStore implements IStateStore {
                     client_host = EXCLUDED.client_host,
                     duration_ms = EXCLUDED.duration_ms,
                     error_code = EXCLUDED.error_code,
-                    error_type = EXCLUDED.error_type
+                    error_type = EXCLUDED.error_type,
+                    status_code = EXCLUDED.status_code
             """;
         }
         @Override public String getInsertStepTraceSql() {
             return "INSERT INTO step_traces (job_id, step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
         @Override public String getSelectStateSql() {
-            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE job_id = ?";
+            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE job_id = ?";
         }
         @Override public String getSelectTracesSql() {
             return "SELECT step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms FROM step_traces WHERE job_id = ? ORDER BY id ASC";
         }
         @Override public String getListStatesSql(boolean hasWorkflow) {
             return hasWorkflow
-                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
-                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC LIMIT ?";
+                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
+                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states ORDER BY started_at DESC LIMIT ?";
         }
         @Override public String getDeleteTracesSql() { return "DELETE FROM step_traces WHERE job_id = ?"; }
     }
@@ -139,6 +141,7 @@ public class RelationalSqlStateStore implements IStateStore {
                     duration_ms DOUBLE,
                     error_code INT,
                     error_type VARCHAR(255),
+                    status_code INT,
                     INDEX idx_exec_states_wf_started (workflow_name, started_at DESC)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """;
@@ -168,8 +171,8 @@ public class RelationalSqlStateStore implements IStateStore {
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
                     data, output_data, error, started_at, finished_at,
-                    client_host, duration_ms, error_code, error_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_host, duration_ms, error_code, error_type, status_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE
                     status = VALUES(status),
                     route = VALUES(route),
@@ -184,22 +187,23 @@ public class RelationalSqlStateStore implements IStateStore {
                     client_host = VALUES(client_host),
                     duration_ms = VALUES(duration_ms),
                     error_code = VALUES(error_code),
-                    error_type = VALUES(error_type)
+                    error_type = VALUES(error_type),
+                    status_code = VALUES(status_code)
             """;
         }
         @Override public String getInsertStepTraceSql() {
             return "INSERT INTO step_traces (job_id, step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
         @Override public String getSelectStateSql() {
-            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE job_id = ?";
+            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE job_id = ?";
         }
         @Override public String getSelectTracesSql() {
             return "SELECT step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms FROM step_traces WHERE job_id = ? ORDER BY id ASC";
         }
         @Override public String getListStatesSql(boolean hasWorkflow) {
             return hasWorkflow
-                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
-                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC LIMIT ?";
+                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
+                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states ORDER BY started_at DESC LIMIT ?";
         }
         @Override public String getDeleteTracesSql() { return "DELETE FROM step_traces WHERE job_id = ?"; }
     }
@@ -228,7 +232,8 @@ public class RelationalSqlStateStore implements IStateStore {
                         client_host NVARCHAR(255),
                         duration_ms FLOAT,
                         error_code INT,
-                        error_type NVARCHAR(255)
+                        error_type NVARCHAR(255),
+                        status_code INT
                     );
                     CREATE INDEX idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
                 END
@@ -262,7 +267,7 @@ public class RelationalSqlStateStore implements IStateStore {
                     SELECT ? AS job_id, ? AS workflow_name, ? AS status, ? AS route, ? AS method,
                            ? AS current_step_id, ? AS current_index, ? AS total_steps,
                            ? AS data, ? AS output_data, ? AS error, ? AS started_at, ? AS finished_at,
-                           ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type
+                           ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type, ? AS status_code
                 ) AS source
                 ON target.job_id = source.job_id
                 WHEN MATCHED THEN
@@ -280,17 +285,18 @@ public class RelationalSqlStateStore implements IStateStore {
                         client_host = source.client_host,
                         duration_ms = source.duration_ms,
                         error_code = source.error_code,
-                        error_type = source.error_type
+                        error_type = source.error_type,
+                        status_code = source.status_code
                 WHEN NOT MATCHED THEN
-                    INSERT (job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type)
-                    VALUES (source.job_id, source.workflow_name, source.status, source.route, source.method, source.current_step_id, source.current_index, source.total_steps, source.data, source.output_data, source.error, source.started_at, source.finished_at, source.client_host, source.duration_ms, source.error_code, source.error_type);
+                    INSERT (job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code)
+                    VALUES (source.job_id, source.workflow_name, source.status, source.route, source.method, source.current_step_id, source.current_index, source.total_steps, source.data, source.output_data, source.error, source.started_at, source.finished_at, source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code);
             """;
         }
         @Override public String getInsertStepTraceSql() {
             return "INSERT INTO step_traces (job_id, step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
         @Override public String getSelectStateSql() {
-            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE job_id = ?";
+            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE job_id = ?";
         }
         @Override public String getSelectTracesSql() {
             return "SELECT step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms FROM step_traces WHERE job_id = ? ORDER BY id ASC";
@@ -299,8 +305,8 @@ public class RelationalSqlStateStore implements IStateStore {
             // The limit comes last, as in the other dialects: the store binds
             // the workflow, then the limit.
             return hasWorkflow
-                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
-                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY";
+                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states ORDER BY started_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY";
         }
         @Override public String getDeleteTracesSql() { return "DELETE FROM step_traces WHERE job_id = ?"; }
     }
@@ -327,7 +333,8 @@ public class RelationalSqlStateStore implements IStateStore {
                     client_host TEXT,
                     duration_ms REAL,
                     error_code INTEGER,
-                    error_type TEXT
+                    error_type TEXT,
+                    status_code INTEGER
                 );
             """;
         }
@@ -355,8 +362,8 @@ public class RelationalSqlStateStore implements IStateStore {
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
                     data, output_data, error, started_at, finished_at,
-                    client_host, duration_ms, error_code, error_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_host, duration_ms, error_code, error_type, status_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     status=excluded.status,
                     route=excluded.route,
@@ -371,22 +378,23 @@ public class RelationalSqlStateStore implements IStateStore {
                     client_host=excluded.client_host,
                     duration_ms=excluded.duration_ms,
                     error_code=excluded.error_code,
-                    error_type=excluded.error_type
+                    error_type=excluded.error_type,
+                    status_code=excluded.status_code
             """;
         }
         @Override public String getInsertStepTraceSql() {
             return "INSERT INTO step_traces (job_id, step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         }
         @Override public String getSelectStateSql() {
-            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE job_id = ?";
+            return "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE job_id = ?";
         }
         @Override public String getSelectTracesSql() {
             return "SELECT step_id, activity_name, status, input_payload, output_payload, error_message, started_at, finished_at, duration_ms FROM step_traces WHERE job_id = ? ORDER BY id ASC";
         }
         @Override public String getListStatesSql(boolean hasWorkflow) {
             return hasWorkflow
-                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
-                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type FROM execution_states ORDER BY started_at DESC LIMIT ?";
+                ? "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states WHERE workflow_name = ? ORDER BY started_at DESC LIMIT ?"
+                : "SELECT job_id, workflow_name, status, route, method, current_step_id, current_index, total_steps, data, output_data, error, started_at, finished_at, client_host, duration_ms, error_code, error_type, status_code FROM execution_states ORDER BY started_at DESC LIMIT ?";
         }
         @Override public String getDeleteTracesSql() { return "DELETE FROM step_traces WHERE job_id = ?"; }
     }
@@ -562,6 +570,7 @@ public class RelationalSqlStateStore implements IStateStore {
         {"execution_states", "duration_ms", "real"},
         {"execution_states", "error_code", "int"},
         {"execution_states", "error_type", "text"},
+        {"execution_states", "status_code", "int"},
         {"step_traces", "duration_ms", "real"},
     };
 
@@ -657,6 +666,8 @@ public class RelationalSqlStateStore implements IStateStore {
         int ec = rs.getInt("error_code");
         if (!rs.wasNull()) state.setErrorCode(ec);
         state.setErrorType(rs.getString("error_type"));
+        int answered = rs.getInt("status_code");
+        if (!rs.wasNull()) state.setStatusCode(answered);
         return state;
     }
 
@@ -711,6 +722,7 @@ public class RelationalSqlStateStore implements IStateStore {
                 if (state.getDurationMs() != null) ps.setDouble(15, state.getDurationMs()); else ps.setNull(15, Types.DOUBLE);
                 if (state.getErrorCode() != null) ps.setInt(16, state.getErrorCode()); else ps.setNull(16, Types.INTEGER);
                 ps.setString(17, state.getErrorType());
+                if (state.getStatusCode() != null) ps.setInt(18, state.getStatusCode()); else ps.setNull(18, Types.INTEGER);
                 ps.executeUpdate();
             }
 

@@ -172,6 +172,39 @@ class WorkflowBlueprint:
             )
         for steps in [self.steps] + [ep.steps for ep in self.api or []]:
             self._refuse_signal_waits(steps)
+            self._check_settle_steps(steps)
+
+    def _check_settle_steps(self, steps: List[WorkflowStep]) -> None:
+        """What a settle step can't do (decision D29), refused as the core
+        refuses it, naming the step."""
+        for step in steps or []:
+            where = f"blueprint {self.workflow_name!r} step {step.id!r}"
+            settles = step.settle or step.terminate
+            code = step.status_code
+            if code is not None:
+                if not settles:
+                    raise ValueError(f"{where}: status_code is only for a settle or terminate step")
+                if isinstance(code, bool) or not isinstance(code, int) or not 200 <= code <= 299:
+                    raise ValueError(
+                        f"{where}: a settle step's status_code must be from 200 to 299; a settled job is"
+                        " COMPLETED, and a failure takes its code from exceptions"
+                    )
+            then_steps = step.condition.then_steps if step.condition is not None else []
+            else_steps = step.condition.else_steps if step.condition is not None else []
+            if settles:
+                keys = [k for k, present in (
+                    ("condition", step.condition is not None),
+                    ("then_steps", bool(then_steps)),
+                    ("else_steps", bool(else_steps)),
+                ) if present]
+                if keys:
+                    raise ValueError(
+                        f"{where}: a settle or terminate step can't have {', '.join(keys)}; it settles before"
+                        " any condition is checked. To settle only sometimes, put the settle step in a"
+                        " branch: then_steps: [{id: stop, settle: true}]"
+                    )
+            self._check_settle_steps(then_steps)
+            self._check_settle_steps(else_steps)
 
     def _refuse_signal_waits(self, steps: List[WorkflowStep]) -> None:
         # Without D24 the job wouldn't wait: the steps after the wait would

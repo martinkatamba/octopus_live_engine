@@ -2055,6 +2055,27 @@ through the Python SDK.
         `settle`/`terminate` step that has a condition or branches, or a
         `status_code` outside 200–299 or on a step that doesn't settle, is
         now refused at load.
-  - [ ] Go, the Python engine and Java, each by its own tests.
+  - [x] Go, the Python engine and Java (prepared 2026-12-18), each by its
+        own tests; and `POST /initiate` answers 202 in all six SDKs (decided
+        2026-12-18, D29's fifth answer).
+      - Each: `status_code` on the step and the stored job, the three load
+        checks with the core's messages, the settle trace's `status_code`,
+        the code recorded once as the job ends (a declared route's own, the
+        settle step's or the failure's; 202 for `/initiate`; none for a job
+        run from code), a declared route answering with that code (`?raw=1`
+        and a repeated `job_id` too), `204` with no body, and job lists
+        with the recorded code and `settled_by`.
+      - Go: `ExecutionState.AnswerCode`/`RecordAnswerCode`; a job resumed
+        after a signal keeps its code; the relational store's `status_code`
+        column (added to an existing database).
+      - The Python engine: `answer_code.py`, shared with the router's failure
+        answers; `/initiate` on either engine records and answers 202.
+      - Java: `ExecutionState.answerCode`/`recordAnswerCode`; the relational
+        store's `status_code` column in all four dialects (added to an
+        existing database); Redis and memory keep the whole state. Java
+        refuses signal waits (D24), so it has no resume to handle.
+      - Rust, .NET and Python on the core: `/initiate` answers 202.
+      - Each release's "Upgrading to" notes must also say that
+        `POST /initiate` now answers 202 instead of 200.
   - [ ] The public docs and `blueprint-reference.md`, once an engine ships
         it.

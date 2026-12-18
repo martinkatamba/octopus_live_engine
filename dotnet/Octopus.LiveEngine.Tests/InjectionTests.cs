@@ -82,7 +82,8 @@ public class InjectionTests
         using var client = new HttpClient { BaseAddress = new Uri(address) };
 
         using var res = await client.PostAsync($"/api/v1.0.0/inj/{route}", new StringContent(Forged, Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        // /initiate answers 202 Accepted: the job runs on after the answer (D29).
+        Assert.Equal(route == "initiate" ? HttpStatusCode.Accepted : HttpStatusCode.OK, res.StatusCode);
         var answer = await res.Content.ReadAsStringAsync();
         for (var i = 0; i < 150; i++)
         {

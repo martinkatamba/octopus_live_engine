@@ -74,7 +74,8 @@ def _client(mode, tmp_path, with_middleware):
         seen.clear()
         ran.clear()
         res = client.post(route, json=dict(FORGED), headers=SPOOFED_HEADERS)
-        assert res.status_code == 200, res.text
+        # /initiate answers 202 Accepted (decision D29).
+        assert res.status_code == (202 if route.endswith("/initiate") else 200), res.text
         assert ran.wait(5), f"{route}: the activity never ran"
         return seen[0]
 

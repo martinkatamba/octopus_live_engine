@@ -58,7 +58,7 @@ fn initiate_and_capture(middlewares: Vec<HandlerFunc>) -> ValueMap {
             .with_header("Content-Type", "application/json")
             .with_body(BODY.as_bytes().to_vec()),
     );
-    assert_eq!(w.code, 200, "{}", w.body_string());
+    assert_eq!(w.code, 202, "{}", w.body_string());
 
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {

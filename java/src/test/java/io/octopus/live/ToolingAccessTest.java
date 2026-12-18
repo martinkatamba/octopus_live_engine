@@ -146,7 +146,7 @@ public class ToolingAccessTest {
             assertEquals(401, post(s.base + "/api/v1.0.0/shop/execute", Map.of()));
             assertEquals(200, post(s.base + "/api/v1.0.0/shop/execute", Map.of("X-API-Key", "real-key")));
             assertEquals(401, post(s.base + "/api/v1.0.0/shop/initiate", Map.of()));
-            assertEquals(200, post(s.base + "/api/v1.0.0/shop/initiate", Map.of("X-API-Key", "real-key")));
+            assertEquals(202, post(s.base + "/api/v1.0.0/shop/initiate", Map.of("X-API-Key", "real-key")));
             assertEquals(401, post(s.base + "/api/v1/orders", Map.of("X-API-Key", "wrong")));
             assertEquals(200, post(s.base + "/api/v1/orders", Map.of("X-API-Key", "real-key")));
             assertEquals(200, get(s.base + "/health"));

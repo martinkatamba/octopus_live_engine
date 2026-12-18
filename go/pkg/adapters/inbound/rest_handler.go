@@ -480,14 +480,18 @@ func RegisterLiveRoutesWithConfig(
 		isCompleted := s.Status == models.StatusCompleted
 		isFailed := s.Status == models.StatusFailed || s.Status == models.StatusRolledBack
 		statusCode := 200
-		if isFailed {
-			if s.ErrorCode != nil && *s.ErrorCode > 0 {
-				statusCode = *s.ErrorCode
-			} else {
-				statusCode = 500
-			}
+		if s.StatusCode != nil && *s.StatusCode > 0 {
+			// The code the job was answered with (decision D29).
+			statusCode = *s.StatusCode
+		} else if isFailed {
+			// A job stored before D29 keeps the old rule.
+			statusCode = s.FailureCode()
 		} else if !isCompleted {
 			statusCode = 0
+		}
+		var settledBy interface{}
+		if t := s.SettledBy(); t != nil {
+			settledBy = t.StepID
 		}
 		clientHost := s.ClientHost
 		if clientHost == "" {
@@ -513,6 +517,7 @@ func RegisterLiveRoutesWithConfig(
 			"workflow":      s.WorkflowName,
 			"status":        statusStr,
 			"status_code":   statusCode,
+			"settled_by":    settledBy,
 			"route":         route,
 			"method":        strings.ToUpper(method),
 			"source_ip":     clientHost,
@@ -725,7 +730,8 @@ func RegisterLiveRoutesWithConfig(
 					return
 				}
 				c.Header("X-Job-ID", state.JobID)
-				c.JSON(http.StatusOK, gin.H{
+				// Accepted: the job runs on after the answer (decision D29).
+				c.JSON(http.StatusAccepted, gin.H{
 					"status":        "INITIATED",
 					"job_id":        state.JobID,
 					"workflow_name": state.WorkflowName,
@@ -918,8 +924,16 @@ func RegisterLiveRoutesWithConfig(
 						return
 					}
 
+					// The job's code: a settle step's own (decision D29), else
+					// the route's; a repeated job id answers as the first did.
+					code := state.AnswerCode(sc)
+					if code == http.StatusNoContent {
+						c.Status(code) // no body, raw or not
+						return
+					}
+
 					if c.Query("raw") == "true" || c.Query("raw") == "1" {
-						c.JSON(sc, gin.H{
+						c.JSON(code, gin.H{
 							"job_id":        state.JobID,
 							"workflow_name": state.WorkflowName,
 							"route":         routeStr,
@@ -937,7 +951,7 @@ func RegisterLiveRoutesWithConfig(
 					if outPayload == nil {
 						outPayload = publicData(blueprintObj, state.Data)
 					}
-					c.JSON(sc, outPayload)
+					c.JSON(code, outPayload)
 				}
 			}(wfName, epCopy, statusCode, epMethod, epRoute))
 		}
