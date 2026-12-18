@@ -143,6 +143,19 @@ fn executes_with_a_host_activity_and_reads_the_job_back() {
         );
         assert_eq!(take_json(out).as_array().map(|a| a.len()), Some(1));
 
+        // The job lists' items (D29): the recorded code, else today's rule,
+        // and the settle step that ended the job.
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_list_jobs(engine, std::ptr::null(), 10, &mut out),
+            OCTOPUS_OK
+        );
+        let items = take_json(out);
+        let item = &items.as_array().unwrap()[0];
+        assert_eq!(field(item, "status").as_str(), Some("COMPLETED"));
+        assert_eq!(field(item, "status_code").as_i64(), Some(200));
+        assert_eq!(field(item, "settled_by"), &Value::Null);
+
         let mut out = OctopusBuf::from_vec(Vec::new());
         assert_eq!(
             octopus_compile_diagram(engine, c("greet").as_ptr(), job_id.as_ptr(), &mut out),

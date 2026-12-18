@@ -12,7 +12,7 @@ use crate::json::{self, Value, ValueMap};
 const STATE_COLUMNS: &str = "job_id, workflow_name, status, route, method, \
      current_step_id, current_index, total_steps, \
      data, output_data, error, started_at, finished_at, \
-     client_host, duration_ms, error_code, error_type";
+     client_host, duration_ms, error_code, error_type, status_code";
 
 /// Columns of `step_traces` read back for a job (prefixed by job_id in bulk reads).
 const TRACE_COLUMNS: &str = "step_id, activity_name, status, input_payload, \
@@ -26,6 +26,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("execution_states", "duration_ms", "real"),
     ("execution_states", "error_code", "int"),
     ("execution_states", "error_type", "text"),
+    ("execution_states", "status_code", "int"),
     ("step_traces", "duration_ms", "real"),
 ];
 
@@ -89,7 +90,8 @@ impl SqlDialect for PostgresDialect {
             client_host VARCHAR(255),
             duration_ms DOUBLE PRECISION,
             error_code INT,
-            error_type VARCHAR(255)
+            error_type VARCHAR(255),
+            status_code INT
         );
         CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);"
     }
@@ -114,8 +116,8 @@ impl SqlDialect for PostgresDialect {
             job_id, workflow_name, status, route, method,
             current_step_id, current_index, total_steps,
             data, output_data, error, started_at, finished_at,
-            client_host, duration_ms, error_code, error_type
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            client_host, duration_ms, error_code, error_type, status_code
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
         ON CONFLICT (job_id) DO UPDATE SET
             status = EXCLUDED.status,
             route = EXCLUDED.route,
@@ -130,7 +132,8 @@ impl SqlDialect for PostgresDialect {
             client_host = EXCLUDED.client_host,
             duration_ms = EXCLUDED.duration_ms,
             error_code = EXCLUDED.error_code,
-            error_type = EXCLUDED.error_type"
+            error_type = EXCLUDED.error_type,
+            status_code = EXCLUDED.status_code"
     }
     fn insert_step_trace_sql(&self) -> &str {
         "INSERT INTO step_traces (
@@ -143,7 +146,7 @@ impl SqlDialect for PostgresDialect {
         "SELECT job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
+                client_host, duration_ms, error_code, error_type, status_code
          FROM execution_states WHERE job_id = $1"
     }
     fn select_traces_sql(&self) -> &str {
@@ -197,6 +200,7 @@ impl SqlDialect for MySqlDialect {
             duration_ms DOUBLE,
             error_code INT,
             error_type VARCHAR(255),
+            status_code INT,
             INDEX idx_exec_states_wf_started (workflow_name, started_at DESC)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
     }
@@ -222,8 +226,8 @@ impl SqlDialect for MySqlDialect {
             job_id, workflow_name, status, route, method,
             current_step_id, current_index, total_steps,
             data, output_data, error, started_at, finished_at,
-            client_host, duration_ms, error_code, error_type
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            client_host, duration_ms, error_code, error_type, status_code
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             status = VALUES(status),
             route = VALUES(route),
@@ -238,7 +242,8 @@ impl SqlDialect for MySqlDialect {
             client_host = VALUES(client_host),
             duration_ms = VALUES(duration_ms),
             error_code = VALUES(error_code),
-            error_type = VALUES(error_type)"
+            error_type = VALUES(error_type),
+            status_code = VALUES(status_code)"
     }
     fn insert_step_trace_sql(&self) -> &str {
         "INSERT INTO step_traces (
@@ -251,7 +256,7 @@ impl SqlDialect for MySqlDialect {
         "SELECT job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
+                client_host, duration_ms, error_code, error_type, status_code
          FROM execution_states WHERE job_id = ?"
     }
     fn select_traces_sql(&self) -> &str {
@@ -309,7 +314,8 @@ impl SqlDialect for SqlServerDialect {
                 client_host NVARCHAR(255),
                 duration_ms FLOAT,
                 error_code INT,
-                error_type NVARCHAR(255)
+                error_type NVARCHAR(255),
+                status_code INT
             );
             CREATE INDEX idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
         END"
@@ -339,7 +345,7 @@ impl SqlDialect for SqlServerDialect {
             SELECT ? AS job_id, ? AS workflow_name, ? AS status, ? AS route, ? AS method,
                    ? AS current_step_id, ? AS current_index, ? AS total_steps,
                    ? AS data, ? AS output_data, ? AS error, ? AS started_at, ? AS finished_at,
-                   ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type
+                   ? AS client_host, ? AS duration_ms, ? AS error_code, ? AS error_type, ? AS status_code
         ) AS source
         ON target.job_id = source.job_id
         WHEN MATCHED THEN
@@ -357,18 +363,19 @@ impl SqlDialect for SqlServerDialect {
                 client_host = source.client_host,
                 duration_ms = source.duration_ms,
                 error_code = source.error_code,
-                error_type = source.error_type
+                error_type = source.error_type,
+                status_code = source.status_code
         WHEN NOT MATCHED THEN
             INSERT (
                 job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
+                client_host, duration_ms, error_code, error_type, status_code
             ) VALUES (
                 source.job_id, source.workflow_name, source.status, source.route, source.method,
                 source.current_step_id, source.current_index, source.total_steps,
                 source.data, source.output_data, source.error, source.started_at, source.finished_at,
-                source.client_host, source.duration_ms, source.error_code, source.error_type
+                source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code
             );"
     }
     fn insert_step_trace_sql(&self) -> &str {
@@ -382,7 +389,7 @@ impl SqlDialect for SqlServerDialect {
         "SELECT job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
+                client_host, duration_ms, error_code, error_type, status_code
          FROM execution_states WHERE job_id = ?"
     }
     fn select_traces_sql(&self) -> &str {
@@ -439,7 +446,8 @@ impl SqlDialect for SqliteDialect {
             client_host TEXT,
             duration_ms REAL,
             error_code INTEGER,
-            error_type TEXT
+            error_type TEXT,
+            status_code INTEGER
         );
         CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);"
     }
@@ -465,8 +473,8 @@ impl SqlDialect for SqliteDialect {
             job_id, workflow_name, status, route, method,
             current_step_id, current_index, total_steps,
             data, output_data, error, started_at, finished_at,
-            client_host, duration_ms, error_code, error_type
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            client_host, duration_ms, error_code, error_type, status_code
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(job_id) DO UPDATE SET
             status=excluded.status,
             route=excluded.route,
@@ -481,7 +489,8 @@ impl SqlDialect for SqliteDialect {
             client_host=excluded.client_host,
             duration_ms=excluded.duration_ms,
             error_code=excluded.error_code,
-            error_type=excluded.error_type"
+            error_type=excluded.error_type,
+            status_code=excluded.status_code"
     }
     fn insert_step_trace_sql(&self) -> &str {
         "INSERT INTO step_traces (
@@ -494,7 +503,7 @@ impl SqlDialect for SqliteDialect {
         "SELECT job_id, workflow_name, status, route, method,
                 current_step_id, current_index, total_steps,
                 data, output_data, error, started_at, finished_at,
-                client_host, duration_ms, error_code, error_type
+                client_host, duration_ms, error_code, error_type, status_code
          FROM execution_states WHERE job_id = ?"
     }
     fn select_traces_sql(&self) -> &str {
@@ -625,6 +634,10 @@ impl RelationalStateStore {
                         .map(|c| SqlValue::Int(c as i64))
                         .unwrap_or(SqlValue::Null),
                     SqlValue::opt_text(state.error_type.as_deref()),
+                    state
+                        .status_code
+                        .map(|c| SqlValue::Int(c as i64))
+                        .unwrap_or(SqlValue::Null),
                 ],
             ),
             (
@@ -674,6 +687,8 @@ impl RelationalStateStore {
             duration_ms: col(14).as_f64().unwrap_or(0.0),
             error_code: col(15).as_i64().map(|c| c as i32),
             error_type: non_empty(col(16)),
+            status_code: col(17).as_i64().map(|c| c as i32),
+            route_status_code: None,
             route_output: None,
         }
     }
@@ -851,7 +866,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let dsn = path.to_string_lossy().into_owned();
 
-        // The schema as it was before client_host, duration_ms, error_code and error_type.
+        // The schema as it was before client_host, duration_ms, error_code,
+        // error_type and status_code.
         let old = sql_backend::connect("sqlite", &dsn, 1).unwrap();
         old.exec_batch(
             "CREATE TABLE execution_states (job_id TEXT PRIMARY KEY, workflow_name TEXT, status TEXT, \
@@ -873,6 +889,7 @@ mod tests {
             client_host: "10.0.0.7".to_string(),
             duration_ms: 12.5,
             error_type: Some("Boom".to_string()),
+            status_code: Some(201),
             ..Default::default()
         };
         state.traces.push(StepExecutionTrace {
@@ -884,10 +901,11 @@ mod tests {
 
         // Read back from the database, not the store's memory copy.
         let rows = backend
-            .query("SELECT client_host, duration_ms, error_type FROM execution_states WHERE job_id = 'job-old'", &[])
+            .query("SELECT client_host, duration_ms, error_type, status_code FROM execution_states WHERE job_id = 'job-old'", &[])
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0][0], SqlValue::Text("10.0.0.7".to_string()));
+        assert_eq!(rows[0][3], SqlValue::Int(201));
         let traces = backend
             .query(
                 "SELECT duration_ms FROM step_traces WHERE job_id = 'job-old'",

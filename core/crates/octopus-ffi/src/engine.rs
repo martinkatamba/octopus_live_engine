@@ -14,7 +14,8 @@ use octopus_core::domain::models::{EngineOptions, ExecutionState, LiveEvent, Mid
 use octopus_core::domain::ports::IActivityExecutor;
 use octopus_core::domain::ports::{IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_middleware, Middleware, RequestMeta, ResponseMeta, RouteRequest, ToolingDecision,
+    build_middleware, job_list_item, Middleware, RequestMeta, ResponseMeta, RouteRequest,
+    ToolingDecision,
 };
 use octopus_core::json::{self, Value, ValueMap};
 use octopus_core::net::IpNet;
@@ -852,6 +853,38 @@ pub unsafe extern "C" fn octopus_list_states(
             .map_err(Error::engine)?;
         let states = states.iter().map(|s| state_value(s, payloads)).collect();
         write_json(out, &Value::Array(states))?;
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Writes the newest jobs as the job lists show them (`/api/visualizer/jobs`,
+/// `/api/jobs`): a JSON array of `{job_id, workflow_name, workflow, status,
+/// status_code, settled_by, route, method, source_ip, client_host,
+/// duration_ms, started_at, finished_at, error, error_type}`. `status_code`
+/// is the code the job was answered with (D29). `workflow` null (or empty)
+/// means every workflow.
+///
+/// # Safety
+/// `engine` is a live engine, `workflow` null or a NUL-terminated string,
+/// and `out` writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_list_jobs(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    limit: usize,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = opt_text(workflow, "workflow")?.unwrap_or("");
+        let states = e
+            .engine
+            .read()
+            .unwrap()
+            .list_execution_states(workflow, limit)
+            .map_err(Error::engine)?;
+        let items = states.iter().map(job_list_item).collect();
+        write_json(out, &Value::Array(items))?;
         Ok(OCTOPUS_OK)
     })
 }

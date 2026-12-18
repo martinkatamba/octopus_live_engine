@@ -2000,12 +2000,39 @@ through the Python SDK.
       so is a `settle` step with a condition or branches; a job that
       waited for a signal keeps 202.
 - [ ] Implement D29, in this order:
-  - [ ] The core: the settle code in the route answer and the trace, the
-        settle end's label, the two load checks, `status_code` on the
-        stored job and in every store, and a job-list item the hosts can
-        use (with `settled_by`).
+  - [x] The core (prepared 2026-12-18): the settle code in the route
+        answer and the trace, the settle end's label, the two load checks,
+        `status_code` on the stored job and in every store, and a job-list
+        item the hosts can use (with `settled_by`).
+      - `status_code` on a `settle`/`terminate` step; a declared route
+        answers with it (raw too), and `204` answers with a null body for
+        the host to send as no body. The settle trace's output gets
+        `status_code`; the settle end and the settle node show it.
+      - Refused at load, naming the step: a code outside 200–299 (or not a
+        number), `status_code` on a step that doesn't settle, and a
+        settle/terminate step with `condition`, `conditions`,
+        `branching_step`, `then_steps` or `else_steps`.
+      - `ExecutionState.status_code`: one function, `answer_code`, gives
+        both the route's answer and the code the job records when it ends
+        or pauses. `/initiate` records 202; a resumed job keeps its code;
+        a job started from code has none. A waiting job records the route's
+        code, which is what the core answers until D24's `202` is in.
+      - Stores: a `status_code` column in the relational stores (added to
+        an existing database, as `error_code` was) and in DuckDB's
+        `execution_state_details` (added with `ALTER TABLE ... ADD COLUMN
+        IF NOT EXISTS`; its insert now names its columns). Redis and
+        memory keep the whole state.
+      - `job_list_item` (`routes.rs`), with the FFI's `octopus_list_jobs`
+        and the binding's `list_jobs`: the recorded code, else today's
+        rule, plus `settled_by`. The page shows "COMPLETED (settled)" and a
+        waiting job's code.
+      - New public fields on `ExecutionState` and `WorkflowStep`, so the
+        next core release is 0.6.0.
   - [ ] .NET, Rust and Python on the core: their job lists report the
-        recorded code. The page shows "COMPLETED (settled)".
+        recorded code (Rust can use `job_list_item`; .NET
+        `octopus_list_jobs`; Python the binding's `list_jobs`), and their
+        hosts send no body for a `204` answer. The page shows "COMPLETED
+        (settled)" once they send `settled_by`.
   - [ ] Go, the Python engine and Java, each by its own tests.
   - [ ] The public docs and `blueprint-reference.md`, once an engine ships
         it.
