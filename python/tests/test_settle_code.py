@@ -170,6 +170,29 @@ api:
     assert "200 to 299" in str(err.value) and "stop" in str(err.value)
 
 
+@pytest.mark.parametrize("mode", ["python", pytest.param("core", marks=needs_core)])
+def test_a_settled_job_is_completed_and_names_its_settle_step(tmp_path, mode):
+    """Both engines settle a job, and the job list names the step."""
+    e = OctopusLiveEngine(engine=mode)
+    e.register_activity("Mark", lambda p: {"marked": True})
+    e.register_activity("Charge", lambda p: {"charged": True})
+    e.register_activity("Explode", _explode)
+    bp_file = tmp_path / "orders.yaml"
+    bp_file.write_text(BLUEPRINT)
+    e.load_blueprint_file(str(bp_file))
+    client = TestClient(e.create_api_app())
+
+    res = client.post("/api/v1/orders", json={"total": 0})
+    # The Python engine answers with the route's code until it takes up D29's
+    # settle codes (core/to-be-done.md); the core answers with the step's.
+    assert res.status_code == (200 if mode == "core" else 201), res.text
+    st = asyncio.run(e.get_execution_state(res.headers["X-Job-ID"]))
+    assert st.status == ExecutionStatus.COMPLETED
+    assert st.traces[-1].activity_name == SETTLE_ACTIVITY
+    item = _listed(client, res.headers["X-Job-ID"])
+    assert (item["status"], item["settled_by"]) == ("COMPLETED", "finish_zero_order")
+
+
 def test_the_python_job_list_reports_the_recorded_code_and_the_settle_step():
     """The list worked out in Python (the Python engine, or an older core)."""
     e = OctopusLiveEngine(engine="python")
