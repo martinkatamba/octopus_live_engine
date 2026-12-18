@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>5.0.0</version>
+    <version>6.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:5.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:6.0.0")`.
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -27,6 +27,60 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
+
+### Upgrading to 6.0.0
+
+What can break:
+
+- **The response audit no longer sends `customer_tier`** (decision D30). An
+  audit activity that reads it gets nothing: list `claim:customer_tier` in
+  the audit's `fields` to get it back. Without `fields` the activity gets
+  `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`,
+  `client_id` and `user_id`.
+- **Blueprints are refused when they load** for:
+  - a top-level `auth` other than `all` or `any`;
+  - an API key map with an empty name or key, a key that isn't a string, or
+    one key under two names;
+  - an audit field that is unknown, arrives under the same name as another,
+    or names a credential header (`Authorization`, `Cookie`,
+    `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own
+    headers).
+- **The audit no longer sends `auth_claims`, `response_data`,
+  `workflow_name` or `status`.** Every claim and the whole response body
+  were more than an audit should carry: list the claims you need as
+  `claim:<name>` in `fields`.
+- **`RedisCacheMiddleware` reads the query string.** Up to 5.0.0 a request's
+  query parameters never reached the middlewares, so the `query` key
+  strategy (in the default `key_strategy`) added nothing and `?no_cache` did
+  nothing. Cached answers now differ by query string.
+
+What's new:
+
+- **The auth middlewares record who called**: `auth` (`jwt` or `api_key`),
+  `client_id` (an API key's name, or a token's `client_id` or `azp` claim)
+  and `user_id` (a token's `user_id` or `sub` claim). The audit gets them,
+  and activities get `_injected_auth` and `_injected_client_id`.
+- **API keys can be named**: `api_keys: {checkout-web: "k-7f3a9c"}`. A key
+  given in a list is recorded as `key:` and 8 hex digits of its SHA-256.
+- **`fields` on the response audit** lists what its activity gets: names,
+  `claim:<name>`, `header:<name>` and `query:<name>`.
+- **`auth: any`** at the top of a blueprint: one valid credential among the
+  auth middlewares covering a path is enough, and the engine refuses a
+  request with no caller (401) or two credentials (400) on the paths they
+  cover. `allow_anonymous: true` on an auth middleware lets a request
+  without its credential through.
+- **A middleware added in code can count as auth**:
+  `engine.addAuthMiddleware(new SessionAuth(), "a session cookie")`. It
+  calls `ctx.setAuth(...)` (and `setClientId` or `setUserId`) for the caller
+  it accepts, and lets a request without its credential on.
+
+See the blueprint reference's [Who called, and
+how](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#who-called-and-how).
+
+Also: API keys are compared in constant time. New:
+`LiveRequestContext.getAuth()`, `getClientId()` and `getUserId()`,
+`ApiKeyAuthMiddleware.setNamedKeys`, `WorkflowBlueprint.getAuth()`,
+`AuthCheckMiddleware` and `Caller`.
 
 ### Upgrading to 5.0.0
 

@@ -60,7 +60,8 @@ D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet imp
 where. The conformance report shows the current state.
 D29 is in every engine from the D29 release (core 0.6.0, Python 5.0.0, .NET 4.0.0,
 Rust 3.0.0, Java 5.0.0, `go/v1.4.0`).
-D30 is decided but not yet implemented anywhere.
+D30 is in every engine from the D30 release (core 0.7.0, Python 6.0.0, .NET 5.0.0,
+Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 
 ## D30: who called, and how
 

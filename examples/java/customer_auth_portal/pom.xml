@@ -20,7 +20,7 @@
         <dependency>
             <groupId>io.github.martinkatamba</groupId>
             <artifactId>octopus-live-wire</artifactId>
-            <version>5.0.0</version>
+            <version>6.0.0</version>
         </dependency>
         <!-- The blueprint's Redis store and cache; the SDK doesn't bring Jedis. -->
         <dependency>

@@ -2153,7 +2153,7 @@ through the Python SDK.
       Found on the tutorial's checkout: a caller with an API key is
       audited as `user_id: None`, since the API key middleware only checks
       a list; and a route can't take either a JWT or an API key.
-- [ ] Implement D30, in this order:
+- [x] Implement D30, in this order:
   - [x] The core (2026-12-18): named API keys (a map of name to key) and
         their load checks; the caller in the request context (`auth`,
         `client_id`, `user_id`; a fingerprint for a key in a list, never
@@ -2213,10 +2213,60 @@ through the Python SDK.
         the Redis cache's `query` key strategy and `no_cache` did nothing).
       - Not done: Java's pipeline, like .NET's, doesn't call a response
         audit for a request a middleware refused (it never did).
-  - [ ] The public docs and `blueprint-reference.md`, with the releases.
-      Each release's "Upgrading to" notes must say that `customer_tier` is
-      no longer in the audit (`claim:customer_tier` in `fields` gives it
-      back), and Java's that `auth_claims` and `response_data` are gone.
+  - [x] `blueprint-reference.md` and each README's "Upgrading to" notes
+        (prepared 2026-12-19, with the D30 release): "Who called, and how"
+        under Middlewares, the `auth` key, the built-in table's rows, the
+        load refusals with the versions that refuse them, and the Go and
+        Java fixes. Each README says `customer_tier` is no longer in the
+        audit (`claim:customer_tier` in `fields` gives it back); Java's
+        that `auth_claims`, `response_data`, `workflow_name` and `status`
+        are gone. The public docs (`octopus_workflow_docs`) follow, as for
+        the other decisions ("Move each rule into the public docs").
+        The examples' audit activities still read `customer_tier`, with
+        `"STANDARD"` when it's missing, so they log `STANDARD` from this
+        release; their blueprints could list `claim:customer_tier`.
+- [ ] Publish the D30 release (prepared 2026-12-19). Majors, as for D29:
+      new load refusals and a changed audit payload.
+      - `octopus-live-core` and `octopus-live-ffi` 0.7.0, and the Python
+        binding `octopus-core` 0.7.0: D30 (named keys, the caller, audit
+        `fields`, `auth: any` and the engine's check, `allow_anonymous`,
+        the load checks, `octopus_register_auth_middleware`,
+        `octopus_blueprint_auth_check_new`). The C contract stays version
+        1: functions are added, nothing changes. For the core crate's own
+        users, `RouteRequest` gains `auth` and `client_id`,
+        `MiddlewareConfig` `auth_mode` and `WorkflowBlueprint` `auth`.
+      - Rust SDK `octopus_live_engine` 4.0.0, on core 0.7.0.
+      - Python `octopus-live-wire` 6.0.0, pinning `octopus-core==0.7.0`.
+      - .NET `OctopusLiveWire` 5.0.0, carrying core 0.7.0's library.
+      - Java `octopus-live-wire` 6.0.0. Version in `java/pom.xml`, the
+        README, both example poms and the root README.
+      - Go `go/v1.5.0`. Not v2: a Go major means a new module path.
+      Each README's "Upgrading to" section says what can break and what's
+      new. Lockfiles change only in their version lines; `python/uv.lock`
+      is relocked after `octopus-core` 0.7.0 is on PyPI (with a current
+      uv, as for D29).
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.7.0, then `pypi-wire` uploads
+         `octopus-live-wire` 6.0.0. Then relock `python/uv.lock`
+         (`uv lock --upgrade-package octopus-core` in `python/`) in a
+         follow-up PR.
+      3. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
+      4. Maven: run `java` on `main` with `publish`, approve the `maven`
+         deployment, then press *Publish* at central.sonatype.com.
+      5. Go:
+         ```sh
+         git fetch origin && git tag go/v1.5.0 origin/main && git push origin go/v1.5.0
+         GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.5.0
+         ```
+         If the proxy times out, retry after a few minutes.
 - [ ] After D30: read named API keys from the environment (such as
       `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
       (D30's answer 6).
