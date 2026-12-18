@@ -16,11 +16,43 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
-### Upgrading to 4.2.1
+### Upgrading to 5.0.0
 
-4.2.1 runs on `octopus-core` 0.5.0, as 4.2.0 does. It fixes how a
-blueprint's `middlewares` are found; no API change.
+5.0.0 runs on `octopus-core` 0.6.0, which pip installs with it. (4.2.1 was
+never published; its fixes are below.) What can break, on both engines:
 
+- **`POST /initiate` answers `202 Accepted`**, with the same body. Up to
+  4.2.0 it answered `200`. A client that checks for `200` must accept
+  `202`.
+- **Three kinds of blueprint are refused when they load** (decision D29),
+  naming the step:
+  - a `settle` or `terminate` step with `condition`, `conditions`,
+    `branching_step`, `then_steps` or `else_steps`. The step settled before
+    checking them, so they never took effect. To settle only sometimes, put
+    the settle step in a branch: `then_steps: [{id: stop, settle: true}]`;
+  - `status_code` on a step that doesn't settle;
+  - a settle step's `status_code` outside 200–299.
+
+What's new:
+
+- **A settle step can set the answer's code** (D29). `status_code` on a
+  `settle` step is what a declared route answers when the job settles there,
+  `?raw=1` included; without it, the route's own code, as before. A `204`
+  answers with no body. The settle step's trace output gains `status_code`.
+- **The stored job records the code its request was answered with**, in
+  `ExecutionState.status_code` and in the SQLite, relational, DuckDB and
+  Redis stores (a column added to an existing database, as `error_code`
+  was): a declared route's code or its settle step's, a failure's code, or
+  `202` for `/initiate`. A repeated `job_id` answers with the first
+  request's code. The job lists report it, and `settled_by`, the step that
+  settled the job. Up to 4.2.0 they listed every `COMPLETED` job as `200`,
+  and a job still running as `200` too.
+- **Background compensations are recorded in the stored job** on the core
+  engine (decision D4). With `compensation_mode: async`, each
+  compensation's `<step>.compensation` trace in the stored job goes from
+  `DISPATCHED` to `COMPENSATED` with its output, or `FAILED` with the
+  error, when it finishes, and its output is merged into the stored job's
+  data, masked.
 - **The core's middleware names work.** A blueprint's middleware is found by
   any of the names the core accepts: case-insensitive, with `_` and `-`
   ignored, and the aliases in the blueprint reference's "Built-in
@@ -39,7 +71,7 @@ blueprint's `middlewares` are found; no API change.
   that function after each response, as on the core. It was ignored.
 
 If a blueprint declares a middleware under one of the newly found names,
-it runs from 4.2.1: check that its settings are what you want.
+it runs from 5.0.0: check that its settings are what you want.
 
 ### Upgrading to 4.2.0
 
@@ -248,7 +280,7 @@ API docs.
 
 `execute_sync` runs a workflow's top-level `steps` in the request, and
 `start_server` serves every workflow, each under `/api/v1.0.0/<workflow>`:
-`POST /execute` runs it in the request, and `POST /initiate` returns a job ID
+`POST /execute` runs it in the request, and `POST /initiate` answers `202` with a job ID
 and runs it in the background.
 
 ```python

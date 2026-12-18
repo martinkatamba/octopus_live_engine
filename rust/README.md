@@ -32,7 +32,7 @@ let state = engine.execute_sync("order_tax_pipeline", vmap! { "amount" => 200.0 
 engine.start_server(8001).unwrap();
 ```
 
-Every workflow is then served under `/api/v1.0.0/<workflow>`: `POST /execute` runs it in the request, and `POST /initiate` returns a job ID and runs it in the background.
+Every workflow is then served under `/api/v1.0.0/<workflow>`: `POST /execute` runs it in the request, and `POST /initiate` answers `202` with a job ID and runs it in the background.
 
 For a complete service, with a branch, an error mapped to a 400 and the
 visualizer, start from the hello-world example:
@@ -40,17 +40,41 @@ visualizer, start from the hello-world example:
 
 ![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
 
-## Upgrading to 2.1.1
+## Upgrading to 3.0.0
 
-2.1.1 runs on `octopus-live-core` 0.5.1, a patch. No API change.
+3.0.0 runs on `octopus-live-core` 0.6.0. (2.1.1 was never published; its fix is here.) What can
+break:
 
-- **Background compensations are recorded in the stored job** (decision D4). With
+- **`POST /initiate` answers `202 Accepted`**, with the same body. Up to 2.1.0 it answered `200`. A
+  client that checks for `200` must accept `202`.
+- **Three kinds of blueprint are refused when they load** (decision D29), naming the step:
+  - a `settle` or `terminate` step with `condition`, `conditions`, `branching_step`, `then_steps`
+    or `else_steps`. The step settled before checking them, so they never took effect. To settle
+    only sometimes, put the settle step in a branch: `then_steps: [{id: stop, settle: true}]`;
+  - `status_code` on a step that doesn't settle;
+  - a settle step's `status_code` outside 200–299.
+- **`WorkflowStep` and `ExecutionState` have a new field, `status_code`.** Code that builds either
+  with a struct literal must set it, or end with `..Default::default()`.
+
+What's new:
+
+- **A settle step can set the answer's code** (D29). `status_code` on a `settle` step is what a
+  declared route answers when the job settles there, `?raw=1` included; without it, the route's own
+  code, as before. A `204` goes out with no body, no `Content-Type` and no `Content-Length` (the
+  server now drops the length for every 204 and 304). The settle step's trace output gains
+  `status_code`.
+- **The stored job records the code its request was answered with**, in `ExecutionState::status_code`
+  and in each store (a column added to an existing database, as `error_code` was): a declared route's
+  code or its settle step's, a failure's code, or `202` for `/initiate`. A repeated `job_id` answers
+  with the first request's code. The job lists report it, and `settled_by`, the step that settled the
+  job; a job without one is listed as before.
+- **Background compensations are recorded in the stored job** (decision D4, from 2.1.1). With
   `compensation_mode: async`, each compensation's `<step>.compensation` trace in the stored job goes
   from `DISPATCHED` to `COMPENSATED` with its output, or `FAILED` with the error, when it finishes,
   and its output is merged into the stored job's data, masked like the rest. Up to 2.1.0 the trace
   stayed `DISPATCHED` and the output was dropped. The state a request returns is unchanged: it
-  can't have their output, since they run after it.
-- **The visualizer's step inspector** says such a compensation ran in the background.
+  can't have their output, since they run after it. The visualizer's step inspector says such a
+  compensation ran in the background.
 
 ## Upgrading to 2.1.0
 

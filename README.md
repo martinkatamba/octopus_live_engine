@@ -28,7 +28,7 @@ Each SDK's README covers installing it, the hello world, the visualizer and who 
 | .NET 8+ | `dotnet add package OctopusLiveWire` | [dotnet/Octopus.LiveEngine/README.md](dotnet/Octopus.LiveEngine/README.md) |
 | Rust | `cargo add octopus_live_engine` | [rust/README.md](rust/README.md) |
 | Go 1.26+ | `go get github.com/martinkatamba/octopus_live_engine/go@latest` | [go/README.md](go/README.md) |
-| Java 17+ | Maven `io.github.martinkatamba:octopus-live-wire:4.0.1` | [java/README.md](java/README.md) |
+| Java 17+ | Maven `io.github.martinkatamba:octopus-live-wire:5.0.0` | [java/README.md](java/README.md) |
 
 ---
 
@@ -99,7 +99,7 @@ Every key a blueprint can use, with what it does and an example, is in the
 Besides the routes a blueprint declares in its `api:` block, every workflow can be called two ways under `/api/v1.0.0/<workflow>`:
 
 - **Sync**: `POST /execute` runs every step inside the request and returns the job data.
-- **Async**: `POST /initiate` returns the job ID at once and runs the steps in the background of the same process; follow it with `GET /status/<job_id>`, `GET /timeline/<job_id>` or `GET /stream/<job_id>`. Async jobs live in memory unless you configure a state store.
+- **Async**: `POST /initiate` answers `202 Accepted` with the job ID at once and runs the steps in the background of the same process; follow it with `GET /status/<job_id>`, `GET /timeline/<job_id>` or `GET /stream/<job_id>`. Async jobs live in memory unless you configure a state store.
 
 ```bash
 curl -s -X POST http://localhost:8001/api/v1.0.0/payments/execute \
@@ -223,7 +223,7 @@ ExecutionState state = engine.executeSync("order_tax_pipeline", Map.of("amount",
 | `GET` | `/visualizer` | Interactive AntV X6 visualizer UI |
 | `GET` | `/api/visualizer/domains` | List all loaded workflow domains |
 | `POST` | `/api/v{version}/{workflow}/execute` | Synchronous request-reply execution |
-| `POST` | `/api/v{version}/{workflow}/initiate` | Non-blocking async in-memory initiation |
+| `POST` | `/api/v{version}/{workflow}/initiate` | Non-blocking async in-memory initiation; answers `202` with the job ID |
 | `GET` | `/api/v{version}/{workflow}/status/{job_id}` | Check job execution status |
 | `GET` | `/api/v{version}/{workflow}/timeline/{job_id}` | Detailed trace timeline & payload data |
 | `GET` | `/api/v{version}/{workflow}/stream/{job_id}` | Server-Sent Events stream (not in Java) |

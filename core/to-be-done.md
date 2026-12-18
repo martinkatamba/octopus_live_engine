@@ -984,7 +984,8 @@ done.md.
       - the conformance cases pass 41/41 on that install.
       `pip install octopus-live-engine` gets 1.3.0, `octopus-live-wire`
       4.1.0 and core 0.4.0.
-- [ ] Publish `octopus-live-wire` 4.2.1 (Python; prepared 2026-12-17), on
+- [x] Not published as 4.2.1: folded into the D29 release (see "Publish the D29
+      release" under D29). The notes below are what it carried. Was: Publish `octopus-live-wire` 4.2.1 (Python; prepared 2026-12-17), on
       `octopus-core` 0.5.0 as 4.2.0: the middleware names fix below. Only
       the SDK changes; the core's wheels on PyPI stay as they are. Publish
       as before (`python-wheels` with `publish` on `main`): the `pypi`
@@ -1238,7 +1239,9 @@ Done so far is in done.md.
           core's `run_declared_route` (Rust's declared routes), fixed under
           D27 for core 0.5.0, Rust 2.1.0 and Go v1.3.1; Python's raw view
           returns trace outputs only, and Java is fixed in 4.0.1.
-  - [ ] Publish 3.1.0 (prepared 2026-12-17), on core 0.5.0:
+  - [x] Not published as 3.1.0: folded into the D29 release (.NET 4.0.0;
+        see "Publish the D29 release" under D29). Was: Publish 3.1.0
+        (prepared 2026-12-17), on core 0.5.0:
         - The 3.0.1 fix above (D27 in `?raw=1`), never published on its
           own.
         - Core 0.5.0's library (#134): a trace per compensation,
@@ -1467,7 +1470,8 @@ Done so far is in done.md.
       `await_signal` fails to load with the D24 message. The conformance
       runner, built against the published jar, gives 33/41 with the same
       8 failures as 2.3.0.
-- [ ] Publish `octopus-live-wire` 4.0.1 (Java; prepared 2026-12-15): the
+- [x] Not published as 4.0.1: folded into the D29 release (see "Publish the D29
+      release" under D29). The notes below are what it carried. Was: Publish `octopus-live-wire` 4.0.1 (Java; prepared 2026-12-15): the
       D27 security fix, the last engine to follow it.
       - A client's `_injected_*` and `_auth_claims` are dropped on
         `/execute`, `/initiate` and declared routes; each injected value is
@@ -1691,7 +1695,9 @@ Done so far is in done.md.
       GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.3.1
       ```
       If the proxy times out, retry after a few minutes.
-- [ ] Release `go/v1.3.2` (prepared 2026-12-18). Since `go/v1.3.1`, `go/`
+- [x] Not tagged as `go/v1.3.2`: folded into the D29 release (`go/v1.4.0`;
+      see "Publish the D29 release" under D29). Was: Release `go/v1.3.2`
+      (prepared 2026-12-18). Since `go/v1.3.1`, `go/`
       changed only in the middleware names fix (above, with Java's): an
       unknown middleware name is logged, a `RegisterCustomMiddleware` name
       matches as the core matches names, and a middleware two blueprints
@@ -1875,7 +1881,9 @@ Done so far is in done.md.
       cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
       cd ../rust && cargo publish
       ```
-- [ ] Publish `octopus-live-core` 0.5.1, `octopus-live-ffi` 0.5.1 and
+- [x] Not published as 0.5.1 and 2.1.1: folded into the D29 release (core
+      0.6.0, Rust SDK 3.0.0; see "Publish the D29 release" under D29). Was:
+      Publish `octopus-live-core` 0.5.1, `octopus-live-ffi` 0.5.1 and
       `octopus_live_engine` 2.1.1 (prepared 2026-12-17). Since 0.5.0 and
       2.1.0, `core/crates/` and `rust/` changed only in #137:
       - Core 0.5.1, D4 with `compensation_mode: async`: each background
@@ -2077,5 +2085,55 @@ through the Python SDK.
       - Rust, .NET and Python on the core: `/initiate` answers 202.
       - Each release's "Upgrading to" notes must also say that
         `POST /initiate` now answers 202 instead of 200.
-  - [ ] The public docs and `blueprint-reference.md`, once an engine ships
-        it.
+  - [x] The public docs and `blueprint-reference.md` (prepared 2026-12-18,
+        with the release below): `status_code` on a settle step, its rules
+        and the three load refusals (with the versions that refuse them),
+        the recorded code and `settled_by`, and `/initiate`'s 202 in the
+        root README and each SDK's README. Also corrected: Java reads
+        `settle` (it always has; the Go and Java section said it ignored
+        it).
+- [ ] Publish the D29 release (prepared 2026-12-18). Majors, as for earlier
+      load refusals and changed answers (Java 3.0.0, Python 4.0.0), decided
+      2026-12-18. Each carries what its unpublished prepared release had
+      (marked "folded into the D29 release" above):
+      - `octopus-live-core` and `octopus-live-ffi` 0.6.0, and the Python
+        binding `octopus-core` 0.6.0: D29 (new public fields, the load
+        checks, `job_list_item`, `octopus_list_jobs`, `list_jobs`), and
+        0.5.1's D4 fix. The C contract stays version 1: a function is
+        added, nothing changes.
+      - Rust SDK `octopus_live_engine` 3.0.0, on core 0.6.0.
+      - Python `octopus-live-wire` 5.0.0, pinning `octopus-core==0.6.0`;
+        with 4.2.1's middleware names fix.
+      - .NET `OctopusLiveWire` 4.0.0, carrying core 0.6.0's library; with
+        3.1.0's changes.
+      - Java `octopus-live-wire` 5.0.0; with 4.0.1's D27 and middleware
+        fixes. Version in `java/pom.xml`, the README, both example poms
+        and the root README.
+      - Go `go/v1.4.0`, with `go/v1.3.2`'s middleware names fix. Not v2: a
+        Go major means a new module path.
+      Each README's "Upgrading to" section says what can break (`POST
+      /initiate` answers 202; the three load refusals; in Rust, the new
+      `status_code` fields in struct literals) and what's new. Lockfiles
+      change only in their version lines; `python/uv.lock` can't be
+      relocked until `octopus-core` 0.6.0 is on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.6.0, then `pypi-wire` uploads
+         `octopus-live-wire` 5.0.0. Then relock `python/uv.lock` (`uv lock`
+         in `python/`) in a follow-up PR.
+      3. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
+      4. Maven: run `java` on `main` with `publish`, approve the `maven`
+         deployment, then press *Publish* at central.sonatype.com.
+      5. Go:
+         ```sh
+         git fetch origin && git tag go/v1.4.0 origin/main && git push origin go/v1.4.0
+         GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.4.0
+         ```
+         If the proxy times out, retry after a few minutes.

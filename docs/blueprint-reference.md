@@ -169,7 +169,7 @@ root), **route** (an `api:` entry), **step**, **condition**, **loop**,
 | [`route`](#routes-api) | route | The path the route answers on. |
 | [`rule`](#conditions) | condition | An expression such as `total > 100 and not vip`. |
 | [`settle`](#ending-early-and-jumping) | step | End the job here, successfully. Alias: `terminate`. |
-| [`status_code`](#routes-api) | route | The HTTP status of a successful answer. |
+| [`status_code`](#routes-api) | route, step | The HTTP status of a successful answer; on a `settle` step, the answer when the job [settles there](#ending-early-and-jumping). |
 | [`steps`](#steps) | top, route | The steps to run, in order. |
 | [`summary`, `tags`](#routes-api) | route | API docs (`/docs`) text and grouping. |
 | [`telemetry`](#masking) | top | Holds `masking` and `mask_fields`. |
@@ -269,7 +269,10 @@ A step can combine several keys. The engine checks them in this order:
 
 So a step with `settle: true` and an `activity` ends the job without running
 the activity, and so does one with `compensate: true`: it rolls back every
-time. To undo the earlier steps only when an activity fails, leave
+time. A `settle` step with a condition or branches is refused when the
+blueprint loads, since it would settle before they were checked; put the
+settle step in a branch instead (see [Ending early](#ending-early-and-jumping)).
+To undo the earlier steps only when an activity fails, leave
 `compensate` off; a failed step already starts the compensations.
 
 ### Activities and data
@@ -507,6 +510,7 @@ ran.
 |---|---|---|
 | `settle` | bool | End the job here as `COMPLETED`. The step's trace output is `{settled: true, reason}`. Alias: `terminate`. |
 | `reason` | string | The message for `settle` (default "Workflow settled gracefully") or `compensate`. |
+| `status_code` | number | On a `settle` step: the HTTP status a declared route answers when the job settles here, from 200 to 299. Without it, the route's own `status_code`. |
 | `jump_to` | string | After this step, continue at the step with this `id`. Earlier ids are allowed, which makes a loop, so make sure a condition ends it. |
 | `jump_to_step_index` | number | After this step, continue at this position (from 0) in the current step list. Alias: `rewind_to_step_index`. A position past the end is ignored. |
 
@@ -524,10 +528,49 @@ ran.
 ```
 
 A settled job answers as one that reaches the end does: with the route's
-`status_code` (200 by default) and the `is_output` step's output. In the
-visualizer each `settle` step has an end of its own, such as "✅ 200 OK ·
-SETTLED", lit when the job ended there, and nothing after the step joins it.
-Its inspector shows the reason. A settled job's answer still goes through
+`status_code` (200 by default) and the `is_output` step's output. A
+`status_code` on the `settle` step answers with that code instead, so a
+client can tell an order that was placed from one settled without placing
+anything:
+
+```yaml
+api:
+  - route: /api/v1/orders
+    method: POST
+    status_code: 201              # a placed order
+    steps:
+      - id: step_zero_total
+        condition:
+          field: total
+          operator: less_than_or_equal
+          value: 0
+          then_steps:
+            - id: step_finish_zero_order
+              settle: true
+              status_code: 200    # nothing was placed
+      # ... the steps that place the order
+```
+
+The code is from 200 to 299: a settled job is `COMPLETED`, and a failure
+takes its code from [`exceptions`](#error-mapping-exceptions). `204` answers
+with no body. `?raw=1` answers with the same code, and the step's trace
+output gains `status_code`. When the blueprint loads, these are refused,
+naming the step: a code outside 200–299, `status_code` on a step that
+doesn't settle, and a `settle` step with `condition`, `conditions`,
+`branching_step`, `then_steps` or `else_steps` (decision D29).
+
+The stored job records the code its request was answered with: a declared
+route's own code or its settle step's, a failure's code, or `202` for a job
+started with `POST /initiate`. The jobs lists (the visualizer's, `/api/jobs`
+and a workflow's `/jobs`) show it, with `settled_by`, the step that settled
+the job. A job that has none, such as one started from code or stored
+before, is listed as before: 200 when completed, its failure's code when
+failed.
+
+In the visualizer each `settle` step has an end of its own, such as "✅ 200
+OK · SETTLED", with the step's code, lit when the job ended there, and
+nothing after the step joins it. Its inspector shows the reason. A settled
+job's answer still goes through
 the `post-request` middlewares, so with any of those the settle end follows
 the egress guards.
 
@@ -715,7 +758,7 @@ middlewares:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | — | A [built-in middleware](#built-in-middlewares), or one you register in code under this name. An unknown name is ignored, so check the spelling; the Python SDK logs a warning naming it (from `octopus-live-wire` 4.2.1). |
+| `name` | — | A [built-in middleware](#built-in-middlewares), or one you register in code under this name. An unknown name is ignored, so check the spelling; the Python SDK logs a warning naming it (from `octopus-live-wire` 5.0.0). |
 | `type` | `pre-request` | `pre-request` runs before the steps. `post-request` with an `activity`, and no built-in `name`, runs that function after each response. |
 | `activity` | — | For `post-request` and `ResponseAuditMiddleware`: the function to run. |
 | `async` | false | Run that function in the background. Alias: `is_async`. |
@@ -739,18 +782,18 @@ Names are case-insensitive, and `_` and `-` are ignored, so
 `rate_limit`, `RateLimit` and `RateLimitMiddleware` are the same middleware.
 A name registered in code wins over a built-in's.
 
-The Python SDK takes these names from `octopus-live-wire` 4.2.1. Up to 4.2.0
+The Python SDK takes these names from `octopus-live-wire` 5.0.0. Up to 4.2.0
 it took only the exact names in its own registry (each row's first name and a
 few others), dropped any other name without a word, and ignored `activity`
 and `async` beside the name, so `ResponseAuditMiddleware` always ran
 `RecordResponseAuditLog`. Putting them under `config:` worked.
 
-Java takes them from 4.0.1. Up to 4.0.0 it matched a name by its parts, so
+Java takes them from 5.0.0. Up to 4.0.0 it matched a name by its parts, so
 `rate_limit` or `api_key` found nothing and any name containing "cache" or
 "audit" became that built-in; it read typed settings such as `limit` only
 beside the name, not under `config:`; and an audit without
 `type: post-request` never ran. Go has always read these names; from
-`go/v1.3.2` it also logs an unknown name, finds a middleware registered in
+`go/v1.4.0` it also logs an unknown name, finds a middleware registered in
 code by any spelling of its name, and mounts a middleware that two
 blueprints name differently once.
 
@@ -857,6 +900,14 @@ ignored:
 | `allowed_initiator_roles` (top) | An auth middleware, such as `RoleAuthorizationMiddleware`. |
 | `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
 | `await_signal` together with `async` (step) | One or the other. |
+| `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
+| `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
+| `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
+
+The last three (decision D29) are refused from core 0.6.0 and every SDK's
+release with it: Python 5.0.0, .NET 4.0.0, Rust 3.0.0, Java 5.0.0 and
+`go/v1.4.0`. Before that a settle step's condition and branches were
+ignored, as the step settled first.
 
 The Python SDK refuses `allowed_initiator_roles` (and its alias
 `allowed_roles`) from `octopus-live-wire` 2.0.0. Before that it accepted the
@@ -896,8 +947,7 @@ with these differences:
 
 - `pivot` and `input` up to 3.0.0 (both work from 4.0.0; before, an async
   step got all the job's data, masked fields included);
-- `settle`, `rollback` and `trigger_compensation` (use `terminate` and
-  `compensate`).
+- `rollback` and `trigger_compensation` (use `compensate`).
 
 Also:
 
