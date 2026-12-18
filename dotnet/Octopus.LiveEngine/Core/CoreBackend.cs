@@ -181,6 +181,16 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
     public Task<IReadOnlyList<ExecutionState>> ListExecutionStatesAsync(string? workflowName = null, int limit = 100, CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<ExecutionState>>(() => Core.ListStates(workflowName, limit), CancellationToken.None);
 
+    /// <summary>
+    /// The newest jobs as the job lists (<c>/api/jobs</c>, <c>/api/visualizer/jobs</c>) show
+    /// them, as a JSON array: the core's items, which report the code each job was
+    /// answered with and the step that settled it (D29).
+    /// </summary>
+    public Task<string> ListJobsAsync(string? workflowName = null, int limit = 100) =>
+        Task.Run(() => JobList.WithAliases(
+            Core.ListJobs(workflowName, limit) ?? JobList.FromStates(Core.ListStates(workflowName, limit, tracePayloads: false))),
+            CancellationToken.None);
+
     /// <summary>The job's live events, ending with its final one. A job that already finished yields that event at once.</summary>
     public async IAsyncEnumerable<LiveEvent> StreamEventsAsync(string jobId, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {

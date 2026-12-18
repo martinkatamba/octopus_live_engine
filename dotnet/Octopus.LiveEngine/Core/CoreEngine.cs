@@ -186,6 +186,28 @@ internal sealed unsafe class CoreEngine : IDisposable
         return CoreJson.ParseStates(text);
     }
 
+    /// <summary>
+    /// The newest jobs as the job lists show them, as the core's JSON array, or null when
+    /// this octopus_ffi library is older than <c>octopus_list_jobs</c>.
+    /// </summary>
+    public string? ListJobs(string? workflow, int limit)
+    {
+        int status;
+        OctopusBuf buf;
+        try
+        {
+            status = NativeMethods.octopus_list_jobs(Ptr, workflow, (nuint)Math.Max(limit, 0), out buf);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        Check(status);
+        return text;
+    }
+
     public void SaveState(ExecutionState state)
     {
         Check(NativeMethods.octopus_save_state(Ptr, CoreJson.WriteState(state)));

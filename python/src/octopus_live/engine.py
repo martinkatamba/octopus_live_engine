@@ -543,6 +543,14 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         return []
 
 
+    async def list_jobs(self, workflow_name: Optional[str] = None, limit: int = 100) -> Optional[List[Dict[str, Any]]]:
+        """The job lists' items from the core, with the code each job was
+        answered with and the step that settled it (decision D29). None on the
+        Python engine, or with an `octopus_core` older than `list_jobs`."""
+        if self.core is None or not hasattr(self.core, "list_jobs"):
+            return None
+        return await asyncio.get_running_loop().run_in_executor(None, self.core.list_jobs, workflow_name, limit)
+
     async def stream_events(self, job_id: str) -> AsyncIterator[Dict[str, Any]]:
         if hasattr(self.state_store, "subscribe"):
             async for ev in self.state_store.subscribe(job_id):

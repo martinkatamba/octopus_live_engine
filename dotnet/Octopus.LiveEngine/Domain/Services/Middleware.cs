@@ -451,6 +451,7 @@ public static class MiddlewareErrorResponder
                 Error = message,
                 ErrorType = error.Name,
                 ErrorCode = statusCode,
+                StatusCode = statusCode,
                 StartedAt = DateTime.UtcNow.ToString("o"),
                 FinishedAt = DateTime.UtcNow.ToString("o"),
                 Data = new Dictionary<string, object>

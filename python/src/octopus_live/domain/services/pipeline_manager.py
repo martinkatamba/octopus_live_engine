@@ -330,7 +330,7 @@ class PipelineManager:
             if step.terminate or step.settle:
                 trace = StepExecutionTrace(
                     step_id=step.id,
-                    activity_name="terminate_settle",
+                    activity_name=SETTLE_ACTIVITY,
                     status="COMPLETED",
                     output_payload={"settled": True, "reason": step.reason or "Workflow settled gracefully"}
                 )

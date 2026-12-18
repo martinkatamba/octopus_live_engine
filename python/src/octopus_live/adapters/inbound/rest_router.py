@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
+from ...domain.models.models import SETTLE_ACTIVITY, ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
 from ...domain.services.job_ids import new_job_id
 from .tooling_access import ToolingGuard, presented_api_key
@@ -213,7 +213,16 @@ def create_live_router(
         status_str = s.status.value if hasattr(s.status, "value") else str(s.status)
         is_completed = (status_str == "COMPLETED")
         is_failed = (status_str in ("FAILED", "ROLLED_BACK"))
-        status_code = s.error_code if (is_failed and s.error_code) else (200 if is_completed else (_map_error_status_code(s.error) if is_failed else 200))
+        if s.status_code:
+            # The code the job was answered with (decision D29).
+            status_code = s.status_code
+        else:
+            # A job stored before D29 keeps the old rule.
+            status_code = s.error_code if (is_failed and s.error_code) else (200 if is_completed else (_map_error_status_code(s.error) if is_failed else 200))
+        settled_by = None
+        if is_completed:
+            settles = [t.step_id for t in s.traces if t.activity_name == SETTLE_ACTIVITY]
+            settled_by = settles[-1] if settles else None
 
         return {
             "job_id": s.job_id,
@@ -221,6 +230,7 @@ def create_live_router(
             "workflow": s.workflow_name,
             "status": status_str,
             "status_code": status_code,
+            "settled_by": settled_by,
             "route": s.route or "-",
             "method": (s.method or "POST").upper(),
             "source_ip": s.client_host or s.data.get("client_ip") or s.data.get("client_host") or "127.0.0.1",
@@ -232,15 +242,24 @@ def create_live_router(
             "error_type": s.error_type,
         }
 
-    @router.get("/api/visualizer/jobs", tags=["Visualizer"], include_in_schema=False, dependencies=tooling)
-    async def visualizer_jobs(workflow: Optional[str] = Query(None), limit: int = Query(100)):
+    async def _list_jobs(workflow: Optional[str], limit: int) -> List[Dict[str, Any]]:
+        """The job lists' items: the core's when the engine runs on it
+        (`list_jobs`, decision D29), else worked out here."""
+        list_jobs = getattr(workflow_use_case, "list_jobs", None)
+        if list_jobs is not None:
+            items = await list_jobs(workflow_name=workflow, limit=limit)
+            if items is not None:
+                return items
         states = await workflow_use_case.list_execution_states(workflow_name=workflow, limit=limit)
         return [_format_job_item(s) for s in states]
 
+    @router.get("/api/visualizer/jobs", tags=["Visualizer"], include_in_schema=False, dependencies=tooling)
+    async def visualizer_jobs(workflow: Optional[str] = Query(None), limit: int = Query(100)):
+        return await _list_jobs(workflow, limit)
+
     @router.get("/api/jobs", tags=["Visualizer"], include_in_schema=False, dependencies=tooling)
     async def api_jobs(workflow: Optional[str] = Query(None), limit: int = Query(100)):
-        states = await workflow_use_case.list_execution_states(workflow_name=workflow, limit=limit)
-        return [_format_job_item(s) for s in states]
+        return await _list_jobs(workflow, limit)
 
 
     # 3. Dynamic Workflow & Declared API Routes
@@ -420,8 +439,7 @@ def create_live_router(
                 request: Request,
                 limit: int = Query(100)
             ):
-                states = await workflow_use_case.list_execution_states(workflow_name=w_name, limit=limit)
-                return [_format_job_item(s) for s in states]
+                return await _list_jobs(w_name, limit)
 
         _build_standard_routes(wf_name, prefix, tag)
 
@@ -477,7 +495,10 @@ def create_live_router(
                         )
                         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
 
-                        response.status_code = ep_status
+                        # The code the job was answered with: a settle step's
+                        # own (decision D29), else the route's.
+                        answer_code = state.status_code or ep_status
+                        response.status_code = answer_code
                         response.headers["X-Job-ID"] = state.job_id
                         response.headers["X-Execution-Status"] = state.status.value
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
@@ -493,6 +514,10 @@ def create_live_router(
                                     "X-Execution-Duration-Ms": str(duration_ms)
                                 }
                             )
+
+                        if answer_code == 204:
+                            # No body, raw or not.
+                            return Response(status_code=204, headers=dict(response.headers))
 
                         if request.query_params.get("raw") in ("true", "1"):
                             return {
@@ -578,7 +603,10 @@ def create_live_router(
                         )
                         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
 
-                        response.status_code = ep_status
+                        # The code the job was answered with: a settle step's
+                        # own (decision D29), else the route's.
+                        answer_code = state.status_code or ep_status
+                        response.status_code = answer_code
                         response.headers["X-Job-ID"] = state.job_id
                         response.headers["X-Execution-Status"] = state.status.value
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
@@ -594,6 +622,10 @@ def create_live_router(
                                     "X-Execution-Duration-Ms": str(duration_ms)
                                 }
                             )
+
+                        if answer_code == 204:
+                            # No body, raw or not.
+                            return Response(status_code=204, headers=dict(response.headers))
 
                         if request.query_params.get("raw") in ("true", "1"):
                             return {

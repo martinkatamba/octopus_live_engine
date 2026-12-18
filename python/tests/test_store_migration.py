@@ -26,11 +26,13 @@ def test_an_old_sqlite_database_gets_the_newer_columns(tmp_path):
     state.client_host = "10.0.0.7"
     state.duration_ms = 12.5
     state.error_type = "Boom"
+    state.status_code = 201
     state.traces.append(StepExecutionTrace(step_id="a", activity_name="A", status="COMPLETED", duration_ms=3.0))
     asyncio.run(store.save_state(state))
 
     back = asyncio.run(store.get_state("job-old"))
     assert back is not None and back.client_host == "10.0.0.7" and back.error_type == "Boom"
+    assert back.status_code == 201
     assert asyncio.run(store.list_states("wf"))[0].job_id == "job-old"
     with sqlite3.connect(path) as conn:
         assert conn.execute("SELECT duration_ms FROM step_traces WHERE job_id = 'job-old'").fetchone() == (3.0,)

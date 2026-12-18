@@ -154,6 +154,10 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_list_states(IntPtr engine, string? workflow, nuint limit, uint flags, out OctopusBuf output);
 
+    /// <summary>The newest jobs as the job lists show them (D29). Not in libraries before core 0.6.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_list_jobs(IntPtr engine, string? workflow, nuint limit, out OctopusBuf output);
+
     /// <summary><paramref name="callback"/>: <c>void (void*, byte*, nuint)</c>. Returns 0 on failure.</summary>
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial ulong octopus_subscribe_events(IntPtr engine, string jobId, void* callback, IntPtr userData);

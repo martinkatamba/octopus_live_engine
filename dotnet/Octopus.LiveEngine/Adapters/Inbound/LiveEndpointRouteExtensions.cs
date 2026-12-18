@@ -528,38 +528,10 @@ public static class LiveEndpointRouteExtensions
             var limitStr = context.Request.Query["limit"].FirstOrDefault();
             int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
-            IReadOnlyList<ExecutionState> states;
-            if (engine.StateStore != null)
-            {
-                states = await engine.StateStore.ListStatesAsync(wf, limit, context.RequestAborted);
-            }
-            else
-            {
-                states = await workflowUseCase.ListExecutionStatesAsync(wf, limit, context.RequestAborted);
-            }
-
-            var result = states.Select(s => new
-            {
-                job_id = s.JobId,
-                workflow_name = s.WorkflowName,
-                workflow = s.WorkflowName,
-                route = s.Route ?? "",
-                route_id = s.Route ?? "",
-                method = s.Method ?? "POST",
-                route_method = s.Method ?? "POST",
-                status = s.Status.ToString(),
-                status_code = s.ErrorCode ?? (s.Status == ExecutionStatus.COMPLETED ? 200 : (s.Status == ExecutionStatus.FAILED ? 500 : 0)),
-                source_ip = s.ClientHost ?? "127.0.0.1",
-                client_host = s.ClientHost ?? "127.0.0.1",
-                duration_ms = Math.Round(s.DurationMs, 2),
-                execution_time_ms = Math.Round(s.DurationMs, 2),
-                started_at = s.StartedAt,
-                finished_at = s.FinishedAt,
-                error = s.Error,
-                error_type = s.ErrorType
-            });
-
-            return Results.Ok(result);
+            // The core's items: the code each job was answered with, and the step
+            // that settled it (D29).
+            var jobs = await corePipeline.ListJobsAsync(wf, limit);
+            return Results.Content(jobs, "application/json");
         }).WithTags("Visualizer");
 
         endpoints.MapGet("/api/jobs", async (HttpContext context) =>
@@ -571,38 +543,10 @@ public static class LiveEndpointRouteExtensions
             var limitStr = context.Request.Query["limit"].FirstOrDefault();
             int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
-            IReadOnlyList<ExecutionState> states;
-            if (engine.StateStore != null)
-            {
-                states = await engine.StateStore.ListStatesAsync(wf, limit, context.RequestAborted);
-            }
-            else
-            {
-                states = await workflowUseCase.ListExecutionStatesAsync(wf, limit, context.RequestAborted);
-            }
-
-            var result = states.Select(s => new
-            {
-                job_id = s.JobId,
-                workflow_name = s.WorkflowName,
-                workflow = s.WorkflowName,
-                route = s.Route ?? "",
-                route_id = s.Route ?? "",
-                method = s.Method ?? "POST",
-                route_method = s.Method ?? "POST",
-                status = s.Status.ToString(),
-                status_code = s.ErrorCode ?? (s.Status == ExecutionStatus.COMPLETED ? 200 : (s.Status == ExecutionStatus.FAILED ? 500 : 0)),
-                source_ip = s.ClientHost ?? "127.0.0.1",
-                client_host = s.ClientHost ?? "127.0.0.1",
-                duration_ms = Math.Round(s.DurationMs, 2),
-                execution_time_ms = Math.Round(s.DurationMs, 2),
-                started_at = s.StartedAt,
-                finished_at = s.FinishedAt,
-                error = s.Error,
-                error_type = s.ErrorType
-            });
-
-            return Results.Ok(result);
+            // The core's items: the code each job was answered with, and the step
+            // that settled it (D29).
+            var jobs = await corePipeline.ListJobsAsync(wf, limit);
+            return Results.Content(jobs, "application/json");
         }).WithTags("Jobs");
 
         // 3. Dynamic routes per blueprint
@@ -718,37 +662,10 @@ public static class LiveEndpointRouteExtensions
                 var limitStr = ctx.Request.Query["limit"].FirstOrDefault();
                 int limit = int.TryParse(limitStr, out var lim) ? lim : 100;
 
-                IReadOnlyList<ExecutionState> states;
-                if (engine.StateStore != null)
-                {
-                    states = await engine.StateStore.ListStatesAsync(wfName, limit, ctx.RequestAborted);
-                }
-                else
-                {
-                    states = await workflowUseCase.ListExecutionStatesAsync(wfName, limit, ctx.RequestAborted);
-                }
-
-                var result = states.Select(s => new
-                {
-                    job_id = s.JobId,
-                    workflow_name = s.WorkflowName,
-                    workflow = s.WorkflowName,
-                    route = s.Route ?? "",
-                    route_id = s.Route ?? "",
-                    method = s.Method ?? "POST",
-                    route_method = s.Method ?? "POST",
-                    status = s.Status.ToString(),
-                    status_code = s.ErrorCode ?? (s.Status == ExecutionStatus.COMPLETED ? 200 : (s.Status == ExecutionStatus.FAILED ? 500 : 0)),
-                    source_ip = s.ClientHost ?? "127.0.0.1",
-                    client_host = s.ClientHost ?? "127.0.0.1",
-                    duration_ms = Math.Round(s.DurationMs, 2),
-                    execution_time_ms = Math.Round(s.DurationMs, 2),
-                    started_at = s.StartedAt,
-                    finished_at = s.FinishedAt,
-                    error = s.Error,
-                    error_type = s.ErrorType
-                });
-                return Results.Ok(result);
+                // The core's items: the code each job was answered with, and the step
+                // that settled it (D29).
+                var jobs = await corePipeline.ListJobsAsync(wfName, limit);
+                return Results.Content(jobs, "application/json");
             }).WithTags(wfName);
 
             // Standard Initiate POST
@@ -981,6 +898,7 @@ public static class LiveEndpointRouteExtensions
                             existingState.Error = errorDetail;
                             existingState.ErrorType = errorName;
                             existingState.ErrorCode = statusCode;
+                            existingState.StatusCode = statusCode;
                             existingState.ClientHost = clientIp;
                             existingState.Route = epRoute;
                             existingState.Method = epMethod;
@@ -1005,6 +923,7 @@ public static class LiveEndpointRouteExtensions
                                 Error = errorDetail,
                                 ErrorType = errorName,
                                 ErrorCode = statusCode,
+                                StatusCode = statusCode,
                                 StartedAt = DateTime.UtcNow.ToString("o"),
                                 FinishedAt = DateTime.UtcNow.ToString("o"),
                                 Data = new Dictionary<string, object>(payload)
@@ -1054,6 +973,7 @@ public static class LiveEndpointRouteExtensions
                             existingState.Error = errorDetail;
                             existingState.ErrorType = errorName;
                             existingState.ErrorCode = statusCode;
+                            existingState.StatusCode = statusCode;
                             existingState.ClientHost = clientIp;
                             existingState.Route = epRoute;
                             existingState.Method = epMethod;
@@ -1078,6 +998,7 @@ public static class LiveEndpointRouteExtensions
                                 Error = errorDetail,
                                 ErrorType = errorName,
                                 ErrorCode = statusCode,
+                                StatusCode = statusCode,
                                 StartedAt = DateTime.UtcNow.ToString("o"),
                                 FinishedAt = DateTime.UtcNow.ToString("o"),
                                 Data = new Dictionary<string, object>(payload)
@@ -1123,9 +1044,18 @@ public static class LiveEndpointRouteExtensions
                     // The real output; the stored job is masked (decision D5).
                     var outData = state.RouteOutput ?? PublicData(state.OutputData ?? state.Data);
 
+                    // The code the core answered with: a settle step's own (D29), else the route's.
+                    var answerCode = state.StatusCode is int answered and > 0 ? answered : epStatus;
+
                     if (pipeline != null)
                     {
-                        await pipeline.ProcessPostAsync(ctx, outData, epStatus, sw.Elapsed.TotalMilliseconds, state);
+                        await pipeline.ProcessPostAsync(ctx, outData, answerCode, sw.Elapsed.TotalMilliseconds, state);
+                    }
+
+                    // A 204 has no body, raw or not.
+                    if (answerCode == StatusCodes.Status204NoContent)
+                    {
+                        return Results.StatusCode(StatusCodes.Status204NoContent);
                     }
 
                     if (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
@@ -1139,10 +1069,10 @@ public static class LiveEndpointRouteExtensions
                             status = state.Status.ToString(),
                             data = PublicData(state.Data),
                             traces = PublicTraces(state.Traces)
-                        }, statusCode: epStatus);
+                        }, statusCode: answerCode);
                     }
 
-                    return Results.Json(outData, statusCode: epStatus);
+                    return Results.Json(outData, statusCode: answerCode);
 
                 };
 

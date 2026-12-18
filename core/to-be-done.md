@@ -2028,11 +2028,33 @@ through the Python SDK.
         waiting job's code.
       - New public fields on `ExecutionState` and `WorkflowStep`, so the
         next core release is 0.6.0.
-  - [ ] .NET, Rust and Python on the core: their job lists report the
-        recorded code (Rust can use `job_list_item`; .NET
-        `octopus_list_jobs`; Python the binding's `list_jobs`), and their
-        hosts send no body for a `204` answer. The page shows "COMPLETED
-        (settled)" once they send `settled_by`.
+  - [x] .NET, Rust and Python on the core (prepared 2026-12-18): their job
+        lists report the recorded code and `settled_by`, and their hosts send
+        no body for a `204` answer.
+      - Rust: the job lists are the core's `job_list_item`; a `204` goes out
+        with no body, no `Content-Type` and no `Content-Length` (the server
+        drops the length for every 204 and 304).
+      - .NET: `ExecutionState.StatusCode` and `WorkflowStep.StatusCode`, in
+        the core JSON both ways (a host store keeps it) and in the SQL
+        store's `status_code` column (added to an existing database). The
+        job lists are `octopus_list_jobs`'s items plus the names .NET listed
+        before (`route_id`, `route_method`, `execution_time_ms`); with an
+        older library they are worked out the same way in C#. A declared
+        route answers with the job's recorded code, so a settle step's code
+        and a repeated `job_id`'s code reach the client; a failure that .NET
+        answers itself records the code it sent.
+      - Python: `status_code` on `ExecutionState` and `WorkflowStep` (read
+        from YAML and sent to the core), and in the SQLite, relational,
+        DuckDB and Redis stores. The job lists use the binding's `list_jobs`
+        when the core has it, else the Python item, which now reports the
+        recorded code and `settled_by`. A declared route answers with the
+        recorded code. The SDK still pins `octopus-core==0.5.0`, which knows
+        neither, so this reaches users with the release that moves the pin
+        to 0.6.0.
+      - Each release's "Upgrading to" notes must say that a blueprint with a
+        `settle`/`terminate` step that has a condition or branches, or a
+        `status_code` outside 200–299 or on a step that doesn't settle, is
+        now refused at load.
   - [ ] Go, the Python engine and Java, each by its own tests.
   - [ ] The public docs and `blueprint-reference.md`, once an engine ships
         it.
