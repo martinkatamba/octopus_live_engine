@@ -39,6 +39,7 @@ public class LiveEngine {
     private VisualizerService visualizerService;
     private final java.util.concurrent.ConcurrentHashMap<String, Class<?>> modelRegistry = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.List<io.octopus.live.domain.services.middleware.LiveMiddleware> customMiddlewares = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final Map<String, String> authMiddlewares = new java.util.concurrent.ConcurrentHashMap<>();
     private String apiKey;
     private EngineOptions options = new EngineOptions();
     private LiveHttpServer httpServer;
@@ -103,6 +104,27 @@ public class LiveEngine {
 
     public java.util.List<io.octopus.live.domain.services.middleware.LiveMiddleware> getCustomMiddlewares() {
         return customMiddlewares;
+    }
+
+    /**
+     * Adds a middleware that authenticates callers (D30). Under a blueprint's
+     * {@code auth: any} it takes part in the engine's check that someone
+     * authenticated: the check runs after it, and {@code credential} names
+     * what a caller sends it in the check's refusal ("a session cookie"). It
+     * records the caller it accepts with {@code ctx.setAuth(...)} (and
+     * {@code setClientId} for an application or {@code setUserId} for a
+     * person), and lets a request without its credential on.
+     */
+    public void addAuthMiddleware(io.octopus.live.domain.services.middleware.LiveMiddleware middleware, String credential) {
+        if (middleware != null) {
+            authMiddlewares.put(middleware.getName(), credential != null ? credential : "");
+            customMiddlewares.add(middleware);
+        }
+    }
+
+    /** The names of middleware added with {@link #addAuthMiddleware}, each with what a caller sends it. */
+    public Map<String, String> getAuthMiddlewares() {
+        return Collections.unmodifiableMap(authMiddlewares);
     }
 
     public CallableActivityExecutor getActivityExecutor() {

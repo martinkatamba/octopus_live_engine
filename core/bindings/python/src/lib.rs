@@ -15,10 +15,9 @@ use octopus_core::domain::models::{
 };
 use octopus_core::domain::ports::{IActivityExecutor, IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_middleware_with_hooks, job_list_item, DeclaredRoute, Middleware, MiddlewareHooks,
-    OctopusMiddlewareError,
-    RequestHook, RequestMeta, ResponseMeta,
-    RouteRequest, ToolingDecision,
+    build_auth_check, build_middleware_with_hooks, job_list_item, DeclaredRoute, Middleware,
+    MiddlewareHooks, OctopusMiddlewareError, RequestHook, RequestMeta, ResponseMeta, RouteRequest,
+    ToolingDecision, AUTH_CHECK_NAME,
 };
 use octopus_core::json::{Value, ValueMap};
 use octopus_core::net::IpNet;
@@ -855,16 +854,50 @@ impl Engine {
             .register_auth_middleware(name, credential);
     }
 
-    /// The engine's check that someone authenticated (D30) for a blueprint
-    /// with `auth: any`: `(after, middleware)`, where `after` is the index of
-    /// the `middlewares:` entry it runs after. None when the blueprint needs
-    /// none.
-    fn auth_check(&self, workflow: &str) -> Option<(usize, CoreMiddleware)> {
-        self.inner
-            .read()
-            .unwrap()
-            .auth_check(workflow)
-            .map(|(after, mw)| (after, CoreMiddleware { mw }))
+    /// The engine's check that someone authenticated (D30), under `auth:
+    /// any`: `(after, middleware)`, where `after` is the index of the
+    /// middleware it runs after. For `workflow`, among that blueprint's
+    /// `middlewares:`; without one, among the blueprints' chain
+    /// (`middleware_chain`, one entry per name). None when no auth
+    /// middleware comes from a blueprint with `auth: any`. As with
+    /// `build_middleware`, its refusals run no `exceptions` handlers: the
+    /// host does that.
+    #[pyo3(signature = (workflow = None))]
+    fn auth_check(&self, workflow: Option<&str>) -> PyResult<Option<(usize, CoreMiddleware)>> {
+        let engine = self.inner.read().unwrap();
+        let mut configs: Vec<MiddlewareConfig> = match workflow {
+            Some(w) => {
+                let bp = engine
+                    .blueprint_repo
+                    .get_blueprint(w)
+                    .map_err(PyKeyError::new_err)?;
+                bp.middlewares
+                    .iter()
+                    .map(|cfg| {
+                        let mut cfg = cfg.clone();
+                        cfg.auth_mode = bp.auth.clone();
+                        cfg
+                    })
+                    .collect()
+            }
+            None => engine
+                .middleware_chain()
+                .iter()
+                .filter(|l| l.config.name != AUTH_CHECK_NAME)
+                .map(|l| l.config.clone())
+                .collect(),
+        };
+        for cfg in &mut configs {
+            cfg.exceptions.clear();
+        }
+        let executor: Arc<dyn IActivityExecutor> = engine.activity_executor.clone();
+        Ok(build_auth_check(
+            &configs,
+            &engine.auth_middleware(),
+            Some(executor),
+            Some(engine.async_dispatcher.clone()),
+        )
+        .map(|(after, mw)| (after, CoreMiddleware { mw })))
     }
 
     /// The client's IP: `X-Forwarded-For` / `X-Real-IP` count only when the

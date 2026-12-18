@@ -19,6 +19,8 @@ public abstract class LiveMiddleware {
     protected IActivityExecutor activityExecutor;
     protected io.octopus.live.domain.ports.IAsyncActivityDispatcher asyncDispatcher;
     protected Map<String, Object> config = new HashMap<>();
+    /** The blueprint's top-level {@code auth} (D30), for an auth middleware. */
+    protected String authMode = "";
 
     public LiveMiddleware(String name) {
         this.name = name;
@@ -53,6 +55,15 @@ public abstract class LiveMiddleware {
 
     public Map<String, Object> getConfig() { return config; }
     public void setConfig(Map<String, Object> config) { this.config = config != null ? config : new HashMap<>(); }
+
+    public String getAuthMode() { return authMode; }
+    public void setAuthMode(String authMode) { this.authMode = authMode != null ? authMode : ""; }
+
+    /** Under {@code auth: any}, or with {@code allow_anonymous}, an auth middleware lets a request without its credential on (D30). */
+    protected boolean letsMissingCredentialOn() {
+        Object anon = config.get("allow_anonymous");
+        return Caller.authAny(authMode) || Boolean.TRUE.equals(anon) || "true".equalsIgnoreCase(String.valueOf(anon));
+    }
 
     public boolean shouldSkip(String path) {
         return RouteMatcher.shouldSkip(path, excludes, includes);
@@ -120,33 +131,23 @@ public abstract class LiveMiddleware {
 
     public abstract void process(LiveRequestContext ctx) throws OctopusMiddlewareException;
 
+    /** What a post-request activity gets (D30); the default set unless the audit has {@code fields}. */
+    protected List<Caller.AuditField> auditFields() {
+        return Caller.parseAuditFields(null, List.of());
+    }
+
     public void processPost(LiveRequestContext ctx, Object responseData, int statusCode, double durationMs, io.octopus.live.domain.models.ExecutionState state) {
         if (shouldSkip(ctx.getPath())) return;
 
         if (activity != null && (activityExecutor != null || asyncDispatcher != null)) {
-            String jobId = state != null && state.getJobId() != null ? state.getJobId() : ctx.getHeaders().getOrDefault("x-job-id", "job_unknown");
-            String wfName = state != null && state.getWorkflowName() != null ? state.getWorkflowName() : "default";
-
-            Map<String, Object> auditPayload = new HashMap<>();
-            auditPayload.put("job_id", jobId);
-            auditPayload.put("workflow_name", wfName);
-            auditPayload.put("route", ctx.getPath());
-            auditPayload.put("method", ctx.getMethod());
-            auditPayload.put("status_code", statusCode);
-            auditPayload.put("duration_ms", durationMs);
-            auditPayload.put("client_ip", ctx.getClientIp());
-            auditPayload.put("status", state != null && state.getStatus() != null ? state.getStatus().name() : (statusCode < 400 ? "COMPLETED" : "FAILED"));
-            if (ctx.getAuthClaims() != null) {
-                auditPayload.put("auth_claims", ctx.getAuthClaims());
-                if (ctx.getAuthClaims().containsKey("user_id")) {
-                    auditPayload.put("user_id", ctx.getAuthClaims().get("user_id"));
-                }
-                if (ctx.getAuthClaims().containsKey("customer_tier")) {
-                    auditPayload.put("customer_tier", ctx.getAuthClaims().get("customer_tier"));
-                }
-            }
-            if (responseData != null) {
-                auditPayload.put("response_data", responseData);
+            // The job the request ran (D30): its state, else the ID the answer carries.
+            String jobId = state != null && state.getJobId() != null ? state.getJobId() : ctx.getResponseHeaders().get("X-Job-ID");
+            // What the activity gets (D30): the audit's fields, the same in
+            // every engine. Never the claims or the answer: list a claim as
+            // `claim:<name>` to record it.
+            Map<String, Object> auditPayload = Caller.auditPayload(auditFields(), ctx, statusCode, durationMs, jobId);
+            if (jobId == null) {
+                jobId = "audit_" + System.nanoTime();
             }
 
             if (async && asyncDispatcher != null) {

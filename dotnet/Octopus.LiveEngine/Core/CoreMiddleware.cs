@@ -19,8 +19,10 @@ public interface IPostResponseMiddleware
 /// </summary>
 internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddleware
 {
-    // What middleware and handlers leave on the request, as the core names it.
-    private static readonly string[] ContextKeys = { "auth_claims", "workflow_injections", "correlation_id", "job_id" };
+    // What middleware and handlers leave on the request, as the core names it: the
+    // caller (D30) is auth, client_id and user_id.
+    private static readonly string[] ContextKeys =
+        { "auth_claims", "workflow_injections", "correlation_id", "job_id", "auth", "client_id", "user_id" };
 
     private readonly CoreMiddlewareHandle _handle;
     private readonly CorePipelineManager _pipeline;
@@ -67,13 +69,9 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
     {
         if (context.Items[RequestKey + ":" + Name] is not Dictionary<string, object> request) return Task.CompletedTask;
         // What the handler left on the request, as the core's `after` reads it.
+        // The caller (D30) is what the auth middleware recorded.
         var ctx = Context(context);
-        ctx.TryAdd("job_id", state.JobId);
-        if (ctx.TryGetValue("auth_claims", out var cl) && cl is Dictionary<string, object> claims)
-        {
-            if ((claims.GetValueOrDefault("user_id") ?? claims.GetValueOrDefault("sub")) is { } user) ctx.TryAdd("user_id", user);
-            if (claims.GetValueOrDefault("customer_tier") is { } tier) ctx.TryAdd("customer_tier", tier);
-        }
+        if (!string.IsNullOrEmpty(state.JobId)) ctx.TryAdd("job_id", state.JobId);
         request["context"] = ctx;
         var response = new Dictionary<string, object>
         {

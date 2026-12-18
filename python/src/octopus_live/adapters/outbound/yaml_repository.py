@@ -236,6 +236,8 @@ class YamlBlueprintRepository(IBlueprintRepository):
             mode=raw.get("mode", "sync"),
             compensation_mode=raw.get("compensation_mode", "sync"),
             allowed_initiator_roles=list(allowed_roles),
+            auth=(raw.get("auth").strip().lower() if isinstance(raw.get("auth"), str)
+                  else ("" if raw.get("auth") is None else raw.get("auth"))),
             middlewares=middlewares,
             steps=steps,
             api=api_endpoints,

@@ -19,6 +19,8 @@ public class WorkflowBlueprint {
     private String compensationMode = "sync";
     @JsonProperty("allowed_initiator_roles")
     private List<String> allowedInitiatorRoles = new ArrayList<>();
+    // How the auth middlewares covering a path combine (D30): all (the default when empty) or any.
+    private String auth = "";
     private List<MiddlewareConfig> middlewares = new ArrayList<>();
     private List<WorkflowStep> steps = new ArrayList<>();
     private List<ApiEndpointConfig> api = new ArrayList<>();
@@ -62,6 +64,8 @@ public class WorkflowBlueprint {
     public void setPersistence(Map<String, Object> persistence) { this.persistence = persistence != null ? persistence : new HashMap<>(); }
     public List<String> getAllowedInitiatorRoles() { return allowedInitiatorRoles; }
     public void setAllowedInitiatorRoles(List<String> allowedInitiatorRoles) { this.allowedInitiatorRoles = allowedInitiatorRoles; }
+    public String getAuth() { return auth; }
+    public void setAuth(String auth) { this.auth = auth != null ? auth : ""; }
 
     /**
      * Refuses the keys this engine won't run, so they fail when the blueprint
@@ -92,6 +96,7 @@ public class WorkflowBlueprint {
             }
         }
         io.octopus.live.domain.services.ConditionEvaluator.validateBlueprintConditions(this);
+        io.octopus.live.domain.services.middleware.Caller.validateBlueprint(this);
     }
 
     /**

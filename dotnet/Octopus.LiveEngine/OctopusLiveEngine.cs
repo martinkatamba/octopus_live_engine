@@ -93,6 +93,8 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     {
         _core = new CorePipelineManager(BlueprintRepo, ActivityExecutor, apiKey, Options);
         if (_hostStore != null) _core.Core.SetHostStateStore(_hostStore);
+        // A new core (the API key changed) learns the middleware registered as auth.
+        foreach (var (name, credential) in _authMiddlewares) _core.Core.RegisterAuthMiddleware(name, credential);
         StateStore = new CoreStateStore(_core);
     }
 
@@ -132,9 +134,32 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         CustomMiddlewares[name] = factory;
     }
 
+    // Middleware registered as auth (D30), kept to tell a new core.
+    private readonly Dictionary<string, string?> _authMiddlewares = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <see cref="RegisterCustomMiddleware(string, CustomMiddlewareFactory)"/>, and with
+    /// <paramref name="auth"/> counts it as authenticating callers (D30). Under a blueprint's
+    /// <c>auth: any</c> it then takes part in the engine's check that someone authenticated:
+    /// it lets a request without its credential on, and records the caller it accepts in
+    /// <c>HttpContext.Items["auth"]</c> (and <c>"client_id"</c> for an application or
+    /// <c>"user_id"</c> for a person). <paramref name="credential"/> is what a caller sends
+    /// it, for the refusal ("a session cookie").
+    /// </summary>
+    public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory, bool auth, string? credential = null)
+    {
+        CustomMiddlewares[name] = factory;
+        if (auth)
+        {
+            _authMiddlewares[name.Trim()] = credential;
+            _core.Core.RegisterAuthMiddleware(name.Trim(), credential);
+        }
+    }
+
     public MiddlewarePipeline BuildMiddlewarePipeline(WorkflowBlueprint blueprint)
     {
         var pipeline = new MiddlewarePipeline();
+        var authCheck = blueprint.Middlewares is { Count: > 0 } ? _core.AuthCheck(blueprint) : null;
         if (blueprint.Middlewares != null)
         {
             for (var i = 0; i < blueprint.Middlewares.Count; i++)
@@ -149,6 +174,12 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
                 if (mw != null)
                 {
                     pipeline.AddMiddleware(mw);
+                }
+                // Under auth: any, the core's check that someone authenticated follows the
+                // last auth middleware (D30).
+                if (authCheck is { } check && check.After == i)
+                {
+                    pipeline.AddMiddleware(check.Check);
                 }
             }
         }

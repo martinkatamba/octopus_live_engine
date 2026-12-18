@@ -15,6 +15,10 @@ public class LiveRequestContext {
     private String rawBody = "";
     private Map<String, Object> authClaims = new HashMap<>();
     private Map<String, Object> workflowInjections = new HashMap<>();
+    // The caller an auth middleware recorded (D30).
+    private Object auth;
+    private Object clientId;
+    private Object userId;
     private Map<String, String> responseHeaders = new HashMap<>();
     private boolean shortCircuited = false;
     private int shortCircuitStatusCode = 200;
@@ -62,6 +66,18 @@ public class LiveRequestContext {
 
     public Map<String, Object> getWorkflowInjections() { return workflowInjections; }
     public void setWorkflowInjections(Map<String, Object> workflowInjections) { this.workflowInjections = workflowInjections != null ? workflowInjections : new HashMap<>(); }
+
+    /** How the caller authenticated ("jwt", "api_key", or what a custom auth middleware records); null when nobody did. */
+    public Object getAuth() { return auth; }
+    public void setAuth(Object auth) { this.auth = auth; }
+
+    /** The application that called: an API key's name or fingerprint, or a token's client_id/azp. */
+    public Object getClientId() { return clientId; }
+    public void setClientId(Object clientId) { this.clientId = clientId; }
+
+    /** The person who called: a token's user_id or sub. */
+    public Object getUserId() { return userId; }
+    public void setUserId(Object userId) { this.userId = userId; }
 
     public Map<String, String> getResponseHeaders() { return responseHeaders; }
     public void setResponseHeaders(Map<String, String> responseHeaders) { this.responseHeaders = responseHeaders != null ? responseHeaders : new HashMap<>(); }

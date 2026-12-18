@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::domain::models::{MiddlewareConfig, MiddlewareExceptionConfig};
 use crate::domain::ports::{IActivityExecutor, IAsyncActivityDispatcher};
 use crate::http::{HandlerFunc, HttpContext};
+use crate::json::Value;
 
 fn request_meta<'a>(c: &'a HttpContext, client_ip: &'a str) -> RequestMeta<'a> {
     RequestMeta {
@@ -52,6 +53,19 @@ pub fn into_handler(mw: Arc<dyn Middleware>) -> HandlerFunc {
         }
         let start = Instant::now();
         c.next();
+        // The job the request ran, for the audit (D30): the routes answer
+        // with its ID in `X-Job-ID`.
+        if c.get("job_id").is_none() {
+            let job_id = c
+                .resp_headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("X-Job-ID"))
+                .map(|(_, v)| v.clone())
+                .filter(|v| !v.is_empty());
+            if let Some(job_id) = job_id {
+                c.set("job_id", Value::String(job_id));
+            }
+        }
         let resp = ResponseMeta {
             status: c.status_code,
             body: &c.resp_body,

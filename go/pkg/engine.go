@@ -27,6 +27,7 @@ type OctopusLiveEngine struct {
 	models                   map[string]interface{}
 	middlewares              []gin.HandlerFunc
 	customMiddlewareRegistry map[string]services.CustomMiddlewareFactory
+	authMiddleware           map[string]string
 	options                  models.EngineOptions
 	toolingAuthorizer        inbound.ToolingAuthorizer
 }
@@ -87,6 +88,7 @@ func NewOctopusLiveEngine(apiKey string) *OctopusLiveEngine {
 		models:                   make(map[string]interface{}),
 		middlewares:              make([]gin.HandlerFunc, 0),
 		customMiddlewareRegistry: make(map[string]services.CustomMiddlewareFactory),
+		authMiddleware:           make(map[string]string),
 	}
 }
 
@@ -111,6 +113,17 @@ func (e *OctopusLiveEngine) RegisterActivity(name string, handler ports.Activity
 
 func (e *OctopusLiveEngine) RegisterCustomMiddleware(name string, factory services.CustomMiddlewareFactory) {
 	e.customMiddlewareRegistry[name] = factory
+}
+
+// RegisterCustomAuthMiddleware registers a middleware that authenticates
+// callers (D30). It counts as auth for a blueprint's `auth: any`: the
+// engine's check then runs after it, and credential names what a caller
+// sends it in the check's refusal ("a session cookie"). It should record
+// the caller with c.Set("auth", …) and c.Set("client_id"/"user_id", …), and
+// let a request without its credential on when cfg.AuthMode is "any".
+func (e *OctopusLiveEngine) RegisterCustomAuthMiddleware(name, credential string, factory services.CustomMiddlewareFactory) {
+	e.customMiddlewareRegistry[name] = factory
+	e.authMiddleware[name] = credential
 }
 
 func (e *OctopusLiveEngine) Use(mw ...gin.HandlerFunc) {
@@ -288,6 +301,8 @@ func (e *OctopusLiveEngine) MountRoutes(router *gin.Engine) {
 	// 1. Resolve and mount declarative blueprint middlewares
 	blueprints, _ := e.BlueprintRepo.ListBlueprints(context.Background())
 	seenMiddlewares := make(map[string]bool)
+	var mountedCfgs []models.MiddlewareConfig
+	var handlers []gin.HandlerFunc
 
 	// Middlewares are global: they mount once, in blueprint registration
 	// order then declaration order; a name declared again is ignored.
@@ -300,14 +315,24 @@ func (e *OctopusLiveEngine) MountRoutes(router *gin.Engine) {
 				log.Printf("⚠️ middleware %q declared again in blueprint %q is ignored (middlewares are global; declare each once)", mwCfg.Name, bp.WorkflowName)
 				continue
 			}
+			mwCfg.AuthMode = bp.Auth
 			handler := services.BuildMiddlewareFromConfig(mwCfg, e.ActivityExecutor, e.AsyncDispatcher, e.customMiddlewareRegistry)
 			if handler == nil {
 				log.Printf("⚠️ middleware %q in blueprint %q is neither a built-in nor registered with RegisterCustomMiddleware, so it checks nothing; check the spelling (see \"Built-in middlewares\" in the blueprint reference)", mwCfg.Name, bp.WorkflowName)
 				continue
 			}
-			router.Use(handler)
+			mountedCfgs = append(mountedCfgs, mwCfg)
+			handlers = append(handlers, handler)
 			seenMiddlewares[mwKey] = true
 		}
+	}
+	// Under `auth: any`, the engine's check that someone authenticated runs
+	// after the last auth middleware (D30).
+	if after, check, ok := services.BuildAuthCheck(mountedCfgs, e.authMiddleware, e.ActivityExecutor, e.AsyncDispatcher); ok {
+		handlers = append(handlers[:after+1], append([]gin.HandlerFunc{check.Handler()}, handlers[after+1:]...)...)
+	}
+	for _, h := range handlers {
+		router.Use(h)
 	}
 
 	// 2. Mount custom programmatic middlewares

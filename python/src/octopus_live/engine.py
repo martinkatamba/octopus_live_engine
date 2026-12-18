@@ -22,6 +22,9 @@ from .domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
 from .domain.ports.outbound import IActivityExecutor, IBlueprintRepository, IStateStore
 from .domain.services.middleware import (
     ApiKeyAuthMiddleware,
+    CoreAuthCheck,
+    AuthCheckMiddleware,
+    auth_cover,
     BadRequestException,
     BearerAuthAndClaimsMiddleware,
     CorrelationIdMiddleware,
@@ -302,6 +305,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             )
         self._models: Dict[str, Type[BaseModel]] = {}
         self._middlewares: List[Any] = []
+        # Middleware registered as auth (D30): name to what a caller sends it.
+        self._auth_middleware: Dict[str, str] = {}
         self._middleware_registry: Dict[str, Any] = {
             "BearerAuthAndClaimsMiddleware": BearerAuthAndClaimsMiddleware,
             "BearerAuthMiddleware": BearerAuthAndClaimsMiddleware,
@@ -718,8 +723,22 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         )
 
     # Middleware Registration & Management
-    def register_middleware(self, name_or_instance: Union[str, Any], middleware_or_factory: Optional[Any] = None) -> None:
-        """Register a middleware implementation matching a YAML name, or register an instance directly."""
+    def register_middleware(self, name_or_instance: Union[str, Any], middleware_or_factory: Optional[Any] = None,
+                            auth: bool = False, credential: str = "") -> None:
+        """Register a middleware implementation matching a YAML name, or register an instance directly.
+
+        With `auth=True` the middleware authenticates callers (D30): under a
+        blueprint's `auth: any` it takes part in the engine's check that
+        someone authenticated. It lets a request without its credential on,
+        and records the caller it accepts on `request.state.auth` (and
+        `request.state.client_id` for an application or `request.state.user_id`
+        for a person). `credential` is what a caller sends it, for the
+        refusal ("a session cookie").
+        """
+        if auth and isinstance(name_or_instance, str):
+            self._auth_middleware[name_or_instance] = credential
+            if self.core is not None:
+                self.core.register_auth_middleware(name_or_instance, credential)
         if isinstance(name_or_instance, str) and middleware_or_factory is not None:
             if hasattr(middleware_or_factory, "activity_executor") and not getattr(middleware_or_factory, "activity_executor", None):
                 middleware_or_factory.activity_executor = self.activity_executor
@@ -887,7 +906,58 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                             resolved.append(factory_or_cls)
                     else:
                         resolved.append(factory_or_cls)
+
+        # Each middleware learns its blueprint's `auth` (D30); the first
+        # blueprint to declare a name configures it.
+        modes: Dict[str, str] = {}
+        for bp in self.blueprint_repo.list_all():
+            for mw_cfg in bp.middlewares:
+                mw_name, _ = self._lookup_middleware(mw_cfg.name)
+                modes.setdefault(mw_name, str(bp.auth or ""))
+        for m in resolved:
+            if isinstance(m, LiveMiddleware):
+                mode = modes.get(getattr(m, "name", "")) or modes.get(m.__class__.__name__)
+                if mode is not None:
+                    m.auth_mode = mode
         return resolved
+
+    def _is_auth_middleware(self, mw: Any) -> bool:
+        """A built-in auth middleware, or one registered with `auth=True`."""
+        if isinstance(mw, (BearerAuthAndClaimsMiddleware, ApiKeyAuthMiddleware)):
+            return True
+        name = getattr(mw, "name", None) or mw.__class__.__name__
+        return any(name == n or _middleware_key(name) == _middleware_key(n) for n in self._auth_middleware)
+
+    def _with_auth_check(self, resolved: List[Any]) -> List[Any]:
+        """`resolved` with the core's check that someone authenticated (D30)
+        after the last auth middleware, under a blueprint's `auth: any`.
+        Without the core, the engine's own check does the same."""
+        if self.core is None:
+            return self._with_python_auth_check(resolved)
+        for bp in self.blueprint_repo.list_all():
+            self.pipeline_manager.sync_blueprint(bp)
+        found = self.core.auth_check()
+        auth_at = [i for i, m in enumerate(resolved) if self._is_auth_middleware(m)]
+        if found is None or not auth_at:
+            return resolved
+        exceptions = [e for i in auth_at for e in (getattr(resolved[i], "exceptions", None) or [])]
+        check = CoreAuthCheck(found[1], exceptions, self.activity_executor)
+        check.core_engine = self.core
+        return resolved[:auth_at[-1] + 1] + [check] + resolved[auth_at[-1] + 1:]
+
+    def _with_python_auth_check(self, resolved: List[Any]) -> List[Any]:
+        auth_at = [i for i, m in enumerate(resolved) if self._is_auth_middleware(m)]
+        covers, exceptions = [], []
+        for i in auth_at:
+            mw = resolved[i]
+            cover = auth_cover(mw, self._auth_middleware)
+            if cover is not None and str(getattr(mw, "auth_mode", "") or "").strip().lower() == "any":
+                covers.append(cover)
+                exceptions.extend(getattr(mw, "exceptions", None) or [])
+        if not covers:
+            return resolved
+        check = AuthCheckMiddleware(covers, exceptions, self.activity_executor)
+        return resolved[:auth_at[-1] + 1] + [check] + resolved[auth_at[-1] + 1:]
 
     # FastAPI Application Factory
     def create_api_app(self, title: str = "OCTOPUS Live Engine", api_key: Optional[str] = None) -> FastAPI:
@@ -919,6 +989,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             for mw in resolved_middlewares:
                 if isinstance(mw, LiveMiddleware):
                     mw.core_engine = self.core
+        resolved_middlewares = self._with_auth_check(resolved_middlewares)
         for mw in reversed(resolved_middlewares):
             if hasattr(mw, "dispatch") and callable(getattr(mw, "dispatch")):
                 app.middleware("http")(mw.dispatch)

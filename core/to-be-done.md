@@ -2160,27 +2160,49 @@ through the Python SDK.
         (`octopus_blueprint_auth_check_new`, the binding's `auth_check`).
         Also: an audit's `activity` (and `async`) may sit under `config:`,
         as D30's example has it; before, only the entry's own key counted.
-  - [ ] .NET, Rust and Python on the core: their hosts pass the caller
-        through. Found while reading the code, to confirm by test: the
-        Rust SDK's host never fills the audit's `user_id`. Each host:
-        - carries `auth`, `client_id` and `user_id` from one middleware's
-          context to the next (`CALLER_CONTEXT_KEYS`; Python and .NET pass
-          a fixed list of context keys today) and drops its own
-          `user_id`/`customer_tier` filling from claims;
-        - passes `auth` and `client_id` to `call_route` (the Rust SDK sets
-          `..Default::default()` for now) and calls `apply_caller` after
-          `apply_injections` on its other routes;
-        - runs the auth check where a stack is per blueprint (.NET:
-          `octopus_blueprint_auth_check_new`; Python: `auth_check`); the
-          Rust SDK gets it from the chain;
-        - sends the blueprint's `auth` with a config it builds itself
-          (`auth_mode` in the config JSON, as the core reads it);
-        - gives `register_middleware` an auth flag
-          (`register_auth_middleware`).
-  - [ ] Go, the Python engine and Java, each by its own tests. Found while
-        reading the code, to confirm by test: Go's audit never gets
-        `user_id`; the Python engine's sends a request ID as `job_id`;
-        Java's sends every claim and the response body (they go).
+  - [x] .NET, Rust and Python on the core (2026-12-18), each by its own
+        tests (`D30CallerTests`, `d30_caller_test.rs`, `test_d30_caller.py`):
+        the caller carried from one middleware to the next, the audit's
+        `job_id` from the job the request ran (`X-Job-ID`), the caller as
+        `_injected_auth`/`_injected_client_id` on every route, the auth
+        check (from the chain in Rust and Python, per blueprint in .NET),
+        the blueprint's `auth` and `allow_anonymous` sent to the core, and
+        an auth flag: Rust `register_custom_auth_middleware`, .NET
+        `RegisterCustomMiddleware(name, factory, auth: true, credential)`,
+        Python `register_middleware(name, mw, auth=True, credential=...)`.
+        Confirmed: the Rust SDK's audit never had `user_id` or `job_id`
+        (the core now records `user_id`; the host fills `job_id`). .NET's
+        and Python's audits no longer fill `user_id`/`customer_tier` from
+        claims, and Python's no longer sends the correlation ID as
+        `job_id`. Python checks D30's load rules itself, for both engines.
+        .NET's `ApiKeys`/`ValidKeys` take a list or a map (`object?`).
+        The binding's `auth_check()` without a workflow builds the check
+        for the chain, and leaves `exceptions` to the host, as
+        `build_middleware` does.
+        Not done: .NET's pipeline doesn't call a response audit for a
+        request a middleware refused (it never did); Rust and Python do,
+        when the audit comes before the auth middleware.
+  - [x] Go, the Python engine and Java (prepared 2026-12-19), each by its
+        own tests: `go/tests/d30_caller_test.go`, the five route tests in
+        `python/tests/test_d30_caller.py` now run on both engines, and
+        `D30CallerTest.java`. Each runs the D30 rules itself, as the core
+        does: the caller recorded by the JWT and API key middlewares (keys
+        by name, fingerprints for listed keys, keys compared in constant
+        time), audit `fields` and the default set, `_injected_auth` and
+        `_injected_client_id`, `auth: any` with the engine's check after
+        the last auth middleware, middleware added in code as auth (Go
+        `RegisterCustomAuthMiddleware`, Java `addAuthMiddleware`, Python
+        `register_middleware(..., auth=True)`), and the load checks with
+        the core's messages.
+      - Confirmed and fixed: Go's audit never got `user_id` or `job_id`;
+        the Python engine's sent a request ID as `job_id`, "anonymous" and
+        "STANDARD", a timestamp and the client's IP; Java's sent every claim,
+        the response body, `workflow_name` and `status`.
+      - Also fixed: Go's JWT middleware ignored `includes` and
+        `token_header`; Java never filled a request's query parameters (so
+        the Redis cache's `query` key strategy and `no_cache` did nothing).
+      - Not done: Java's pipeline, like .NET's, doesn't call a response
+        audit for a request a middleware refused (it never did).
   - [ ] The public docs and `blueprint-reference.md`, with the releases.
       Each release's "Upgrading to" notes must say that `customer_tier` is
       no longer in the audit (`claim:customer_tier` in `fields` gives it

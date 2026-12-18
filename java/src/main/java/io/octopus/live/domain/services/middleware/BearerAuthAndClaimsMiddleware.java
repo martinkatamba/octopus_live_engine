@@ -41,6 +41,9 @@ public class BearerAuthAndClaimsMiddleware extends LiveMiddleware {
         }
 
         if (authHeader == null || authHeader.isBlank()) {
+            if (letsMissingCredentialOn()) {
+                return; // the engine's check decides (D30)
+            }
             throw new UserNotAuthenticatedException("Authentication required. Please provide a valid Bearer token via the Authorization header.");
         }
 
@@ -61,6 +64,13 @@ public class BearerAuthAndClaimsMiddleware extends LiveMiddleware {
         }
 
         ctx.setAuthClaims(claims);
+        // The caller (D30): a person's user_id, and the application's
+        // client_id when the token names one.
+        ctx.setAuth("jwt");
+        Object userId = firstClaim(claims, "user_id", "sub");
+        if (userId != null) ctx.setUserId(userId);
+        Object clientId = firstClaim(claims, "client_id", "azp");
+        if (clientId != null) ctx.setClientId(clientId);
 
         // Inject claims into workflow execution context
         Map<String, Object> injections = new HashMap<>();
@@ -79,5 +89,12 @@ public class BearerAuthAndClaimsMiddleware extends LiveMiddleware {
         }
 
         ctx.getWorkflowInjections().putAll(injections);
+    }
+
+    private static Object firstClaim(Map<String, Object> claims, String... names) {
+        for (String n : names) {
+            if (claims.get(n) != null) return claims.get(n);
+        }
+        return null;
     }
 }

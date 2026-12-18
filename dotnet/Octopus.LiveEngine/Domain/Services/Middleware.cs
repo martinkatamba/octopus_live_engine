@@ -1709,7 +1709,8 @@ public static class MiddlewareFactory
             case "apikeyauthmiddleware":
             case "apikeyauth":
             case "apikey":
-                var keys = cfg.ApiKeys ?? cfg.ValidKeys ?? GetStringList(cfg.Config, "api_keys", GetStringList(cfg.Config, "valid_keys", null));
+                var keys = KeyList(cfg.ApiKeys) ?? KeyList(cfg.ValidKeys)
+                    ?? KeyList(cfg.Config.GetValueOrDefault("api_keys")) ?? KeyList(cfg.Config.GetValueOrDefault("valid_keys"));
                 return new ApiKeyAuthMiddleware(keys, cfg.Excludes, cfg.Includes, cfg.Exceptions, executor, cfg.HeaderName ?? GetString(cfg.Config, "header_name", "X-API-Key"), asyncDispatcher);
 
             case "responseauditmiddleware":
@@ -1814,6 +1815,17 @@ public static class MiddlewareFactory
         }
         return def;
     }
+
+    // An API key middleware's keys: a list, or a map from a name to a key (D30).
+    private static List<string>? KeyList(object? val) => val switch
+    {
+        null => null,
+        List<string> ls => ls,
+        System.Collections.IDictionary map => map.Values.Cast<object?>().Select(v => v?.ToString() ?? "").ToList(),
+        IEnumerable<object> lo => lo.Select(o => o.ToString()!).ToList(),
+        string s => new List<string> { s },
+        _ => null,
+    };
 
     private static List<string>? GetStringList(Dictionary<string, object>? dict, string key, List<string>? def)
     {

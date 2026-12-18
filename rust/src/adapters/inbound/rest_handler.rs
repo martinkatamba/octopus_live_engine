@@ -9,9 +9,9 @@ use crate::crypto::constant_time_eq;
 use crate::domain::models::{EngineOptions, ExecutionState, ExecutionStatus, WorkflowBlueprint};
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
-    apply_injections, choose_job_id, decide_tooling_access, failure_body, job_list_item,
-    public_data, public_traces, run_declared_route, DeclaredRoute, RouteMatcher, RouteRequest,
-    ToolingDecision, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
+    apply_caller, apply_injections, choose_job_id, decide_tooling_access, failure_body,
+    job_list_item, public_data, public_traces, run_declared_route, DeclaredRoute, RouteMatcher,
+    RouteRequest, ToolingDecision, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
@@ -86,6 +86,8 @@ fn extract_or_create_job_id(c: &HttpContext, payload: &ValueMap, opts: &EngineOp
 
 fn extract_injections(c: &HttpContext, payload: &mut ValueMap) {
     apply_injections(payload, c.get("workflow_injections"), c.get("auth_claims"));
+    // The caller auth middleware recorded (D30), as `_injected_*` only.
+    apply_caller(payload, c.get("auth"), c.get("client_id"));
 }
 
 fn bind_json(c: &mut HttpContext) -> Option<ValueMap> {
@@ -1031,8 +1033,9 @@ pub fn register_live_routes_with_config(
                         client_ip: c.client_ip(),
                         injections: c.get("workflow_injections").cloned(),
                         auth_claims: c.get("auth_claims").cloned(),
+                        auth: c.get("auth").cloned(),
+                        client_id: c.get("client_id").cloned(),
                         raw: c.query("raw") == "true" || c.query("raw") == "1",
-                        ..Default::default()
                     };
                     let answer = run_declared_route(wf_uc.as_ref(), &bp_obj, &declared, &opts, req);
                     for (k, v) in &answer.headers {
