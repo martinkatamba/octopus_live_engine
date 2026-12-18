@@ -2137,16 +2137,19 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.4.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Decide D30, who called, in the response audit (proposed 2026-12-18;
-      see [D30 in detail](conformance/decisions.md#d30-who-called-in-the-audit)).
+- [ ] Decide D30, who called, and how (proposed 2026-12-18;
+      see [D30 in detail](conformance/decisions.md#d30-who-called-and-how)).
       Found on the tutorial's checkout: a caller with an API key is
       audited as `user_id: None`, since the API key middleware only checks
       a list. Proposed: named API keys, `auth` and `client_id` in the
       audit, a `fields` setting that declares the audit payload (names,
       `claim:`, `header:`, `query:`), and one default payload in every
-      engine. Answered 2026-12-18: `customer_tier` leaves the payload with
+      engine. A top-level `auth: any` lets a route take either a JWT or
+      an API key, and the engine requires a caller wherever an auth
+      middleware covers a path (by its `includes`/`excludes`).
+      Answered 2026-12-18: `customer_tier` leaves the payload with
       D30 (few users yet); `claim:customer_tier` in `fields` gives it back.
       Found while reading the code, to confirm by test: the Rust SDK's
       host and Go never fill the audit's `user_id`; the Python engine's
       audit sends a request ID as `job_id`; Java's sends every claim and
-      the response body. Seven open questions remain there.
+      the response body. Eleven open questions remain there.
