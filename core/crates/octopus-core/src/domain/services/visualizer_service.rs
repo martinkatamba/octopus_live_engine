@@ -27,6 +27,9 @@ struct SettledHead {
     head: PrevItem,
     step_id: String,
     reason: String,
+    /// The step's own `status_code` (D29), which a route answers instead of
+    /// its own when the job settles there.
+    status_code: Option<u16>,
 }
 
 #[derive(Clone, Debug)]
@@ -875,6 +878,9 @@ pub fn compile_diagram(
                     "settle_reason".to_string(),
                     Value::String(settle_reason(step)),
                 );
+                if let Some(code) = step.status_code {
+                    node_data.insert("status_code".to_string(), Value::Int(code));
+                }
             }
 
             // What became of the step's compensation in this job: its trace
@@ -1324,6 +1330,7 @@ pub fn compile_diagram(
                     },
                     step_id: raw_step_id,
                     reason: settle_reason(step),
+                    status_code: step.status_code.map(|c| c as u16),
                 });
                 curr_prev = Vec::new();
             } else {
@@ -2114,14 +2121,16 @@ pub fn compile_diagram(
     }
 
     // Each `settle` step ends at an end of its own, with the code the route
-    // answers, after the egress guards when there are any.
+    // answers when the job settles there (the step's own, else the
+    // route's), after the egress guards when there are any.
     for s in &settled_heads {
+        let settle_code = success_status_code.map(|code| s.status_code.unwrap_or(code));
         let executed = job_completed && s.head.executed;
         let id = format!(
             "node__end_settled__{}",
             s.head.id.trim_start_matches("node__")
         );
-        let (label, title) = match success_status_code {
+        let (label, title) = match settle_code {
             Some(code) => (
                 format!("{} · SETTLED", success_label(code)),
                 format!("Settled at {}: {}", s.step_id, code),
@@ -2140,7 +2149,7 @@ pub fn compile_diagram(
             "settled_by" => s.step_id.clone(),
             "settle_reason" => s.reason.clone(),
         };
-        if let Some(code) = success_status_code {
+        if let Some(code) = settle_code {
             data.insert("status_code".to_string(), Value::Int(code as i64));
         }
         nodes.push(end_node(&id, label, data, executed, has_live_execution));

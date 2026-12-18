@@ -88,7 +88,7 @@ pub fn failure_body(
     err: Option<&str>,
     opts: &EngineOptions,
 ) -> (u16, Value) {
-    let mut code: u16 = 500;
+    let code = failure_code(state);
     let mut err_type = "WorkflowExecutionError".to_string();
     let mut job_id = String::new();
     let mut status_val = Value::Null;
@@ -97,11 +97,6 @@ pub fn failure_body(
     if let Some(st) = state {
         job_id = st.job_id.clone();
         status_val = Value::String(st.status.as_str().to_string());
-        if let Some(ec) = st.error_code {
-            if ec > 0 {
-                code = ec as u16;
-            }
-        }
         if let Some(ref et) = st.error_type {
             if !et.is_empty() {
                 err_type = et.clone();
@@ -139,6 +134,107 @@ pub fn failure_body(
     )
 }
 
+/// The code a failed or rolled-back job is answered with: its exception's
+/// `code`, else 500.
+pub fn failure_code(state: Option<&ExecutionState>) -> u16 {
+    state
+        .and_then(|s| s.error_code)
+        .filter(|&c| c > 0)
+        .map(|c| c as u16)
+        .unwrap_or(500)
+}
+
+/// The code a declared route answers on success: its `status_code`, 200
+/// when the blueprint leaves it out.
+pub fn route_success_code(ep: &APIEndpointConfig) -> u16 {
+    if ep.status_code == 0 {
+        200
+    } else {
+        ep.status_code
+    }
+}
+
+/// The HTTP code a declared route whose success code is `route_code`
+/// answers for a job (D29): the failure's code for a failed or rolled-back
+/// job, the settle step's code for a job that settled at a step that sets
+/// one, otherwise the route's. A job waiting for a signal gets the route's
+/// code until D24's `202` answer is implemented. The route's answer and the
+/// job's recorded `status_code` both come from here, and a job that has
+/// recorded one (a repeated `job_id` answered from the replay cache, which
+/// keeps no traces) answers with it.
+pub fn answer_code(state: &ExecutionState, route_code: u16) -> u16 {
+    if let Some(code) = state.status_code.filter(|&c| c > 0) {
+        return code as u16;
+    }
+    match state.status {
+        ExecutionStatus::Failed | ExecutionStatus::RolledBack => failure_code(Some(state)),
+        _ => state.settle_status_code().unwrap_or(route_code),
+    }
+}
+
+/// A job as the job lists (`/api/visualizer/jobs`, `/api/jobs`) show it.
+/// `status_code` is the code the job was answered with (D29); for a job
+/// that has none recorded (stored before D29, or started from code) it is
+/// worked out as before: the failure's code for a failed or rolled-back
+/// job, 200 for a completed one, otherwise 0. `settled_by` is the `settle`
+/// step that ended the job, or null.
+pub fn job_list_item(s: &ExecutionState) -> Value {
+    let status_code = match s.status_code {
+        Some(code) => code as i64,
+        None => match s.status {
+            ExecutionStatus::Failed | ExecutionStatus::RolledBack => failure_code(Some(s)) as i64,
+            ExecutionStatus::Completed => 200,
+            _ => 0,
+        },
+    };
+    let client_host = [
+        s.client_host.as_str(),
+        s.data
+            .get("client_host")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+        s.data
+            .get("client_ip")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    ]
+    .into_iter()
+    .find(|h| !h.is_empty())
+    .unwrap_or("127.0.0.1")
+    .to_string();
+    let method = if s.method.is_empty() {
+        "POST".to_string()
+    } else {
+        s.method.to_uppercase()
+    };
+    let route = if s.route.is_empty() {
+        "-".to_string()
+    } else {
+        s.route.clone()
+    };
+    let opt = |v: &Option<String>| v.clone().map(Value::String).unwrap_or(Value::Null);
+    Value::Object(vmap! {
+        "job_id" => s.job_id.clone(),
+        "workflow_name" => s.workflow_name.clone(),
+        "workflow" => s.workflow_name.clone(),
+        "status" => s.status.as_str(),
+        "status_code" => status_code,
+        "settled_by" => s
+            .settled_by()
+            .map(|t| Value::String(t.step_id.clone()))
+            .unwrap_or(Value::Null),
+        "route" => route,
+        "method" => method,
+        "source_ip" => client_host.clone(),
+        "client_host" => client_host,
+        "duration_ms" => s.duration_ms,
+        "started_at" => s.started_at.clone(),
+        "finished_at" => opt(&s.finished_at),
+        "error" => opt(&s.error),
+        "error_type" => opt(&s.error_type),
+    })
+}
+
 /// A declared `api:` route, as a host mounts it.
 #[derive(Clone, Debug)]
 pub struct DeclaredRoute {
@@ -164,11 +260,7 @@ impl DeclaredRoute {
         } else {
             format!("/{}", ep.route)
         };
-        let status_code = if ep.status_code == 0 {
-            200
-        } else {
-            ep.status_code
-        };
+        let status_code = route_success_code(ep);
         Self {
             workflow_name: workflow_name.to_string(),
             method,
@@ -216,6 +308,7 @@ pub struct RouteRequest {
 pub struct RouteAnswer {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
+    /// Null for `204`, which answers with no body.
     pub body: Value,
 }
 
@@ -269,14 +362,18 @@ pub fn run_declared_route(
     let (status, body) = match res {
         Ok(state) => {
             job_headers(&state);
+            let code = answer_code(&state, route.status_code);
             if state.status == ExecutionStatus::Failed
                 || state.status == ExecutionStatus::RolledBack
             {
                 failure_body(Some(&state), state.error.as_deref(), opts)
+            } else if code == 204 {
+                // No Content: the body stays empty, raw or not.
+                (code, Value::Null)
             } else if req.raw {
                 let traces = public_traces(bp, &state.traces);
                 (
-                    route.status_code,
+                    code,
                     Value::Object(vmap! {
                         "job_id" => state.job_id.clone(),
                         "workflow_name" => state.workflow_name.clone(),
@@ -294,7 +391,7 @@ pub fn run_declared_route(
                     .route_output
                     .clone()
                     .unwrap_or_else(|| public_data(bp, &state.data));
-                (route.status_code, Value::Object(out))
+                (code, Value::Object(out))
             }
         }
         Err((state, err)) => {

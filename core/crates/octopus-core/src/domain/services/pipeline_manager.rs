@@ -6,7 +6,7 @@ use crate::crypto::{new_job_id, now_utc};
 use crate::domain::models::{
     step_retry_policy, to_int, APIEndpointConfig, CompensationRecord, EngineOptions,
     ExecutionState, ExecutionStatus, LiveEvent, MiddlewareExceptionConfig, RetryPolicy,
-    StepExecutionTrace, Suspension, WorkflowBlueprint, WorkflowStep,
+    StepExecutionTrace, Suspension, WorkflowBlueprint, WorkflowStep, SETTLE_ACTIVITY,
 };
 use crate::domain::ports::{
     IActivityExecutor, IAsyncActivityDispatcher, IBlueprintRepository, IStateStore,
@@ -16,6 +16,7 @@ use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::idempotency_manager::IdempotencyManager;
 use crate::domain::services::masking_service::{copy_map_recursive, mask_payload};
 use crate::domain::services::middleware::OctopusMiddlewareError;
+use crate::domain::services::routes::{answer_code, route_success_code};
 use crate::domain::services::saga_manager::{
     compensation_dispatch_id, compensation_error, compensation_trace_id, SagaAction, SagaManager,
     COMPENSATED,
@@ -201,7 +202,7 @@ impl PipelineManager {
                 } else {
                     step.reason.clone()
                 };
-                let out_payload = self.mask_step_payload(
+                let mut out_payload = self.mask_step_payload(
                     &vmap! {
                         "settled" => true,
                         "reason" => reason,
@@ -209,10 +210,15 @@ impl PipelineManager {
                     Some(bp),
                     Some(&step),
                 );
+                // The code the route answers with (D29); never masked, as it
+                // comes from the blueprint, not the job's data.
+                if let Some(code) = step.status_code {
+                    out_payload.insert("status_code".to_string(), Value::Int(code));
+                }
                 let now = now_utc();
                 let trace = StepExecutionTrace {
                     step_id: step.id.clone(),
-                    activity_name: "terminate_settle".to_string(),
+                    activity_name: SETTLE_ACTIVITY.to_string(),
                     status: "COMPLETED".to_string(),
                     is_async: false,
                     input_payload: ValueMap::new(),
@@ -243,6 +249,7 @@ impl PipelineManager {
                 let now = now_utc();
                 state.finished_at = Some(now);
                 state.duration_ms = (pipeline_start_time.elapsed().as_micros() as f64) / 1000.0;
+                record_answer_code(&mut state);
                 let _ = self.save(&state, bp);
                 self.emit(&job_id, "workflow_rolled_back", || {
                     self.snapshot(&state, bp).to_value()
@@ -510,6 +517,7 @@ impl PipelineManager {
                         state.finished_at = Some(now);
                         state.duration_ms =
                             (pipeline_start_time.elapsed().as_micros() as f64) / 1000.0;
+                        record_answer_code(&mut state);
                         let _ = self.save(&state, bp);
                         self.emit(&job_id, "workflow_failed", || {
                             self.snapshot(&state, bp).to_value()
@@ -599,6 +607,7 @@ impl PipelineManager {
         let now = now_utc();
         state.finished_at = Some(now);
         state.duration_ms = (pipeline_start_time.elapsed().as_micros() as f64) / 1000.0;
+        record_answer_code(&mut state);
         self.idempotency_manager.set(idem_key, replay_copy(&state));
         let _ = self.save(&state, bp);
 
@@ -1017,6 +1026,7 @@ impl PipelineManager {
         let now = now_utc();
         state.finished_at = Some(now);
         state.duration_ms = (start.elapsed().as_micros() as f64) / 1000.0;
+        record_answer_code(&mut state);
         let _ = self.save(&state, bp);
         self.emit(&state.job_id, "workflow_failed", || {
             self.snapshot(&state, bp).to_value()
@@ -1401,6 +1411,7 @@ impl PipelineManager {
             );
         }
         self.schedule_timeout(&susp);
+        record_answer_code(&mut state);
         let _ = self.save(&state, bp);
         self.emit(&state.job_id, "workflow_suspended", || {
             self.snapshot(&state, bp).to_value()
@@ -1466,6 +1477,15 @@ impl PipelineManager {
             .map_err(|e| (None, e))?;
         let now = now_utc();
         let total_steps = susp.traces.len() + susp.steps.len();
+        // The code the request that started the job was answered with (D29)
+        // stays with it: it records what that client got.
+        let kept_code = self
+            .state_store
+            .read()
+            .unwrap()
+            .get_state(job_id)
+            .ok()
+            .and_then(|s| s.status_code);
         let mut state = ExecutionState {
             job_id: susp.job_id.clone(),
             workflow_name: susp.workflow_name.clone(),
@@ -1486,6 +1506,8 @@ impl PipelineManager {
             error_code: None,
             error_type: None,
             route_output: None,
+            status_code: kept_code,
+            route_status_code: None,
         };
 
         state.data.insert(
@@ -1554,32 +1576,19 @@ impl PipelineManager {
     }
 }
 
-/// What the replay cache keeps of a completed run (D6): everything a repeat
-/// answers with, the data (which `/execute` returns) and the output (which a
-/// declared route returns), but not the traces, which no answer uses.
-fn replay_copy(state: &ExecutionState) -> ExecutionState {
-    let mut cp = state.clone();
-    cp.output_data = state.output_data.as_ref().map(copy_map_recursive);
-    cp.traces = Vec::new();
-    cp
-}
-
-impl IWorkflowEngine for PipelineManager {
-    fn execute_sync(
-        &self,
-        workflow_name: &str,
-        payload: ValueMap,
-    ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
-        self.execute_endpoint_sync(workflow_name, None, "", "", payload)
-    }
-
-    fn execute_endpoint_sync(
+impl PipelineManager {
+    /// Runs a job to its end or its first pause. `answered` is the code
+    /// the request that started it was already answered with (202 for
+    /// `/initiate`); otherwise a declared route's request records the code
+    /// it answers (D29).
+    fn run_job(
         &self,
         workflow_name: &str,
         endpoint: Option<&APIEndpointConfig>,
         route: &str,
         method: &str,
         payload: ValueMap,
+        answered: Option<i32>,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
         let pipeline_start_time = Instant::now();
         let bp = self
@@ -1674,6 +1683,8 @@ impl IWorkflowEngine for PipelineManager {
             error_code: None,
             error_type: None,
             route_output: None,
+            status_code: answered,
+            route_status_code: endpoint.map(route_success_code),
         };
 
         let _ = self.save(&state, &bp);
@@ -1696,6 +1707,48 @@ impl IWorkflowEngine for PipelineManager {
         } else {
             Ok(final_state)
         }
+    }
+}
+
+/// Records the code a declared route's request answers (D29) when the job
+/// ends or pauses. A job that already has one keeps it: a resumed job keeps
+/// what its first request was answered with.
+fn record_answer_code(state: &mut ExecutionState) {
+    if state.status_code.is_none() {
+        if let Some(route_code) = state.route_status_code {
+            state.status_code = Some(answer_code(state, route_code) as i32);
+        }
+    }
+}
+
+/// What the replay cache keeps of a completed run (D6): everything a repeat
+/// answers with, the data (which `/execute` returns) and the output (which a
+/// declared route returns), but not the traces, which no answer uses.
+fn replay_copy(state: &ExecutionState) -> ExecutionState {
+    let mut cp = state.clone();
+    cp.output_data = state.output_data.as_ref().map(copy_map_recursive);
+    cp.traces = Vec::new();
+    cp
+}
+
+impl IWorkflowEngine for PipelineManager {
+    fn execute_sync(
+        &self,
+        workflow_name: &str,
+        payload: ValueMap,
+    ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
+        self.execute_endpoint_sync(workflow_name, None, "", "", payload)
+    }
+
+    fn execute_endpoint_sync(
+        &self,
+        workflow_name: &str,
+        endpoint: Option<&APIEndpointConfig>,
+        route: &str,
+        method: &str,
+        payload: ValueMap,
+    ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
+        self.run_job(workflow_name, endpoint, route, method, payload, None)
     }
 
     fn initiate_async_from(
@@ -1739,6 +1792,8 @@ impl IWorkflowEngine for PipelineManager {
             error_code: None,
             error_type: None,
             route_output: None,
+            status_code: Some(202),
+            route_status_code: None,
         };
         let _ = self.save(&state, &bp);
         let snap = self.snapshot(&state, &bp);
@@ -1746,9 +1801,10 @@ impl IWorkflowEngine for PipelineManager {
         let pm_clone = self.clone_handle();
         let wf = workflow_name.to_string();
         let (route, method) = (route.to_string(), method.to_string());
-        // The run records the same origin, so its saves keep it.
+        // The run records the same origin and the 202 this request answers
+        // (D29), so its saves keep them.
         crate::workers::spawn(move || {
-            let _ = pm_clone.execute_endpoint_sync(&wf, None, &route, &method, data);
+            let _ = pm_clone.run_job(&wf, None, &route, &method, data, Some(202));
         });
 
         Ok(snap)

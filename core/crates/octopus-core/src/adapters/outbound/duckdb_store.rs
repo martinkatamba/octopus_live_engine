@@ -2,8 +2,8 @@
 //! writes, so either engine reads the other's file.
 //!
 //! Python's `execution_states` has no column for `client_host`,
-//! `duration_ms`, `error_code` or `error_type`, and Python inserts its rows
-//! positionally, so those go in a table of their own,
+//! `duration_ms`, `error_code`, `error_type` or `status_code`, and Python
+//! inserts its rows positionally, so those go in a table of their own,
 //! `execution_state_details`, which Python leaves alone. Live events stay in
 //! this process, as with Python's store.
 
@@ -50,14 +50,20 @@ CREATE TABLE IF NOT EXISTS execution_state_details (
     client_host VARCHAR,
     duration_ms DOUBLE,
     error_code INTEGER,
-    error_type VARCHAR
+    error_type VARCHAR,
+    status_code INTEGER
 );";
+
+/// Columns added to `execution_state_details` after its first schema; a
+/// file written before them gets them when a store opens it.
+const ADDED_COLUMNS: &str = "
+ALTER TABLE execution_state_details ADD COLUMN IF NOT EXISTS status_code INTEGER;";
 
 const SELECT_STATE: &str = "
 SELECT s.job_id, s.workflow_name, s.status, s.route, s.method, s.current_step_id,
        s.current_index, s.total_steps, s.data, s.output_data, s.error,
        s.started_at, s.finished_at,
-       d.client_host, d.duration_ms, d.error_code, d.error_type
+       d.client_host, d.duration_ms, d.error_code, d.error_type, d.status_code
 FROM execution_states s LEFT JOIN execution_state_details d ON d.job_id = s.job_id";
 
 const SELECT_TRACES: &str = "
@@ -87,6 +93,8 @@ impl DuckDbStateStore {
         }
         .map_err(|e| e.to_string())?;
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        conn.execute_batch(ADDED_COLUMNS)
+            .map_err(|e| e.to_string())?;
         Ok(Arc::new(Self {
             conn: Mutex::new(conn),
             cache: InMemoryStateStore::new(),
@@ -123,13 +131,16 @@ impl DuckDbStateStore {
             params![state.job_id],
         )?;
         tx.execute(
-            "INSERT INTO execution_state_details VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO execution_state_details \
+             (job_id, client_host, duration_ms, error_code, error_type, status_code) \
+             VALUES (?, ?, ?, ?, ?, ?)",
             params![
                 state.job_id,
                 state.client_host,
                 state.duration_ms,
                 state.error_code,
                 state.error_type,
+                state.status_code,
             ],
         )?;
         tx.execute(
@@ -272,6 +283,8 @@ fn state_from_row(r: &[DbValue]) -> ExecutionState {
         duration_ms: float(r, 14).unwrap_or(0.0),
         error_code: int(r, 15).map(|c| c as i32),
         error_type: opt_text(r, 16),
+        status_code: int(r, 17).map(|c| c as i32),
+        route_status_code: None,
         route_output: None,
     }
 }
@@ -417,6 +430,8 @@ mod tests {
             error: Some("card declined".to_string()),
             error_code: Some(402),
             error_type: Some("CardDeclined".to_string()),
+            status_code: Some(402),
+            route_status_code: None,
             route_output: None,
         }
     }
@@ -459,6 +474,31 @@ mod tests {
         let ids = |v: Vec<ExecutionState>| v.into_iter().map(|s| s.job_id).collect::<Vec<_>>();
         assert_eq!(ids(store.list_states("payments", 10).unwrap()), ["b", "a"]);
         assert_eq!(ids(store.list_states("", 2).unwrap()), ["c", "b"]);
+    }
+
+    #[test]
+    fn a_file_from_before_status_code_gets_the_column() {
+        let dir = std::env::temp_dir().join(format!("octopus-duckdb-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.duckdb");
+        let path = path.to_str().unwrap();
+        {
+            let conn = Connection::open(path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE execution_state_details (job_id VARCHAR PRIMARY KEY, \
+                 client_host VARCHAR, duration_ms DOUBLE, error_code INTEGER, error_type VARCHAR);
+                 INSERT INTO execution_state_details VALUES ('old', '10.0.0.1', 1.0, NULL, NULL);",
+            )
+            .unwrap();
+        }
+        let store = DuckDbStateStore::open(path).unwrap();
+        store
+            .save_state(job("job_1", "payments", "2026-10-30T10:00:00Z"))
+            .unwrap();
+        drop(store);
+        let store = DuckDbStateStore::open(path).unwrap();
+        assert_eq!(store.get_state("job_1").unwrap().status_code, Some(402));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -72,6 +72,8 @@ fn sample(job_id: &str, workflow: &str, started_at: &str) -> ExecutionState {
         error: Some("partial".to_string()),
         error_code: Some(500),
         error_type: Some("ActivityError".to_string()),
+        status_code: Some(500),
+        route_status_code: None,
     }
 }
 
@@ -120,6 +122,7 @@ fn exercise(store: Arc<dyn IStateStore>) {
     assert_eq!(got.error.as_deref(), Some("partial"));
     assert_eq!(got.error_code, Some(500));
     assert_eq!(got.error_type.as_deref(), Some("ActivityError"));
+    assert_eq!(got.status_code, Some(500));
     assert_eq!(
         got.finished_at.as_deref(),
         Some("2026-10-25T10:00:00.000000001Z")

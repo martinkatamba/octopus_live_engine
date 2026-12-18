@@ -374,6 +374,10 @@ pub struct WorkflowStep {
     pub terminate: bool,
     pub settle: bool,
     pub reason: String,
+    /// The code a declared route answers when the job settles at this step
+    /// (D29); `Some(0)` when the key holds something that isn't a number,
+    /// which the load check refuses.
+    pub status_code: Option<i64>,
     pub dynamic_branching: Option<ValueMap>,
     pub is_output: bool,
     pub output: bool,
@@ -469,6 +473,7 @@ impl WorkflowStep {
         step.terminate = get_bool(map, "terminate").unwrap_or(false);
         step.settle = get_bool(map, "settle").unwrap_or(false);
         step.reason = get_str(map, "reason");
+        step.status_code = map.get("status_code").map(|v| v.as_i64().unwrap_or(0));
         step.dynamic_branching = map
             .get("dynamic_branching")
             .and_then(|x| x.as_object())
@@ -920,8 +925,56 @@ impl WorkflowBlueprint {
                         wf_name, st.id
                     ));
                 }
+                check_settle(wf_name, st)?;
                 check(wf_name, &st.get_then_steps())?;
                 check(wf_name, &st.get_else_steps())?;
+            }
+            Ok(())
+        }
+
+        // D29: a settle step's code, and a settle step that would ignore its
+        // condition (the engine settles before it checks one).
+        fn check_settle(wf_name: &str, st: &WorkflowStep) -> Result<(), String> {
+            let settles = st.settle || st.terminate;
+            if let Some(code) = st.status_code {
+                if !settles {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: status_code is only for a settle or terminate step",
+                        wf_name, st.id
+                    ));
+                }
+                if !(200..=299).contains(&code) {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: a settle step's status_code must be from 200 to 299; a settled job is COMPLETED, and a failure takes its code from exceptions",
+                        wf_name, st.id
+                    ));
+                }
+            }
+            if settles {
+                let mut keys = Vec::new();
+                if st.condition.is_some() {
+                    keys.push("condition");
+                }
+                if st.conditions.is_some() {
+                    keys.push("conditions");
+                }
+                if !st.branching_step.is_empty() {
+                    keys.push("branching_step");
+                }
+                if !st.get_then_steps().is_empty() {
+                    keys.push("then_steps");
+                }
+                if !st.get_else_steps().is_empty() {
+                    keys.push("else_steps");
+                }
+                if !keys.is_empty() {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: a settle or terminate step can't have {}; it settles before any condition is checked. To settle only sometimes, put the settle step in a branch: then_steps: [{{id: stop, settle: true}}]",
+                        wf_name,
+                        st.id,
+                        keys.join(", ")
+                    ));
+                }
             }
             Ok(())
         }
@@ -1048,6 +1101,15 @@ pub struct ExecutionState {
     pub error: Option<String>,
     pub error_code: Option<i32>,
     pub error_type: Option<String>,
+    /// The HTTP code the request that ran the job was answered with (D29):
+    /// a declared route's code (its own, or a settle step's), the failure's
+    /// code, or 202 for `/initiate`. None until the job is answered, and for
+    /// a job started from code. A job keeps it when it resumes.
+    pub status_code: Option<i32>,
+    /// While a declared route's request runs, the code it answers on
+    /// success; the job records its `status_code` from it when it ends or
+    /// pauses. Never serialized or stored.
+    pub route_status_code: Option<u16>,
     /// The unmasked output a declared `api:` route responds with. Everything
     /// else about a job is masked (decision D5); this is never serialized,
     /// stored or published.
@@ -1129,6 +1191,9 @@ impl ExecutionState {
         if let Some(ref et) = self.error_type {
             m.insert("error_type".to_string(), Value::String(et.clone()));
         }
+        if let Some(code) = self.status_code {
+            m.insert("status_code".to_string(), Value::Int(code as i64));
+        }
         Value::Object(m)
     }
 
@@ -1175,9 +1240,34 @@ impl ExecutionState {
                 .get("error_type")
                 .and_then(|x| x.as_str())
                 .map(|s| s.to_string()),
+            status_code: get_i64(m, "status_code").map(|c| c as i32),
+            route_status_code: None,
         })
     }
+
+    /// The trace of the `settle` (or `terminate`) step that ended the job,
+    /// when it completed by settling.
+    pub fn settled_by(&self) -> Option<&StepExecutionTrace> {
+        if self.status != ExecutionStatus::Completed {
+            return None;
+        }
+        self.traces
+            .iter()
+            .rev()
+            .find(|t| t.activity_name == SETTLE_ACTIVITY)
+    }
+
+    /// The code the settle step that ended the job set, if it set one.
+    pub fn settle_status_code(&self) -> Option<u16> {
+        self.settled_by()
+            .and_then(|t| t.output_payload.get("status_code"))
+            .and_then(|v| v.as_i64())
+            .map(|c| c as u16)
+    }
 }
+
+/// The activity name of a `settle` or `terminate` step's trace.
+pub const SETTLE_ACTIVITY: &str = "terminate_settle";
 
 #[derive(Clone, Debug)]
 pub struct LiveEvent {

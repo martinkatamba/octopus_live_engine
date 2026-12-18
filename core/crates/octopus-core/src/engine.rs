@@ -549,7 +549,7 @@ impl IActivityExecutor for ListedActivities {
 mod tests {
     use super::*;
     use crate::domain::models::{ExecutionStatus, ToolingAccess};
-    use crate::domain::services::RequestMeta;
+    use crate::domain::services::{job_list_item, RequestMeta};
     use crate::vmap;
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
@@ -1585,5 +1585,328 @@ steps:
             graph_flag(&graph, "node__end", "executed").as_bool(),
             Some(false)
         );
+    }
+
+    // --- D29: a status code for `settle`, and the code a job was answered with ---
+
+    const D29_ORDERS: &str = r#"
+workflow_name: orders
+version: "1.0.0"
+api:
+  - route: /api/v1/orders
+    method: POST
+    status_code: 201
+    steps:
+      - id: settle_zero
+        condition:
+          field: total
+          operator: less_than_or_equal
+          value: 0
+          then_steps:
+            - id: mark
+              activity: Mark
+              is_output: true
+            - id: finish
+              settle: true
+              status_code: 200
+              reason: Nothing to pay
+      - id: charge
+        activity: Charge
+        is_output: true
+"#;
+
+    fn d29_engine(yaml: &str) -> Engine {
+        let mut engine = Engine::new("");
+        engine.register_blueprint_yaml(yaml).unwrap();
+        for activity in ["Mark", "Charge", "Work", "Finish"] {
+            engine.register_activity_func(activity, Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        }
+        engine.register_activity_func("Explode", Arc::new(|_: &ValueMap| Err("boom".to_string())));
+        engine
+    }
+
+    fn d29_call(engine: &Engine, route: &str, payload: ValueMap, raw: bool) -> RouteAnswer {
+        let declared = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == route)
+            .unwrap();
+        engine.call_route(
+            &declared,
+            RouteRequest {
+                payload,
+                job_id_candidates: vec![],
+                client_ip: "127.0.0.1".into(),
+                injections: None,
+                auth_claims: None,
+                raw,
+            },
+        )
+    }
+
+    fn total(t: i64) -> ValueMap {
+        let mut payload = ValueMap::new();
+        payload.insert("total".into(), Value::Int(t));
+        payload
+    }
+
+    #[test]
+    fn a_settle_step_answers_with_its_own_code_and_the_job_records_it() {
+        let engine = d29_engine(D29_ORDERS);
+
+        // Settled: the step's 200, raw or not; the body is unchanged.
+        let answer = d29_call(&engine, "/api/v1/orders", total(0), false);
+        assert_eq!(answer.status, 200);
+        assert!(answer.body.as_object().is_some());
+        assert_eq!(
+            d29_call(&engine, "/api/v1/orders", total(0), true).status,
+            200
+        );
+        let job = answer.headers["X-Job-ID"].clone();
+        let stored = engine.get_execution_state(&job).unwrap();
+        assert_eq!(stored.status, ExecutionStatus::Completed);
+        assert_eq!(stored.status_code, Some(200));
+        let settle = stored.settled_by().expect("settled");
+        assert_eq!(settle.step_id, "finish");
+        assert_eq!(
+            settle
+                .output_payload
+                .get("status_code")
+                .and_then(|v| v.as_i64()),
+            Some(200)
+        );
+        let item = job_list_item(&stored);
+        assert_eq!(item.get("status_code").and_then(|v| v.as_i64()), Some(200));
+        assert_eq!(
+            item.get("settled_by").and_then(|v| v.as_str()),
+            Some("finish")
+        );
+
+        // Placed: the route's 201.
+        let answer = d29_call(&engine, "/api/v1/orders", total(10), false);
+        assert_eq!(answer.status, 201);
+        let stored = engine
+            .get_execution_state(&answer.headers["X-Job-ID"])
+            .unwrap();
+        assert_eq!(stored.status_code, Some(201));
+        assert!(stored.settled_by().is_none());
+        let item = job_list_item(&stored);
+        assert_eq!(item.get("status_code").and_then(|v| v.as_i64()), Some(201));
+        assert_eq!(item.get("settled_by"), Some(&Value::Null));
+
+        // The settled end shows the step's code, not the route's.
+        let graph = engine
+            .compile_diagram("orders", Some(&job), Some("/api/v1/orders"), Some("POST"))
+            .unwrap();
+        let settled_end = "node__end_settled__settle_zero_then__finish";
+        let end = graph_part(&graph, "nodes", settled_end).expect("a settled end");
+        assert_eq!(end["label"].as_str(), Some("✅ 200 OK · SETTLED"));
+        assert_eq!(
+            graph_flag(&graph, settled_end, "status_code").as_i64(),
+            Some(200)
+        );
+        assert_eq!(
+            graph_flag(&graph, "node__settle_zero_then__finish", "status_code").as_i64(),
+            Some(200)
+        );
+        // The route's own end keeps the route's code.
+        assert_eq!(
+            graph_flag(&graph, "node__end", "status_code").as_i64(),
+            Some(201)
+        );
+    }
+
+    #[test]
+    fn a_repeated_job_id_answers_with_the_settle_code_again() {
+        let mut engine = d29_engine(D29_ORDERS);
+        engine.set_options(EngineOptions {
+            allow_client_job_ids: true,
+            ..Default::default()
+        });
+        let declared = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/v1/orders")
+            .unwrap();
+        let call = || {
+            engine.call_route(
+                &declared,
+                RouteRequest {
+                    payload: total(0),
+                    job_id_candidates: vec!["order-7".into()],
+                    client_ip: "127.0.0.1".into(),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(call().status, 200);
+        // The repeat comes from the replay cache, which keeps no traces.
+        assert_eq!(call().status, 200);
+    }
+
+    #[test]
+    fn a_settle_step_with_204_answers_with_no_body() {
+        let engine = d29_engine(
+            r#"
+workflow_name: tidy
+version: "1.0.0"
+api:
+  - route: /api/v1/tidy
+    method: POST
+    steps:
+      - id: work
+        activity: Work
+      - id: done
+        settle: true
+        status_code: 204
+"#,
+        );
+        for raw in [false, true] {
+            let answer = d29_call(&engine, "/api/v1/tidy", ValueMap::new(), raw);
+            assert_eq!(answer.status, 204);
+            assert_eq!(answer.body, Value::Null);
+        }
+    }
+
+    #[test]
+    fn a_failed_job_records_the_code_it_was_answered_with() {
+        let engine = d29_engine(
+            r#"
+workflow_name: broken
+version: "1.0.0"
+api:
+  - route: /api/v1/broken
+    method: POST
+    status_code: 201
+    steps:
+      - id: explode
+        activity: Explode
+"#,
+        );
+        let answer = d29_call(&engine, "/api/v1/broken", ValueMap::new(), false);
+        assert_eq!(answer.status, 500);
+        let stored = engine
+            .get_execution_state(&answer.headers["X-Job-ID"])
+            .unwrap();
+        assert_eq!(stored.status, ExecutionStatus::Failed);
+        assert_eq!(stored.status_code, Some(500));
+    }
+
+    #[test]
+    fn a_job_started_from_code_has_no_code_and_initiate_records_202() {
+        let engine = d29_engine(D29_ORDERS);
+        let st = engine.execute_sync("orders", total(0)).unwrap();
+        assert_eq!(st.status_code, None);
+        let stored = engine.get_execution_state(&st.job_id).unwrap();
+        assert_eq!(stored.status_code, None);
+        // Jobs without a recorded code are listed as before.
+        let item = job_list_item(&stored);
+        assert_eq!(item.get("status_code").and_then(|v| v.as_i64()), Some(200));
+
+        let snap = engine
+            .initiate_async_from("orders", "/api/v1/orders/initiate", "POST", total(10))
+            .unwrap();
+        assert_eq!(snap.status_code, Some(202));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stored = loop {
+            let stored = engine.get_execution_state(&snap.job_id).unwrap();
+            if stored.status == ExecutionStatus::Completed {
+                break stored;
+            }
+            assert!(Instant::now() < deadline, "{:?}", stored.status);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(stored.status_code, Some(202));
+    }
+
+    #[test]
+    fn a_job_that_waited_for_a_signal_keeps_its_code() {
+        let engine = d29_engine(
+            r#"
+workflow_name: approvals
+version: "1.0.0"
+api:
+  - route: /api/v1/approvals
+    method: POST
+    status_code: 201
+    steps:
+      - id: work
+        activity: Work
+      - id: wait
+        await_signal: approve
+      - id: finish
+        settle: true
+        status_code: 200
+"#,
+        );
+        let answer = d29_call(&engine, "/api/v1/approvals", ValueMap::new(), false);
+        let job = answer.headers["X-Job-ID"].clone();
+        let stored = engine.get_execution_state(&job).unwrap();
+        assert_eq!(stored.status, ExecutionStatus::AwaitingSignal);
+        // What the request was answered with (the route's code until D24's
+        // 202 answer is in the core).
+        assert_eq!(stored.status_code, Some(answer.status as i32));
+        let first = stored.status_code;
+
+        let resumed = engine
+            .signal(&job, "approve", ValueMap::new(), ValueMap::new())
+            .unwrap();
+        assert_eq!(resumed.status, ExecutionStatus::Completed);
+        let stored = engine.get_execution_state(&job).unwrap();
+        assert_eq!(stored.status, ExecutionStatus::Completed);
+        assert_eq!(stored.status_code, first);
+        assert_eq!(
+            stored.settled_by().map(|t| t.step_id.as_str()),
+            Some("finish")
+        );
+    }
+
+    #[test]
+    fn settle_codes_and_settle_conditions_are_checked_at_load() {
+        let load = |step: &str| {
+            let mut engine = Engine::new("");
+            engine.register_blueprint_yaml(&format!(
+                "workflow_name: bad\nversion: \"1.0.0\"\nsteps:\n  - id: work\n    activity: Work\n{}",
+                step
+            ))
+        };
+        let refused = |step: &str, words: &[&str]| {
+            let err = load(step).expect_err(step);
+            for w in words {
+                assert!(err.contains(w), "{:?} lacks {:?}", err, w);
+            }
+        };
+        refused(
+            "  - id: stop\n    settle: true\n    status_code: 404\n",
+            &["\"stop\"", "200 to 299"],
+        );
+        refused(
+            "  - id: stop\n    settle: true\n    status_code: 199\n",
+            &["\"stop\"", "200 to 299"],
+        );
+        refused(
+            "  - id: stop\n    settle: true\n    status_code: created\n",
+            &["\"stop\"", "200 to 299"],
+        );
+        refused(
+            "  - id: charge\n    activity: Work\n    status_code: 201\n",
+            &["\"charge\"", "only for a settle or terminate step"],
+        );
+        refused(
+            "  - id: stop\n    terminate: true\n    condition:\n      field: total\n      operator: equals\n      value: 0\n",
+            &["\"stop\"", "condition", "then_steps: [{id: stop, settle: true}]"],
+        );
+        refused(
+            "  - id: stop\n    settle: true\n    then_steps:\n      - id: x\n        activity: Work\n",
+            &["\"stop\"", "then_steps"],
+        );
+        // In a branch, too.
+        refused(
+            "  - id: gate\n    condition:\n      field: total\n      operator: equals\n      value: 0\n      then_steps:\n        - id: stop\n          settle: true\n          status_code: 302\n",
+            &["\"stop\"", "200 to 299"],
+        );
+        // Allowed: a settle step with a 2xx code, alone or in a branch.
+        load("  - id: stop\n    settle: true\n    status_code: 202\n").unwrap();
+        load("  - id: stop\n    terminate: true\n    status_code: 299\n").unwrap();
     }
 }

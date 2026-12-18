@@ -103,6 +103,8 @@ octopus_get_state(*Engine, job_id, flags, *out_state) -> status
 octopus_list_states(*Engine, workflow_or_null, limit, flags, *out_json) -> status
     // flags: 0 writes the whole state; OCTOPUS_STATE_NO_TRACE_PAYLOADS leaves
     // each trace's input_payload and output_payload out
+octopus_list_jobs(*Engine, workflow_or_null, limit, *out_json) -> status
+    // the job lists' items: status_code (the code the job was answered with, D29) and settled_by
 octopus_declared_routes(*Engine, *out_json) -> status
 octopus_call_route(*Engine, method, route, request_json, *out_answer) -> status   // {status, headers, body}
 octopus_tooling_decision(*Engine, request_json, *out_json) -> status

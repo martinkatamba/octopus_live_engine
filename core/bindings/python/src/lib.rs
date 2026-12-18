@@ -15,7 +15,8 @@ use octopus_core::domain::models::{
 };
 use octopus_core::domain::ports::{IActivityExecutor, IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_middleware_with_hooks, DeclaredRoute, Middleware, MiddlewareHooks, OctopusMiddlewareError,
+    build_middleware_with_hooks, job_list_item, DeclaredRoute, Middleware, MiddlewareHooks,
+    OctopusMiddlewareError,
     RequestHook, RequestMeta, ResponseMeta,
     RouteRequest, ToolingDecision,
 };
@@ -618,6 +619,29 @@ impl Engine {
             list.append(state_to_py(py, st)?)?;
         }
         Ok(list.into_any().unbind())
+    }
+
+    /// The newest jobs as the job lists show them: `[{job_id, workflow_name,
+    /// workflow, status, status_code, settled_by, route, method, source_ip,
+    /// client_host, duration_ms, started_at, finished_at, error,
+    /// error_type}]`. `status_code` is the code the job was answered with
+    /// (D29).
+    #[pyo3(signature = (workflow = None, limit = 100))]
+    fn list_jobs(
+        &self,
+        py: Python<'_>,
+        workflow: Option<&str>,
+        limit: usize,
+    ) -> PyResult<Py<PyAny>> {
+        let res = py.detach(|| {
+            self.inner
+                .read()
+                .unwrap()
+                .list_execution_states(workflow.unwrap_or(""), limit)
+        });
+        let states = res.map_err(PyValueError::new_err)?;
+        let items: Vec<Value> = states.iter().map(job_list_item).collect();
+        Ok(to_py(py, &Value::Array(items))?.unbind())
     }
 
     /// `[{workflow_name, method, route, status_code, has_body}]`; `route` is

@@ -2600,7 +2600,7 @@
                 const duration = job.duration_ms !== undefined ? job.duration_ms + ' ms' : '-';
                 const started = formatTime(job.started_at);
 
-                const stateHtml = stateBadgeHtml(jobState(job));
+                const stateHtml = stateBadgeHtml(jobState(job), job);
                 const httpHtml = httpBadgeHtml(jobHttpCode(job));
 
                 let methodClass = 'method-post';
@@ -2658,12 +2658,14 @@
             return String(job.status || 'UNKNOWN').toUpperCase();
         }
 
-        // The code the job was answered with; 0 while it has none yet.
+        // The code the job was answered with; 0 while it has none yet. A job
+        // waiting for a signal was answered when it paused (D29).
         function jobHttpCode(job) {
             const state = jobState(job);
-            if (state !== 'COMPLETED' && state !== 'FAILED' && state !== 'ROLLED_BACK') return 0;
+            if (state !== 'COMPLETED' && state !== 'FAILED' && state !== 'ROLLED_BACK' && state !== 'AWAITING_SIGNAL') return 0;
             const code = Number(job.status_code || 0);
             if (code > 0) return code;
+            if (state === 'AWAITING_SIGNAL') return 0;
             if (state === 'COMPLETED') return 200;
             // A host that sends no code for a failure: read it from the error type.
             const errType = job.error_type || '';
@@ -2673,9 +2675,12 @@
             return 500;
         }
 
-        function stateBadgeHtml(state) {
+        function stateBadgeHtml(state, job) {
             switch (state) {
-                case 'COMPLETED': return '<span class="status-badge status-200">✅ COMPLETED</span>';
+                // Ended early by a settle step (D29): its code is in the HTTP column.
+                case 'COMPLETED': return job && job.settled_by
+                    ? '<span class="status-badge status-200" title="Settled at ' + escapeHtml(String(job.settled_by)) + '">✅ COMPLETED (settled)</span>'
+                    : '<span class="status-badge status-200">✅ COMPLETED</span>';
                 case 'ROLLED_BACK': return '<span class="status-badge status-rollback">↩️ ROLLED_BACK</span>';
                 case 'FAILED': return '<span class="status-badge status-500">❌ FAILED</span>';
                 case 'CANCELLED': return '<span class="status-badge status-cancelled">⊘ CANCELLED</span>';

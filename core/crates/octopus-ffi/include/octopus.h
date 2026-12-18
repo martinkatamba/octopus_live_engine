@@ -296,6 +296,21 @@ int32_t octopus_list_states(const struct OctopusEngine *engine,
                             uint32_t flags,
                             struct OctopusBuf *out);
 
+// Writes the newest jobs as the job lists show them (`/api/visualizer/jobs`,
+// `/api/jobs`): a JSON array of `{job_id, workflow_name, workflow, status,
+// status_code, settled_by, route, method, source_ip, client_host,
+// duration_ms, started_at, finished_at, error, error_type}`. `status_code`
+// is the code the job was answered with (D29). `workflow` null (or empty)
+// means every workflow.
+//
+// # Safety
+// `engine` is a live engine, `workflow` null or a NUL-terminated string,
+// and `out` writable.
+int32_t octopus_list_jobs(const struct OctopusEngine *engine,
+                          const char *workflow,
+                          size_t limit,
+                          struct OctopusBuf *out);
+
 // The declared `api:` routes as a JSON array of
 // `{workflow_name, method, route, status_code, has_body}`; `route` uses the
 // OpenAPI path form (`/orders/{id}`).
