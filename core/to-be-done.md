@@ -2092,10 +2092,11 @@ through the Python SDK.
         root README and each SDK's README. Also corrected: Java reads
         `settle` (it always has; the Go and Java section said it ignored
         it).
-- [ ] Publish the D29 release (prepared 2026-12-18). Majors, as for earlier
-      load refusals and changed answers (Java 3.0.0, Python 4.0.0), decided
-      2026-12-18. Each carries what its unpublished prepared release had
-      (marked "folded into the D29 release" above):
+- [x] Publish the D29 release (prepared 2026-12-18; published, checked on
+      each registry 2026-12-19). Majors, as for earlier load refusals and
+      changed answers (Java 3.0.0, Python 4.0.0), decided 2026-12-18. Each
+      carries what its unpublished prepared release had (marked "folded
+      into the D29 release" above):
       - `octopus-live-core` and `octopus-live-ffi` 0.6.0, and the Python
         binding `octopus-core` 0.6.0: D29 (new public fields, the load
         checks, `job_list_item`, `octopus_list_jobs`, `list_jobs`), and
@@ -2137,6 +2138,15 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.4.0
          ```
          If the proxy times out, retry after a few minutes.
+
+      Published: crates.io `octopus-live-core` and `octopus-live-ffi`
+      0.6.0, `octopus_live_engine` 3.0.0; PyPI `octopus-core` 0.6.0 and
+      `octopus-live-wire` 5.0.0; NuGet `OctopusLiveWire` 4.0.0; Maven
+      Central `octopus-live-wire` 5.0.0; `go/v1.4.0` on the Go proxy.
+      `python/uv.lock` relocked 2026-12-19 (`uv lock --upgrade-package
+      octopus-core`): only `octopus-core` 0.6.0 and the SDK's own 5.0.0
+      changed. Use a current uv (0.14 here): uv 0.4 rewrites the whole file
+      in an older format, dropping each file's `upload-time`.
 - [x] Decide D30, who called, and how (decided 2026-12-18, with the
       proposed answers; see
       [D30 in detail](conformance/decisions.md#d30-who-called-and-how)).
