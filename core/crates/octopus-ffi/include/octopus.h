@@ -321,7 +321,10 @@ int32_t octopus_declared_routes(const struct OctopusEngine *engine, struct Octop
 
 // Runs a declared route and writes the answer `{status, headers, body}`.
 // `request_json` is `{payload, job_id_candidates, client_ip, injections,
-// auth_claims, raw}`; every field is optional.
+// auth_claims, auth, client_id, raw}`; every field is optional. `auth` and
+// `client_id` are the caller auth middleware recorded in the request
+// context (D30); activities get them as `_injected_auth` and
+// `_injected_client_id`.
 //
 // # Safety
 // `engine` is a live engine; `method`, `route` and `request_json` are
@@ -411,8 +414,37 @@ int32_t octopus_blueprint_middleware_new(const struct OctopusEngine *engine,
                                          size_t index,
                                          struct OctopusMiddleware **out);
 
-// Frees a middleware from [`octopus_middleware_new`] or
-// [`octopus_blueprint_middleware_new`]. Null is ignored.
+// The engine's check that someone authenticated (D30) for a registered
+// blueprint with `auth: any`, stored in `*out`, and in `*after` the index
+// of the `middlewares:` entry it runs after (the last auth middleware). A
+// host that builds a middleware stack per blueprint runs it there, as a
+// built-in. `OCTOPUS_ERR_NOT_FOUND` when the blueprint needs none (or is
+// unknown).
+//
+// # Safety
+// `engine` is a live engine, `workflow` a NUL-terminated string, `after`
+// and `out` writable. The middleware may outlive the engine.
+int32_t octopus_blueprint_auth_check_new(const struct OctopusEngine *engine,
+                                         const char *workflow,
+                                         size_t *after,
+                                         struct OctopusMiddleware **out);
+
+// Counts the middleware `name`, which the host runs, as auth (D30): under
+// `auth: any` it takes part in the engine's check that someone
+// authenticated. It records its caller by setting `auth` (and `client_id`
+// or `user_id`) in the request context. `credential` (may be null) is
+// what a caller sends it, for the refusal.
+//
+// # Safety
+// `engine` is a live engine; `name` is a NUL-terminated string and
+// `credential` one or null.
+int32_t octopus_register_auth_middleware(const struct OctopusEngine *engine,
+                                         const char *name,
+                                         const char *credential);
+
+// Frees a middleware from [`octopus_middleware_new`],
+// [`octopus_blueprint_middleware_new`] or
+// [`octopus_blueprint_auth_check_new`]. Null is ignored.
 //
 // # Safety
 // `mw` is null or a middleware not yet freed, and no call is using it.

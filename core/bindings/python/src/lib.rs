@@ -665,7 +665,9 @@ impl Engine {
 
     /// Runs a declared route; returns `(status, headers, body)`. `request`
     /// may hold `payload`, `job_id_candidates`, `client_ip`, `injections`,
-    /// `auth_claims` and `raw`.
+    /// `auth_claims`, `auth`, `client_id` and `raw`. `auth` and `client_id`
+    /// are the caller auth middleware recorded (D30); activities get them as
+    /// `_injected_auth` and `_injected_client_id`.
     #[pyo3(signature = (method, route, request = None))]
     fn call_route(
         &self,
@@ -693,6 +695,8 @@ impl Engine {
                 .get_item("auth_claims")?
                 .map(|v| from_py(&v))
                 .transpose()?;
+            req.auth = r.get_item("auth")?.map(|v| from_py(&v)).transpose()?;
+            req.client_id = r.get_item("client_id")?.map(|v| from_py(&v)).transpose()?;
             if let Some(raw) = r.get_item("raw")? {
                 req.raw = raw.is_truthy()?;
             }
@@ -836,6 +840,31 @@ impl Engine {
             PyKeyError::new_err(format!("no built-in middleware named '{}'", cfg.name))
         })?;
         Ok(CoreMiddleware { mw })
+    }
+
+    /// Counts the middleware `name`, which the SDK runs from code, as auth
+    /// (D30): under `auth: any` it takes part in the engine's check that
+    /// someone authenticated. It records its caller by setting `auth` (and
+    /// `client_id` or `user_id`) in the request context. `credential` is
+    /// what a caller sends it, for the refusal ("a session cookie").
+    #[pyo3(signature = (name, credential = ""))]
+    fn register_auth_middleware(&self, name: &str, credential: &str) {
+        self.inner
+            .read()
+            .unwrap()
+            .register_auth_middleware(name, credential);
+    }
+
+    /// The engine's check that someone authenticated (D30) for a blueprint
+    /// with `auth: any`: `(after, middleware)`, where `after` is the index of
+    /// the `middlewares:` entry it runs after. None when the blueprint needs
+    /// none.
+    fn auth_check(&self, workflow: &str) -> Option<(usize, CoreMiddleware)> {
+        self.inner
+            .read()
+            .unwrap()
+            .auth_check(workflow)
+            .map(|(after, mw)| (after, CoreMiddleware { mw }))
     }
 
     /// The client's IP: `X-Forwarded-For` / `X-Real-IP` count only when the

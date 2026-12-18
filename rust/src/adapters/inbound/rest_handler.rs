@@ -1032,6 +1032,7 @@ pub fn register_live_routes_with_config(
                         injections: c.get("workflow_injections").cloned(),
                         auth_claims: c.get("auth_claims").cloned(),
                         raw: c.query("raw") == "true" || c.query("raw") == "1",
+                        ..Default::default()
                     };
                     let answer = run_declared_route(wf_uc.as_ref(), &bp_obj, &declared, &opts, req);
                     for (k, v) in &answer.headers {
