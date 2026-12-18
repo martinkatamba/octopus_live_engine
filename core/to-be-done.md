@@ -2142,10 +2142,11 @@ through the Python SDK.
       Found on the tutorial's checkout: a caller with an API key is
       audited as `user_id: None`, since the API key middleware only checks
       a list. Proposed: named API keys, `auth` and `client_id` in the
-      audit, a `claims` setting, and one audit payload in every engine.
-      Answered 2026-12-18: `customer_tier` leaves the payload with D30
-      (few users yet); `claims: [customer_tier]` gives it back.
+      audit, a `fields` setting that declares the audit payload (names,
+      `claim:`, `header:`, `query:`), and one default payload in every
+      engine. Answered 2026-12-18: `customer_tier` leaves the payload with
+      D30 (few users yet); `claim:customer_tier` in `fields` gives it back.
       Found while reading the code, to confirm by test: the Rust SDK's
       host and Go never fill the audit's `user_id`; the Python engine's
       audit sends a request ID as `job_id`; Java's sends every claim and
-      the response body. Five open questions remain there.
+      the response body. Seven open questions remain there.
