@@ -62,6 +62,12 @@ public class WorkflowStep {
     /** The only data fields (plus job_id) an async step gets; without it, all but the masked ones. */
     private List<String> input;
     private String reason;
+    /**
+     * On a settle or terminate step: the code a declared route answers when
+     * the job settles there, 200-299 (decision D29). Null: the route's own.
+     */
+    @JsonProperty("status_code")
+    private Integer statusCode;
     @JsonProperty("dynamic_branching")
     private Map<String, Object> dynamicBranching;
     @JsonProperty("is_output")
@@ -150,6 +156,10 @@ public class WorkflowStep {
     public void setInput(List<String> input) { this.input = input; }
     public boolean isPivot() { return pivot; }
     public void setPivot(boolean pivot) { this.pivot = pivot; }
+    public Integer getStatusCode() { return statusCode; }
+    public void setStatusCode(Integer statusCode) { this.statusCode = statusCode; }
+    /** Whether the step settles or terminates the job. */
+    public boolean settles() { return terminate || settle; }
     public String getReason() { return reason; }
     public void setReason(String reason) { this.reason = reason; }
     public Map<String, Object> getDynamicBranching() { return dynamicBranching; }

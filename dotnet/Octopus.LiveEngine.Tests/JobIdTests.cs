@@ -70,7 +70,7 @@ public class JobIdTests
 
         // /initiate.
         using var initiated = await client.PostAsync("/api/v1.0.0/ids/initiate", Json("{}"));
-        Assert.Equal(HttpStatusCode.OK, initiated.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, initiated.StatusCode);
         var initiatedId = JsonDocument.Parse(await initiated.Content.ReadAsStringAsync()).RootElement.GetProperty("job_id").GetString()!;
         Assert.Matches(D16, initiatedId);
         Assert.Equal(initiatedId, initiated.Headers.GetValues("X-Job-ID").Single());

@@ -101,6 +101,20 @@ func (p *PipelineManager) ExecuteEndpointSync(
 	method string,
 	payload map[string]interface{},
 ) (*models.ExecutionState, error) {
+	return p.runJob(ctx, workflowName, endpoint, route, method, payload, nil)
+}
+
+// runJob runs a job; answered is the code its request was already answered
+// with (202 for /initiate), nil when none was.
+func (p *PipelineManager) runJob(
+	ctx context.Context,
+	workflowName string,
+	endpoint *models.APIEndpointConfig,
+	route string,
+	method string,
+	payload map[string]interface{},
+	answered *int,
+) (*models.ExecutionState, error) {
 	pipelineStartTime := time.Now()
 	bp, err := p.blueprintRepo.GetBlueprint(ctx, workflowName)
 	if err != nil {
@@ -153,6 +167,14 @@ func (p *PipelineManager) ExecuteEndpointSync(
 		Data:         make(map[string]interface{}),
 		Traces:       make([]models.StepExecutionTrace, 0),
 		StartedAt:    models.NowUTC(),
+		StatusCode:   answered,
+	}
+	if endpoint != nil {
+		// The route's own code, until the job records what it answered (D29).
+		state.RouteStatusCode = endpoint.StatusCode
+		if state.RouteStatusCode == 0 {
+			state.RouteStatusCode = 200
+		}
 	}
 
 	// Merge initial payload
@@ -210,11 +232,16 @@ func (p *PipelineManager) runSteps(
 			if reason == "" {
 				reason = "Workflow settled gracefully"
 			}
+			out := p.maskPayload(map[string]interface{}{"settled": true, "reason": reason}, bp, &step)
+			if step.StatusCode != nil {
+				// The code a declared route answers with (decision D29).
+				out["status_code"] = *step.StatusCode
+			}
 			trace := models.StepExecutionTrace{
 				StepID:        step.ID,
-				ActivityName:  "terminate_settle",
+				ActivityName:  models.SettleActivity,
 				Status:        "COMPLETED",
-				OutputPayload: p.maskPayload(map[string]interface{}{"settled": true, "reason": reason}, bp, &step),
+				OutputPayload: out,
 				StartedAt:     models.NowUTC(),
 				FinishedAt:    models.NowUTC(),
 			}
@@ -252,6 +279,7 @@ func (p *PipelineManager) runSteps(
 			now := models.NowUTC()
 			state.FinishedAt = &now
 			state.DurationMs = float64(time.Since(pipelineStartTime).Microseconds()) / 1000.0
+			state.RecordAnswerCode()
 			_ = p.save(ctx, state, bp)
 			_ = p.stateStore.PublishEvent(ctx, jobID, models.LiveEvent{
 				Event: "workflow_rolled_back",
@@ -463,6 +491,7 @@ func (p *PipelineManager) runSteps(
 					now := models.NowUTC()
 					state.FinishedAt = &now
 					state.DurationMs = float64(time.Since(pipelineStartTime).Microseconds()) / 1000.0
+					state.RecordAnswerCode()
 
 					_ = p.save(ctx, state, bp)
 					_ = p.stateStore.PublishEvent(ctx, jobID, models.LiveEvent{
@@ -547,6 +576,7 @@ func (p *PipelineManager) runSteps(
 	now := models.NowUTC()
 	state.FinishedAt = &now
 	state.DurationMs = float64(time.Since(pipelineStartTime).Microseconds()) / 1000.0
+	state.RecordAnswerCode()
 	p.idempotencyManager.Set(idemKey, replayCopy(state))
 	_ = p.save(ctx, state, bp)
 
@@ -823,6 +853,7 @@ func (p *PipelineManager) abort(ctx context.Context, state *models.ExecutionStat
 	now := models.NowUTC()
 	state.FinishedAt = &now
 	state.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
+	state.RecordAnswerCode()
 	_ = p.save(ctx, state, bp)
 	_ = p.stateStore.PublishEvent(ctx, state.JobID, models.LiveEvent{Event: "workflow_failed", Data: p.snapshot(state, bp)})
 	return state, err
@@ -855,6 +886,7 @@ func (p *PipelineManager) InitiateAsyncFrom(
 		jobID = NewJobID()
 	}
 	data["job_id"] = jobID
+	accepted := 202 // /initiate answers 202 Accepted
 
 	state := &models.ExecutionState{
 		JobID:        jobID,
@@ -865,12 +897,15 @@ func (p *PipelineManager) InitiateAsyncFrom(
 		ClientHost:   clientHostOf(data),
 		StartedAt:    models.NowUTC(),
 		Data:         data,
+		StatusCode:   &accepted,
 	}
 	_ = p.save(ctx, state, bp)
 
-	// The run records the same origin, so its saves keep it.
+	// The run records the same origin, and the 202 /initiate answered with
+	// (decision D29), so its saves keep them.
 	go func() {
-		_, _ = p.ExecuteEndpointSync(context.Background(), workflowName, nil, route, method, copyMap(data))
+		code := accepted
+		_, _ = p.runJob(context.Background(), workflowName, nil, route, method, copyMap(data), &code)
 	}()
 	return p.snapshot(state, bp), nil
 }
@@ -1195,6 +1230,7 @@ func (p *PipelineManager) suspend(ctx context.Context, bp *models.WorkflowBluepr
 		return p.abort(ctx, state, bp, saga, fmt.Errorf("suspending at '%s': %w", step.ID, err), time.Now())
 	}
 	p.scheduleTimeout(susp)
+	state.RecordAnswerCode()
 	_ = p.save(ctx, state, bp)
 	_ = p.stateStore.PublishEvent(ctx, state.JobID, models.LiveEvent{Event: "workflow_suspended", Data: p.snapshot(state, bp)})
 	return state, nil
@@ -1256,6 +1292,10 @@ func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, 
 	}
 	if len(susp.OutputData) == 0 {
 		state.OutputData = nil
+	}
+	// It keeps the code its request was answered with (decision D29).
+	if kept, err := p.stateStore.GetState(ctx, jobID); err == nil && kept != nil {
+		state.StatusCode = kept.StatusCode
 	}
 	state.Data["signal"] = map[string]interface{}{
 		"name": susp.Signal, "data": data, "by": by, "timed_out": timedOut, "received_at": now,

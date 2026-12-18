@@ -40,7 +40,7 @@ def test_initiate_records_route_method_and_client(mode, tmp_path):
     client = TestClient(e.create_api_app())
 
     res = client.post(PATH, json={})
-    assert res.status_code == 200, res.text
+    assert res.status_code == 202, res.text
     job_id = res.json()["job_id"]
 
     def stored():
@@ -57,6 +57,8 @@ def test_initiate_records_route_method_and_client(mode, tmp_path):
         asyncio.run(asyncio.sleep(0.02))
     assert st.status.value == "COMPLETED"
     assert (st.route, st.method, st.client_host) == (PATH, "POST", "127.0.0.1")
+    # It records the 202 the request was answered with (decision D29).
+    assert st.status_code == 202
 
 
 @pytest.mark.parametrize("mode", ENGINES)

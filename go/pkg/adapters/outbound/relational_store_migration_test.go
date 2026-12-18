@@ -132,6 +132,7 @@ func TestAnOldDatabaseGetsTheAddedColumns(t *testing.T) {
 				DurationMs:   12.5,
 				ErrorCode:    &code,
 				ErrorType:    &errType,
+				StatusCode:   &code,
 				Traces: []models.StepExecutionTrace{
 					{StepID: "s1", ActivityName: "A", Status: "FAILED", DurationMs: 3.5},
 				},
@@ -151,7 +152,7 @@ func TestAnOldDatabaseGetsTheAddedColumns(t *testing.T) {
 				t.Fatalf("read back: %v", err)
 			}
 			if got.ClientHost != "10.0.0.7" || got.DurationMs != 12.5 || got.ErrorType == nil || *got.ErrorType != "UpstreamError" ||
-				got.ErrorCode == nil || *got.ErrorCode != 502 {
+				got.ErrorCode == nil || *got.ErrorCode != 502 || got.StatusCode == nil || *got.StatusCode != 502 {
 				t.Fatalf("added columns not stored: %+v", got)
 			}
 			if len(got.Traces) != 1 || got.Traces[0].DurationMs != 3.5 {

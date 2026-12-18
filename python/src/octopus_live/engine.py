@@ -521,11 +521,13 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             route=route,
             method=method,
             client_host=str(data.get("_client_host") or data.get("client_ip") or data.get("client_host") or "127.0.0.1"),
-            data=data
+            data=data,
+            # /initiate answers 202 Accepted, and the job records it (D29).
+            status_code=202,
         )
         pm = self.pipeline_manager
         await pm._save(initial_state, bp)
-        pm._spawn(pm.execute(bp, dict(data), route=route, method=method))
+        pm._spawn(pm.execute(bp, dict(data), route=route, method=method, answered=202))
         return pm._snapshot(initial_state, bp)
 
     async def get_execution_state(self, job_id: str) -> Optional[ExecutionState]:

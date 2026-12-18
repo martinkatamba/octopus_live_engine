@@ -31,7 +31,7 @@ fn test_initiate_records_route_method_and_client() {
             .with_body("{}")
             .with_remote_addr("127.0.0.1:50000"),
     );
-    assert_eq!(w.code, 200, "{}", w.body_string());
+    assert_eq!(w.code, 202, "{}", w.body_string());
     let job_id = w.header("X-Job-ID");
 
     // Right away, and once the run has finished.
@@ -50,6 +50,8 @@ fn test_initiate_records_route_method_and_client() {
     assert_eq!(st.status, ExecutionStatus::Completed);
     assert_eq!((st.route.as_str(), st.method.as_str()), (path, "POST"));
     assert_eq!(st.client_host, "127.0.0.1");
+    // It records the 202 the request was answered with (D29).
+    assert_eq!(st.status_code, Some(202));
 }
 
 #[test]

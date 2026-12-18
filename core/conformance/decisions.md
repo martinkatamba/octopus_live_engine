@@ -38,7 +38,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
 | D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
-| D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
+| D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -57,7 +57,7 @@ Java from 4.0.1, .NET from 3.1.0, and the core (`?raw=1` on a declared
 route), the Rust SDK and Go (`?raw=1` traces) from their next releases.
 D23, D24, and the 2026-12-14 additions to D3 and D4, are decided but not yet implemented everywhere; "Engines to change" says
 where. The conformance report shows the current state.
-D29 is decided but not yet implemented anywhere.
+D29 is in the core, and prepared in every SDK; each ships it with its next release.
 
 ## D29: a status code for `settle`
 
@@ -122,9 +122,9 @@ api:
   `then_steps: [{id: stop, settle: true}]`. This can refuse a blueprint
   that loads today, so the SDKs that ship it say so in their changelogs.
 - `204` answers with no body.
-- `/execute` and `/initiate` answer as they do today. The step's trace
-  output gains `status_code` when the step sets one, so the stored job shows
-  how it was answered.
+- `/execute` answers as it does today, and `/initiate` answers 202 (added
+  2026-12-18, below). The step's trace output gains `status_code` when the
+  step sets one, so the stored job shows how it was answered.
 - The visualizer's end for the step (drawn by the core since 2026-12-17)
   shows the step's code instead of the route's.
 
@@ -156,6 +156,12 @@ api:
 3. **A `settle` step with a condition or branches** is refused at load, as
    part of D29.
 4. **A job that waited for a signal** keeps 202 as its code.
+5. **`/initiate` answers 202** (added 2026-12-18). Every SDK answered 200
+   while its job recorded 202, so the job list showed a code the client
+   never got. 202 Accepted is what a job that runs on is answered with,
+   and it matches D24's 202 for a job that waits for a signal. This
+   changes what clients of `/initiate` get, which each SDK's changelog
+   says.
 
 ### Implementing it
 

@@ -10,8 +10,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from ...domain.models.models import SETTLE_ACTIVITY, ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
+from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
+from ...domain.services.answer_code import error_status_code, failure_code, settled_by as settle_trace
 from ...domain.services.job_ids import new_job_id
 from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
@@ -91,22 +92,6 @@ def create_live_router(
         payload["client_ip"] = client_host
         payload["client_host"] = client_host
 
-
-    def _map_error_status_code(error_str: Optional[str]) -> int:
-        if not error_str:
-            return 500
-        err = str(error_str).lower()
-        if any(k in err for k in ("authentication failed", "unauthorized", "invalid credential", "credentials", "unauthenticated", "invalid token")):
-            return 401
-        if any(k in err for k in ("forbidden", "access denied", "not authorized", "access_denied", "lacks role", "lacks permission")):
-            return 403
-        if any(k in err for k in ("not found", "does not exist", "job not found")):
-            return 404
-        if any(k in err for k in ("rate limit", "too many requests")):
-            return 429
-        if any(k in err for k in ("invalid", "validation", "bad request", "missing", "malformed", "required")):
-            return 400
-        return 500
 
     # 1. System Health (Internal)
     @router.get("/health", tags=["System"], include_in_schema=False)
@@ -218,11 +203,9 @@ def create_live_router(
             status_code = s.status_code
         else:
             # A job stored before D29 keeps the old rule.
-            status_code = s.error_code if (is_failed and s.error_code) else (200 if is_completed else (_map_error_status_code(s.error) if is_failed else 200))
-        settled_by = None
-        if is_completed:
-            settles = [t.step_id for t in s.traces if t.activity_name == SETTLE_ACTIVITY]
-            settled_by = settles[-1] if settles else None
+            status_code = s.error_code if (is_failed and s.error_code) else (200 if is_completed else (error_status_code(s.error) if is_failed else 200))
+        settle = settle_trace(s)
+        settled_by = settle.step_id if settle else None
 
         return {
             "job_id": s.job_id,
@@ -310,7 +293,8 @@ def create_live_router(
 
                 return public_data(state.data)
 
-            @router.post(f"{pfx}/initiate", tags=[t_tag], summary="Asynchronous In-Memory Initiation", include_in_schema=False)
+            # Accepted: the job runs on after the answer (decision D29).
+            @router.post(f"{pfx}/initiate", tags=[t_tag], summary="Asynchronous In-Memory Initiation", include_in_schema=False, status_code=202)
             async def initiate_workflow(
                 request: Request,
                 response: Response,
@@ -504,7 +488,7 @@ def create_live_router(
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            err_code = state.error_code if state.error_code is not None else _map_error_status_code(state.error)
+                            err_code = failure_code(state)
                             raise HTTPException(
                                 status_code=err_code,
                                 detail=state.error or "Workflow execution failed",
@@ -612,7 +596,7 @@ def create_live_router(
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            err_code = state.error_code if state.error_code is not None else _map_error_status_code(state.error)
+                            err_code = failure_code(state)
                             raise HTTPException(
                                 status_code=err_code,
                                 detail=state.error or "Workflow execution failed",

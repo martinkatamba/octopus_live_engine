@@ -18,8 +18,8 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * A database created before client_host, duration_ms, error_code and
- * error_type gets them when a store opens it. Each case runs only when its
+ * A database created before client_host, duration_ms, error_code,
+ * error_type and status_code gets them when a store opens it. Each case runs only when its
  * connection variable is set, as in ../rust/tests/state_store_integration_test.rs:
  * <pre>
  *   OCTOPUS_TEST_POSTGRES_DSN=postgresql://postgres:postgrespassword@localhost:5432/postgres?sslmode=disable
@@ -134,6 +134,7 @@ class StoreMigrationTest {
             job.setDurationMs(12.5);
             job.setErrorCode(502);
             job.setErrorType("UpstreamError");
+            job.setStatusCode(502);
             StepExecutionTrace trace = new StepExecutionTrace();
             trace.setStepId("s1");
             trace.setActivityName("A");
@@ -150,6 +151,7 @@ class StoreMigrationTest {
             assertEquals(Double.valueOf(12.5), got.getDurationMs());
             assertEquals(Integer.valueOf(502), got.getErrorCode());
             assertEquals("UpstreamError", got.getErrorType());
+            assertEquals(Integer.valueOf(502), got.getStatusCode());
             assertEquals(1, got.getTraces().size());
             assertEquals(3.5, got.getTraces().get(0).getDurationMs());
 

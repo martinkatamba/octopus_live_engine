@@ -783,8 +783,9 @@ pub fn register_live_routes_with_config(
                     match wf_uc.initiate_async_from(&w_name, &route, &method, payload) {
                         Ok(state) => {
                             c.header("X-Job-ID", &state.job_id);
+                            // Accepted: the job runs on after the answer (D29).
                             c.json(
-                                200,
+                                202,
                                 Value::Object(vmap! {
                                     "status" => "INITIATED",
                                     "job_id" => state.job_id,

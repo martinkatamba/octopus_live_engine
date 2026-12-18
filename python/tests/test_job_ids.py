@@ -55,7 +55,7 @@ def test_http_jobs_without_a_job_id_get_d16_ids(mode, tmp_path):
 
     # /initiate.
     res = client.post("/api/v1.0.0/ids/initiate", json={})
-    assert res.status_code == 200
+    assert res.status_code == 202
     initiated = res.json()["job_id"]
     assert D16.match(initiated), initiated
     assert res.headers["X-Job-ID"] == initiated

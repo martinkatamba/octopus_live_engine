@@ -76,7 +76,7 @@ class InitiateTest {
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
                     HttpResponse.BodyHandlers.ofString());
-                assertEquals(200, resp.statusCode(), resp.body());
+                assertEquals(202, resp.statusCode(), resp.body());
                 JsonNode body = new ObjectMapper().readTree(resp.body());
                 String jobId = body.get("job_id").asText();
                 assertEquals("INITIATED", body.get("status").asText());
@@ -87,6 +87,7 @@ class InitiateTest {
                 assertEquals(ExecutionStatus.COMPLETED, st.getStatus(), "job " + i + " went back to " + st.getStatus());
                 assertEquals("/api/v1.0.0/quick/initiate", st.getRoute());
                 assertEquals("POST", st.getMethod());
+                assertEquals(Integer.valueOf(202), st.getStatusCode(), "the job records the 202 it was answered with");
                 assertNotNull(st.getClientHost());
             }
         } finally {

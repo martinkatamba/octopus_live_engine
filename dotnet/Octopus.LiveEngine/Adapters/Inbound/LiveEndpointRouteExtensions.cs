@@ -689,12 +689,13 @@ public static class LiveEndpointRouteExtensions
                 var state = await workflowUseCase.InitiateFromAsync(
                     wfName, ctx.Request.Path.Value, ctx.Request.Method, payload, ctx.RequestAborted);
                 ctx.Response.Headers["X-Job-ID"] = state.JobId;
-                return Results.Ok(new
+                // Accepted: the job runs on after the answer (D29).
+                return Results.Json(new
                 {
                     status = "INITIATED",
                     job_id = state.JobId,
                     workflow_name = state.WorkflowName
-                });
+                }, statusCode: StatusCodes.Status202Accepted);
             }).WithTags(wfName);
 
             // Status

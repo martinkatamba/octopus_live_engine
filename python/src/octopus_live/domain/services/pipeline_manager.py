@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..models.models import SETTLE_ACTIVITY, ApiEndpointConfig, ExecutionState, ExecutionStatus, MiddlewareExceptionConfig, StepExecutionTrace, WorkflowBlueprint, WorkflowStep
 from ..ports.outbound import IActivityExecutor, IStateStore
 from .condition_evaluator import ConditionEvaluator
+from .answer_code import answer_code
 from .idempotency_manager import IdempotencyManager
 from .job_ids import new_job_id
 from .masking_service import mask_payload
@@ -168,8 +169,11 @@ class PipelineManager:
         payload: Dict[str, Any],
         endpoint: Optional[ApiEndpointConfig] = None,
         route: Optional[str] = None,
-        method: Optional[str] = None
+        method: Optional[str] = None,
+        answered: Optional[int] = None,
     ) -> ExecutionState:
+        """Runs a job. `answered`: the code its request was already answered
+        with (202 for /initiate), else None."""
         job_id = payload.get("job_id") or new_job_id()
         exec_start_time = time.perf_counter()
         
@@ -196,7 +200,8 @@ class PipelineManager:
             total_steps=len(steps_to_run),
             data=dict(payload),
             client_host=client_host,
-            started_at=datetime.now(timezone.utc).isoformat()
+            started_at=datetime.now(timezone.utc).isoformat(),
+            status_code=answered,
         )
         state.data["job_id"] = job_id
         await self._save(state, blueprint)
@@ -290,6 +295,9 @@ class PipelineManager:
             else:
                 await self._publish_state(state, blueprint, "workflow_failed")
 
+        if state.status_code is None and endpoint is not None:
+            # The code the route's request answers with (decision D29).
+            state.status_code = answer_code(state, endpoint.status_code or 200)
         if state.status == ExecutionStatus.COMPLETED:
             # What a repeat answers with: the data (/execute) and the output
             # (declared routes); not the traces.
@@ -302,6 +310,14 @@ class PipelineManager:
 
         return self._returned(state, blueprint)
 
+
+    @staticmethod
+    def _settle_output(step: WorkflowStep) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"settled": True, "reason": step.reason or "Workflow settled gracefully"}
+        if step.status_code is not None:
+            # The code a declared route answers with (decision D29).
+            out["status_code"] = step.status_code
+        return out
 
     async def _run_step_sequence(self, steps: List[WorkflowStep], state: ExecutionState, blueprint: WorkflowBlueprint) -> bool:
         idx = 0
@@ -332,7 +348,7 @@ class PipelineManager:
                     step_id=step.id,
                     activity_name=SETTLE_ACTIVITY,
                     status="COMPLETED",
-                    output_payload={"settled": True, "reason": step.reason or "Workflow settled gracefully"}
+                    output_payload=self._settle_output(step),
                 )
                 state.traces.append(trace)
                 state.status = ExecutionStatus.COMPLETED

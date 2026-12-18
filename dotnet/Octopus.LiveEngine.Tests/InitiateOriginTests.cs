@@ -51,7 +51,7 @@ public class InitiateOriginTests
         using var client = new HttpClient { BaseAddress = new Uri(address) };
 
         using var res = await client.PostAsync(Path, new StringContent("{}", Encoding.UTF8, "application/json"));
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
         var jobId = JsonDocument.Parse(await res.Content.ReadAsStringAsync()).RootElement.GetProperty("job_id").GetString()!;
 
         // While the run waits in its activity, and once it has finished.
@@ -66,6 +66,8 @@ public class InitiateOriginTests
         }
         Assert.Equal(ExecutionStatus.COMPLETED, st!.Status);
         Assert.Equal((Path, "POST", "127.0.0.1"), (st.Route, st.Method, st.ClientHost));
+        // It records the 202 the request was answered with (D29).
+        Assert.Equal(202, st.StatusCode);
 
         // Started from code, a job has no route or method.
         var plain = await engine.InitiateAsync("origin", new Dictionary<string, object>());

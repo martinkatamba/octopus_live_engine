@@ -40,6 +40,17 @@ public class ExecutionState {
     @JsonProperty("error_type")
     private String errorType;
     /**
+     * The HTTP code the request that ran the job was answered with (decision
+     * D29): a declared route's or its settle step's, the failure's, or 202
+     * for /initiate. Null until the job is answered, and for one started from
+     * code.
+     */
+    @JsonProperty("status_code")
+    private Integer statusCode;
+    /** The declared route's own code while its request runs the job; never stored. */
+    @JsonIgnore
+    private int routeStatusCode;
+    /**
      * The real (unmasked) output a declared {@code api:} route responds with
      * (decision D5). Only the state that execute returns carries it; it is
      * never serialized, stored or published.
@@ -83,6 +94,51 @@ public class ExecutionState {
     public void setErrorCode(Integer errorCode) { this.errorCode = errorCode; }
     public String getErrorType() { return errorType; }
     public void setErrorType(String errorType) { this.errorType = errorType; }
+    public Integer getStatusCode() { return statusCode; }
+    public void setStatusCode(Integer statusCode) { this.statusCode = statusCode; }
+    @JsonIgnore
+    public int getRouteStatusCode() { return routeStatusCode; }
+    @JsonIgnore
+    public void setRouteStatusCode(int routeStatusCode) { this.routeStatusCode = routeStatusCode; }
+
+    /** The trace activity of the step that settled a job. */
+    public static final String SETTLE_ACTIVITY = "terminate_settle";
+
+    /** The trace of the settle step that ended a completed job, or null. */
+    public StepExecutionTrace settledBy() {
+        if (status != ExecutionStatus.COMPLETED || traces == null) return null;
+        for (int i = traces.size() - 1; i >= 0; i--) {
+            StepExecutionTrace t = traces.get(i);
+            if (t != null && SETTLE_ACTIVITY.equals(t.getActivityName())) return t;
+        }
+        return null;
+    }
+
+    /** A failed job's answer: its error code, else 500. */
+    public int failureCode() {
+        return errorCode != null && errorCode > 0 ? errorCode : 500;
+    }
+
+    /**
+     * The code a request that ran the job answers with (decision D29): the
+     * code the job recorded (a repeated job id answers as the first request
+     * did), a failure's code, the settle step's code, else {@code routeCode}.
+     */
+    public int answerCode(int routeCode) {
+        if (statusCode != null && statusCode > 0) return statusCode;
+        if (status == ExecutionStatus.FAILED || status == ExecutionStatus.ROLLED_BACK) return failureCode();
+        StepExecutionTrace settle = settledBy();
+        if (settle != null && settle.getOutputPayload() != null
+                && settle.getOutputPayload().get("status_code") instanceof Number n && n.intValue() > 0) {
+            return n.intValue();
+        }
+        return routeCode;
+    }
+
+    /** Records the code a declared route's request answers with, once, as the job ends. */
+    public void recordAnswerCode() {
+        if (statusCode == null && routeStatusCode > 0) statusCode = answerCode(routeStatusCode);
+    }
     @JsonIgnore
     public Map<String, Object> getRouteOutput() { return routeOutput; }
     @JsonIgnore
@@ -116,6 +172,8 @@ public class ExecutionState {
         cp.error = error;
         cp.errorCode = errorCode;
         cp.errorType = errorType;
+        cp.statusCode = statusCode;
+        cp.routeStatusCode = routeStatusCode;
         return cp;
     }
 }

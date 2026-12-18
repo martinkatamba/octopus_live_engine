@@ -110,32 +110,36 @@ type WorkflowStep struct {
 	Compensation   string  `json:"compensation,omitempty" yaml:"compensation,omitempty"`
 	// Pivot marks the saga's point of no return: after this step runs,
 	// completed steps are no longer compensated if a later step fails.
-	Pivot               bool                        `json:"pivot,omitempty" yaml:"pivot,omitempty"`
-	Condition           *StepCondition              `json:"condition,omitempty" yaml:"condition,omitempty"`
-	Conditions          *ConditionsGroup            `json:"conditions,omitempty" yaml:"conditions,omitempty"`
-	ThenSteps           []WorkflowStep              `json:"then_steps,omitempty" yaml:"then_steps,omitempty"`
-	ElseSteps           []WorkflowStep              `json:"else_steps,omitempty" yaml:"else_steps,omitempty"`
-	Then                []WorkflowStep              `json:"then,omitempty" yaml:"then,omitempty"`
-	Else                []WorkflowStep              `json:"else,omitempty" yaml:"else,omitempty"`
-	Loop                map[string]interface{}      `json:"loop,omitempty" yaml:"loop,omitempty"`
-	ForEach             map[string]interface{}      `json:"for_each,omitempty" yaml:"for_each,omitempty"`
-	RetryPolicy         map[string]interface{}      `json:"retry_policy,omitempty" yaml:"retry_policy,omitempty"`
-	JumpTo              string                      `json:"jump_to,omitempty" yaml:"jump_to,omitempty"`
-	JumpToStepIndex     *int                        `json:"jump_to_step_index,omitempty" yaml:"jump_to_step_index,omitempty"`
-	RewindToStepIndex   *int                        `json:"rewind_to_step_index,omitempty" yaml:"rewind_to_step_index,omitempty"`
-	Async               bool                        `json:"async,omitempty" yaml:"async,omitempty"`
-	IsAsync             bool                        `json:"is_async,omitempty" yaml:"is_async,omitempty"`
-	Compensate          bool                        `json:"compensate,omitempty" yaml:"compensate,omitempty"`
-	Rollback            bool                        `json:"rollback,omitempty" yaml:"rollback,omitempty"`
-	TriggerCompensation bool                        `json:"trigger_compensation,omitempty" yaml:"trigger_compensation,omitempty"`
-	Terminate           bool                        `json:"terminate,omitempty" yaml:"terminate,omitempty"`
-	Settle              bool                        `json:"settle,omitempty" yaml:"settle,omitempty"`
-	Reason              string                      `json:"reason,omitempty" yaml:"reason,omitempty"`
-	DynamicBranching    map[string]interface{}      `json:"dynamic_branching,omitempty" yaml:"dynamic_branching,omitempty"`
-	IsOutput            bool                        `json:"is_output,omitempty" yaml:"is_output,omitempty"`
-	Output              bool                        `json:"output,omitempty" yaml:"output,omitempty"`
-	Exceptions          []MiddlewareExceptionConfig `json:"exceptions,omitempty" yaml:"exceptions,omitempty"`
-	MaskFields          []string                    `json:"mask_fields,omitempty" yaml:"mask_fields,omitempty"`
+	Pivot               bool                   `json:"pivot,omitempty" yaml:"pivot,omitempty"`
+	Condition           *StepCondition         `json:"condition,omitempty" yaml:"condition,omitempty"`
+	Conditions          *ConditionsGroup       `json:"conditions,omitempty" yaml:"conditions,omitempty"`
+	ThenSteps           []WorkflowStep         `json:"then_steps,omitempty" yaml:"then_steps,omitempty"`
+	ElseSteps           []WorkflowStep         `json:"else_steps,omitempty" yaml:"else_steps,omitempty"`
+	Then                []WorkflowStep         `json:"then,omitempty" yaml:"then,omitempty"`
+	Else                []WorkflowStep         `json:"else,omitempty" yaml:"else,omitempty"`
+	Loop                map[string]interface{} `json:"loop,omitempty" yaml:"loop,omitempty"`
+	ForEach             map[string]interface{} `json:"for_each,omitempty" yaml:"for_each,omitempty"`
+	RetryPolicy         map[string]interface{} `json:"retry_policy,omitempty" yaml:"retry_policy,omitempty"`
+	JumpTo              string                 `json:"jump_to,omitempty" yaml:"jump_to,omitempty"`
+	JumpToStepIndex     *int                   `json:"jump_to_step_index,omitempty" yaml:"jump_to_step_index,omitempty"`
+	RewindToStepIndex   *int                   `json:"rewind_to_step_index,omitempty" yaml:"rewind_to_step_index,omitempty"`
+	Async               bool                   `json:"async,omitempty" yaml:"async,omitempty"`
+	IsAsync             bool                   `json:"is_async,omitempty" yaml:"is_async,omitempty"`
+	Compensate          bool                   `json:"compensate,omitempty" yaml:"compensate,omitempty"`
+	Rollback            bool                   `json:"rollback,omitempty" yaml:"rollback,omitempty"`
+	TriggerCompensation bool                   `json:"trigger_compensation,omitempty" yaml:"trigger_compensation,omitempty"`
+	Terminate           bool                   `json:"terminate,omitempty" yaml:"terminate,omitempty"`
+	Settle              bool                   `json:"settle,omitempty" yaml:"settle,omitempty"`
+	Reason              string                 `json:"reason,omitempty" yaml:"reason,omitempty"`
+	// StatusCode, on a settle or terminate step, is the code a declared
+	// route answers when the job settles there: 200-299 (decision D29).
+	// Nil: the route's own code.
+	StatusCode       *int                        `json:"status_code,omitempty" yaml:"status_code,omitempty"`
+	DynamicBranching map[string]interface{}      `json:"dynamic_branching,omitempty" yaml:"dynamic_branching,omitempty"`
+	IsOutput         bool                        `json:"is_output,omitempty" yaml:"is_output,omitempty"`
+	Output           bool                        `json:"output,omitempty" yaml:"output,omitempty"`
+	Exceptions       []MiddlewareExceptionConfig `json:"exceptions,omitempty" yaml:"exceptions,omitempty"`
+	MaskFields       []string                    `json:"mask_fields,omitempty" yaml:"mask_fields,omitempty"`
 	// Input limits the data an async step receives (and that a durable
 	// dispatcher such as Temporal stores) to these keys. Without it, async
 	// steps get all data except fields declared sensitive (masking).
@@ -631,6 +635,15 @@ type ExecutionState struct {
 	Error         *string                `json:"error,omitempty"`
 	ErrorCode     *int                   `json:"error_code,omitempty"`
 	ErrorType     *string                `json:"error_type,omitempty"`
+	// StatusCode is the HTTP code the request that ran the job was answered
+	// with (decision D29): a declared route's or its settle step's, the
+	// failure's, or 202 for /initiate. Nil until the job is answered, and
+	// for a job started from code.
+	StatusCode *int `json:"status_code,omitempty"`
+
+	// RouteStatusCode is the declared route's own code while its request
+	// runs the job; never stored.
+	RouteStatusCode int `json:"-" yaml:"-"`
 
 	// RouteOutput is the unmasked output a declared api: route responds
 	// with. Everything else about a job is masked (decision D5); this is
@@ -670,6 +683,9 @@ func (b *WorkflowBlueprint) Validate() error {
 			}
 			if st.SignalName() != "" && (st.Async || st.IsAsync) {
 				return fmt.Errorf("blueprint %q step %q: await_signal can't be async", b.WorkflowName, st.ID)
+			}
+			if err := checkSettle(b.WorkflowName, st); err != nil {
+				return err
 			}
 			if err := check(st.GetThenSteps()); err != nil {
 				return err
@@ -715,4 +731,109 @@ type Suspension struct {
 	OutputData    map[string]interface{} `json:"output_data,omitempty"`
 	Traces        []StepExecutionTrace   `json:"traces"`
 	Compensations []CompensationRecord   `json:"compensations,omitempty"`
+}
+
+// SettleActivity is the trace activity of the step that settled a job.
+const SettleActivity = "terminate_settle"
+
+// checkSettle refuses what a settle step can't do (decision D29), as the
+// core does: a status_code outside 200-299 or on a step that doesn't
+// settle, and a condition or branches on a settle step (it settles before
+// any condition is checked).
+func checkSettle(wf string, st *WorkflowStep) error {
+	settles := st.Settle || st.Terminate
+	if st.StatusCode != nil {
+		if !settles {
+			return fmt.Errorf("blueprint %q step %q: status_code is only for a settle or terminate step", wf, st.ID)
+		}
+		if *st.StatusCode < 200 || *st.StatusCode > 299 {
+			return fmt.Errorf("blueprint %q step %q: a settle step's status_code must be from 200 to 299; a settled job is COMPLETED, and a failure takes its code from exceptions", wf, st.ID)
+		}
+	}
+	if !settles {
+		return nil
+	}
+	var keys []string
+	if st.Condition != nil {
+		keys = append(keys, "condition")
+	}
+	if st.Conditions != nil {
+		keys = append(keys, "conditions")
+	}
+	if st.BranchingStep != "" {
+		keys = append(keys, "branching_step")
+	}
+	if len(st.GetThenSteps()) > 0 {
+		keys = append(keys, "then_steps")
+	}
+	if len(st.GetElseSteps()) > 0 {
+		keys = append(keys, "else_steps")
+	}
+	if len(keys) > 0 {
+		return fmt.Errorf("blueprint %q step %q: a settle or terminate step can't have %s; it settles before any condition is checked. To settle only sometimes, put the settle step in a branch: then_steps: [{id: stop, settle: true}]", wf, st.ID, strings.Join(keys, ", "))
+	}
+	return nil
+}
+
+// SettledBy is the trace of the settle step that ended a completed job, or nil.
+func (s *ExecutionState) SettledBy() *StepExecutionTrace {
+	if s.Status != StatusCompleted {
+		return nil
+	}
+	for i := len(s.Traces) - 1; i >= 0; i-- {
+		if s.Traces[i].ActivityName == SettleActivity {
+			return &s.Traces[i]
+		}
+	}
+	return nil
+}
+
+// SettleStatusCode is the code the settle step that ended the job set, or 0.
+func (s *ExecutionState) SettleStatusCode() int {
+	t := s.SettledBy()
+	if t == nil {
+		return 0
+	}
+	switch v := t.OutputPayload["status_code"].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
+}
+
+// FailureCode is a failed job's answer: its error code, else 500.
+func (s *ExecutionState) FailureCode() int {
+	if s.ErrorCode != nil && *s.ErrorCode > 0 {
+		return *s.ErrorCode
+	}
+	return 500
+}
+
+// AnswerCode is the code a request that ran the job answers with (decision
+// D29): the code the job recorded (a repeated job id answers as the first
+// request did), a failure's code, the settle step's code, else routeCode.
+func (s *ExecutionState) AnswerCode(routeCode int) int {
+	if s.StatusCode != nil && *s.StatusCode > 0 {
+		return *s.StatusCode
+	}
+	if s.Status == StatusFailed || s.Status == StatusRolledBack {
+		return s.FailureCode()
+	}
+	if code := s.SettleStatusCode(); code > 0 {
+		return code
+	}
+	return routeCode
+}
+
+// RecordAnswerCode records the code a declared route's request answers
+// with, once, as the job ends or pauses.
+func (s *ExecutionState) RecordAnswerCode() {
+	if s.StatusCode == nil && s.RouteStatusCode > 0 {
+		code := s.AnswerCode(s.RouteStatusCode)
+		s.StatusCode = &code
+	}
 }

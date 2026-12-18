@@ -39,7 +39,7 @@ func TestInitiateAppliesInjections(t *testing.T) {
 			engine.MountRoutes(router)
 
 			body := `{"user_id":"mallory","_injected_role":"admin","_injected_user_id":"mallory","_auth_claims":{"role":"admin"}}`
-			if w := do(router, "POST", "/api/v1.0.0/inj/initiate", body, "", nil); w.Code != 200 {
+			if w := do(router, "POST", "/api/v1.0.0/inj/initiate", body, "", nil); w.Code != 202 {
 				t.Fatalf("initiate: %d %s", w.Code, w.Body.String())
 			}
 			var in map[string]interface{}

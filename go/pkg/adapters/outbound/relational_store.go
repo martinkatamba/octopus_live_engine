@@ -56,7 +56,8 @@ func (d *PostgresDialect) DDLExecutionStates() string {
 			client_host VARCHAR(255),
 			duration_ms DOUBLE PRECISION,
 			error_code INT,
-			error_type VARCHAR(255)
+			error_type VARCHAR(255),
+			status_code INT
 		);
 		CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
 	`
@@ -87,8 +88,8 @@ func (d *PostgresDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			client_host, duration_ms, error_code, error_type, status_code
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		ON CONFLICT (job_id) DO UPDATE SET
 			status = EXCLUDED.status,
 			route = EXCLUDED.route,
@@ -103,7 +104,8 @@ func (d *PostgresDialect) UpsertExecutionStateSQL() string {
 			client_host = EXCLUDED.client_host,
 			duration_ms = EXCLUDED.duration_ms,
 			error_code = EXCLUDED.error_code,
-			error_type = EXCLUDED.error_type
+			error_type = EXCLUDED.error_type,
+			status_code = EXCLUDED.status_code
 	`
 }
 
@@ -122,7 +124,7 @@ func (d *PostgresDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type
+		       client_host, duration_ms, error_code, error_type, status_code
 		FROM execution_states WHERE job_id = $1
 	`
 }
@@ -175,6 +177,7 @@ func (d *MySqlDialect) DDLExecutionStates() string {
 			duration_ms DOUBLE,
 			error_code INT,
 			error_type VARCHAR(255),
+			status_code INT,
 			INDEX idx_exec_states_wf_started (workflow_name, started_at DESC)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 	`
@@ -206,8 +209,8 @@ func (d *MySqlDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			client_host, duration_ms, error_code, error_type, status_code
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE
 			status = VALUES(status),
 			route = VALUES(route),
@@ -222,7 +225,8 @@ func (d *MySqlDialect) UpsertExecutionStateSQL() string {
 			client_host = VALUES(client_host),
 			duration_ms = VALUES(duration_ms),
 			error_code = VALUES(error_code),
-			error_type = VALUES(error_type)
+			error_type = VALUES(error_type),
+			status_code = VALUES(status_code)
 	`
 }
 
@@ -241,7 +245,7 @@ func (d *MySqlDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type
+		       client_host, duration_ms, error_code, error_type, status_code
 		FROM execution_states WHERE job_id = ?
 	`
 }
@@ -295,7 +299,8 @@ func (d *SqlServerDialect) DDLExecutionStates() string {
 				client_host NVARCHAR(255),
 				duration_ms FLOAT,
 				error_code INT,
-				error_type NVARCHAR(255)
+				error_type NVARCHAR(255),
+				status_code INT
 			);
 			CREATE INDEX idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
 		END
@@ -331,7 +336,7 @@ func (d *SqlServerDialect) UpsertExecutionStateSQL() string {
 			SELECT @p1 AS job_id, @p2 AS workflow_name, @p3 AS status, @p4 AS route, @p5 AS method,
 			       @p6 AS current_step_id, @p7 AS current_index, @p8 AS total_steps,
 			       @p9 AS data, @p10 AS output_data, @p11 AS error, @p12 AS started_at, @p13 AS finished_at,
-			       @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type
+			       @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type, @p18 AS status_code
 		) AS source
 		ON target.job_id = source.job_id
 		WHEN MATCHED THEN
@@ -349,18 +354,19 @@ func (d *SqlServerDialect) UpsertExecutionStateSQL() string {
 				client_host = source.client_host,
 				duration_ms = source.duration_ms,
 				error_code = source.error_code,
-				error_type = source.error_type
+				error_type = source.error_type,
+				status_code = source.status_code
 		WHEN NOT MATCHED THEN
 			INSERT (
 				job_id, workflow_name, status, route, method,
 				current_step_id, current_index, total_steps,
 				data, output_data, error, started_at, finished_at,
-				client_host, duration_ms, error_code, error_type
+				client_host, duration_ms, error_code, error_type, status_code
 			) VALUES (
 				source.job_id, source.workflow_name, source.status, source.route, source.method,
 				source.current_step_id, source.current_index, source.total_steps,
 				source.data, source.output_data, source.error, source.started_at, source.finished_at,
-				source.client_host, source.duration_ms, source.error_code, source.error_type
+				source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code
 			);
 	`
 }
@@ -380,7 +386,7 @@ func (d *SqlServerDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type
+		       client_host, duration_ms, error_code, error_type, status_code
 		FROM execution_states WHERE job_id = @p1
 	`
 }
@@ -433,7 +439,8 @@ func (d *SqliteDialect) DDLExecutionStates() string {
 			client_host TEXT,
 			duration_ms REAL,
 			error_code INTEGER,
-			error_type TEXT
+			error_type TEXT,
+			status_code INTEGER
 		);
 	`
 }
@@ -463,8 +470,8 @@ func (d *SqliteDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			client_host, duration_ms, error_code, error_type, status_code
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(job_id) DO UPDATE SET
 			status=excluded.status,
 			route=excluded.route,
@@ -479,7 +486,8 @@ func (d *SqliteDialect) UpsertExecutionStateSQL() string {
 			client_host=excluded.client_host,
 			duration_ms=excluded.duration_ms,
 			error_code=excluded.error_code,
-			error_type=excluded.error_type
+			error_type=excluded.error_type,
+			status_code=excluded.status_code
 	`
 }
 
@@ -498,7 +506,7 @@ func (d *SqliteDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type
+		       client_host, duration_ms, error_code, error_type, status_code
 		FROM execution_states WHERE job_id = ?
 	`
 }
@@ -578,6 +586,7 @@ var addedColumns = []addedColumn{
 	{"execution_states", "duration_ms", "real"},
 	{"execution_states", "error_code", "int"},
 	{"execution_states", "error_type", "text"},
+	{"execution_states", "status_code", "int"},
 	{"step_traces", "duration_ms", "real"},
 }
 
@@ -676,6 +685,7 @@ func (s *RelationalStateStore) SaveState(ctx context.Context, state *models.Exec
 		state.DurationMs,
 		state.ErrorCode,
 		state.ErrorType,
+		state.StatusCode,
 	)
 	if err != nil {
 		fmt.Printf("⚠️ [RELATIONAL STORE ERROR] SaveState failed: %v\n", err)
@@ -719,14 +729,14 @@ func (s *RelationalStateStore) GetState(ctx context.Context, jobID string) (*mod
 	var dataStr, outputStr, statusStr sql.NullString
 	var errorStr, startedStr, finishedStr, hostStr, errTypeStr sql.NullString
 	var routeStr, methodStr, stepIDStr sql.NullString
-	var currIdx, totalSteps, errCode sql.NullInt64
+	var currIdx, totalSteps, errCode, answered sql.NullInt64
 	var durationMs sql.NullFloat64
 
 	row := s.db.QueryRowContext(ctx, s.dialect.SelectStateSQL(), jobID)
 	err := row.Scan(
 		&st.JobID, &st.WorkflowName, &statusStr, &routeStr, &methodStr,
 		&stepIDStr, &currIdx, &totalSteps, &dataStr, &outputStr, &errorStr,
-		&startedStr, &finishedStr, &hostStr, &durationMs, &errCode, &errTypeStr,
+		&startedStr, &finishedStr, &hostStr, &durationMs, &errCode, &errTypeStr, &answered,
 	)
 	if err != nil {
 		// Fallback to in-memory lookup
@@ -754,6 +764,10 @@ func (s *RelationalStateStore) GetState(ctx context.Context, jobID string) (*mod
 	}
 	if errTypeStr.Valid && errTypeStr.String != "" {
 		st.ErrorType = &errTypeStr.String
+	}
+	if answered.Valid && answered.Int64 > 0 {
+		code := int(answered.Int64)
+		st.StatusCode = &code
 	}
 
 	if dataStr.Valid && dataStr.String != "" {

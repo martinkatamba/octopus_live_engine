@@ -82,9 +82,13 @@ public class WorkflowBlueprint {
             }
         }
         refuseSignalWaits(steps);
+        checkSettleSteps(steps);
         if (api != null) {
             for (ApiEndpointConfig ep : api) {
-                if (ep != null) refuseSignalWaits(ep.getSteps());
+                if (ep != null) {
+                    refuseSignalWaits(ep.getSteps());
+                    checkSettleSteps(ep.getSteps());
+                }
             }
         }
         io.octopus.live.domain.services.ConditionEvaluator.validateBlueprintConditions(this);
@@ -110,6 +114,45 @@ public class WorkflowBlueprint {
             }
             refuseSignalWaits(step.getThenSteps());
             refuseSignalWaits(step.getElseSteps());
+        }
+    }
+
+    /**
+     * Refuses what a settle step can't do (decision D29), as the core does,
+     * naming the step: a {@code status_code} outside 200-299 or on a step that
+     * doesn't settle, and a condition or branches on a settle step (it
+     * settles before any condition is checked).
+     */
+    private void checkSettleSteps(List<WorkflowStep> list) {
+        if (list == null) return;
+        for (WorkflowStep step : list) {
+            if (step == null) continue;
+            String where = "blueprint \"" + workflowName + "\" step \"" + step.getId() + "\"";
+            Integer code = step.getStatusCode();
+            if (code != null) {
+                if (!step.settles()) {
+                    throw new IllegalArgumentException(where + ": status_code is only for a settle or terminate step");
+                }
+                if (code < 200 || code > 299) {
+                    throw new IllegalArgumentException(where + ": a settle step's status_code must be from 200 to 299;"
+                        + " a settled job is COMPLETED, and a failure takes its code from exceptions");
+                }
+            }
+            if (step.settles()) {
+                List<String> keys = new ArrayList<>();
+                if (step.getCondition() != null) keys.add("condition");
+                if (step.getConditions() != null) keys.add("conditions");
+                if (step.getBranchingStep() != null && !step.getBranchingStep().isBlank()) keys.add("branching_step");
+                if (!step.getThenSteps().isEmpty()) keys.add("then_steps");
+                if (!step.getElseSteps().isEmpty()) keys.add("else_steps");
+                if (!keys.isEmpty()) {
+                    throw new IllegalArgumentException(where + ": a settle or terminate step can't have "
+                        + String.join(", ", keys) + "; it settles before any condition is checked. To settle only"
+                        + " sometimes, put the settle step in a branch: then_steps: [{id: stop, settle: true}]");
+                }
+            }
+            checkSettleSteps(step.getThenSteps());
+            checkSettleSteps(step.getElseSteps());
         }
     }
 
