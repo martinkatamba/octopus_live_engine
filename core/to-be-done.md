@@ -2313,3 +2313,29 @@ through the Python SDK.
 - [ ] After D30: roles for named keys
       (`partner-acme: {key: ..., roles: [partner]}`), so a caller with an
       API key can pass `RoleAuthorizationMiddleware` (D30's answer 12).
+      Decided as D31 (2026-12-19, with the proposed answers; see
+      [D31 in detail](conformance/decisions.md#d31-roles-for-api-keys-and-keys-from-an-activity)),
+      with keys looked up by an activity and the roles header closed to
+      clients. Done when "Implement D31" below is.
+- [ ] Implement D31, in this order:
+  - [ ] The core: the roles header only where nobody authenticated and
+        `roles_header` is set (answer 1); roles on named keys (`{key,
+        roles}` in a map, `name=key:role1|role2` in `OCTOPUS_API_KEYS`)
+        and their load checks; the caller's roles in the request context,
+        from each auth middleware; `RoleAuthorizationMiddleware` reading
+        them; the lookup activity (`activity`; `key_sha256`, `header`,
+        `route`, `method` in; `client_id` and `roles`, or null, out; static
+        and environment keys first; 503 when it fails or is missing, logged
+        without the hash; never a job, a trace or a log line), with
+        `cache_seconds` (found callers only, at most 10 000); `roles` as an
+        audit field and `_injected_roles`.
+  - [ ] .NET, Rust and Python on the core: their hosts pass the roles
+        through and run the lookup activity through their executors; the
+        Python SDK hands the core what its middleware read.
+  - [ ] Go, the Python engine and Java, each by its own tests.
+  - [ ] The visualizer's approve call, which sends `X-User-Roles`
+        (answer 1).
+  - [ ] The public docs and `blueprint-reference.md`, with the releases
+        (correcting "a caller with an API key has none"). A major in each
+        SDK (Go stays v1): each "Upgrading to" says the roles header no
+        longer counts without `roles_header`, and how to keep a gateway's.

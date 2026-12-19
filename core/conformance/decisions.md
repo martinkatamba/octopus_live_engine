@@ -40,6 +40,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D28 | The engine API key is read from the `X-API-Key` header. The query (`?api_key=`) counts only when the host opts in (Go's and Rust's `AllowAPIKeyInQuery`, Python's `allow_api_key_in_query`, .NET's `EngineOptions.AllowApiKeyInQuery`; Java reads only the header), since URLs end up in logs. Decided 2026-12-14. | — (each SDK's own tests cover it) | — |
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 | D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
+| D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -62,6 +63,160 @@ D29 is in every engine from the D29 release (core 0.6.0, Python 5.0.0, .NET 4.0.
 Rust 3.0.0, Java 5.0.0, `go/v1.4.0`).
 D30 is in every engine from the D30 release (core 0.7.0, Python 6.0.0, .NET 5.0.0,
 Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
+D31 is decided but not yet implemented anywhere.
+
+## D31: roles for API keys, and keys from an activity
+
+**Decided 2026-12-19** (proposed the same day); the open questions were
+settled as listed at the end. It follows D30's answers 6 (keys from the
+environment, prepared in #151) and 12 (roles for named keys, left for
+later).
+
+**Why.** Three things an API taking calls from partners and systems can't
+do today:
+
+- **A key caller has no roles of its own.** `RoleAuthorizationMiddleware`
+  reads roles from a verified token's `roles` (or `role`) claim. An API key
+  carries no claims, so a route guarded by roles can't tell a partner's key
+  from a back office's.
+- **Worse, the caller can name its own roles.** Without a token's claims,
+  every engine reads roles from the `roles_header` header (`X-User-Roles`
+  by default), and nothing removes it from a client's request (from reading
+  the code: the core's `caller_roles`, Go's `middleware_roles.go`, Java's
+  and the Python engine's `RoleAuthorizationMiddleware`; the core's test
+  `role_authorization_reads_claims_before_the_header` passes a role that
+  way). So any caller with a valid API key, or none where no auth
+  middleware covers the path, passes a role check by sending
+  `X-User-Roles: admin`. The header suits a gateway that sets it and
+  strips the client's copy, but the engine can't know there is one.
+  `blueprint-reference.md` says "a caller with an API key has none", which
+  isn't so.
+- **Keys must be known when the blueprint loads**, from the blueprint or
+  the environment. Keys kept in a database, issued and revoked while the
+  API runs, need a restart, and every key sits in memory as written.
+
+### The blueprint
+
+```yaml
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    activity: VerifyApiKey        # gets the presented key's SHA-256; returns the caller, or null
+    config:
+      cache_seconds: 60           # optional: how long a found caller is kept
+      api_keys:                   # optional: static keys, checked first
+        back-office: {key: "k-2c71d0", roles: [admin]}
+        checkout-web: "k-7f3a9c"  # no roles, as today
+  - name: RoleAuthorizationMiddleware
+    includes: [/api/v1/partner/*]
+    config:
+      required_roles: [partner, admin]
+```
+
+```python
+@engine.activity("VerifyApiKey")
+def verify_api_key(data):
+    row = db.find_key(sha256=data["key_sha256"])          # store hashes, not keys
+    return {"client_id": row.name, "roles": row.roles} if row else None
+```
+
+The same roles from the environment:
+
+```sh
+export OCTOPUS_API_KEYS="back-office=k-2c71d0:admin, partner-acme=k-91be42:partner|billing"
+```
+
+### Rules
+
+- **A named key's roles.** In a map, a key's value may be a map with `key`
+  and `roles` (a list of strings) in place of the key itself. In
+  `OCTOPUS_API_KEYS`, an entry is `name=key` or `name=key:role1|role2`
+  (#151 already refuses `:` and `|` in a key, so this adds no ambiguity).
+  Refused at load, naming the key and never showing it: `roles` that isn't
+  a list of strings, an empty role, a role holding `,`, `:` or `|`, and
+  any other setting next to `key` and `roles`. A key in a list, or a named
+  key given as a bare string, has no roles.
+- **The caller's roles join the context.** Every auth middleware records
+  them next to `auth`, `client_id` and `user_id` (D30): the API key
+  middleware from the key (or the activity), the JWT middleware from the
+  token's `roles` or `role` claim, as the role check reads it today. A
+  middleware registered in code as auth (D30's answer 11) may set them too.
+- **`RoleAuthorizationMiddleware` reads the caller's roles.** Wherever an
+  auth middleware authenticated the caller, the roles come from its
+  credential and nothing else: never from the header. A validator or role
+  extractor registered in code still wins, as today.
+- **The lookup activity.** `activity` on an `ApiKeyAuthMiddleware` names an
+  activity it runs when a request's key matches no static key:
+  - It gets `key_sha256` (the key's SHA-256, 64 lowercase hex digits),
+    `header` (the header the key came in) and `route` and `method`. Never
+    the key.
+  - It returns the caller: `client_id` (a non-empty string) and optionally
+    `roles` (a list of strings). Null, or an empty result, means the key is
+    unknown: 401, as for a wrong key today.
+  - An activity that fails (raises, or times out) is not an unknown key:
+    the request is answered 503 so the client retries, and the failure is
+    logged without the hash. The middleware's `exceptions` can map the
+    activity's own exceptions (an expired key's 401 with its message, say).
+  - The call is never a job or a step: it leaves no trace, and neither the
+    hash nor the result is logged or stored.
+  - `cache_seconds` (0, the default: no cache) keeps a found caller for
+    that long, by hash, in the engine's memory. An unknown key is never
+    cached, so a key issued a moment ago works at once; a revoked key works
+    until its cached caller expires.
+- **Static keys and the activity together.** Static keys (from the
+  blueprint, or else from `OCTOPUS_API_KEYS`) are checked first, in
+  constant time; the activity only when none matches. With an `activity`
+  and no keys in the blueprint, the environment's keys still count.
+- **Nothing else changes.** A request without a key goes on under
+  `auth: any` or `allow_anonymous`, as D30 says, without running the
+  activity. The audit's default fields stay as they are.
+
+### The open questions, as decided
+
+1. **The roles header** counts only where nobody authenticated, and only
+   when the blueprint sets `roles_header` itself, for a gateway that sets
+   the header and strips the client's. Without it, such a caller has no
+   roles. This refuses requests that pass today with the header. The
+   visualizer, which sends `X-User-Roles` when a reviewer approves a human
+   step, needs the setting or the reviewer's token.
+2. **The activity gets the hash only** (`key_sha256`), never the key, which
+   steers applications to store hashes. One whose keys are stored as
+   written hashes them once.
+3. **An API key never sets `user_id`**, as D30 says: the activity returns
+   `client_id` and `roles`, nothing else.
+4. **A failing activity answers 503**, not 401, so clients retry and an
+   outage doesn't pass for wrong keys.
+5. **Only found callers are cached**, for `cache_seconds` (default 0, no
+   cache), at most 10 000 of them, dropping the oldest. Unknown keys are
+   never cached; rate limiting is what stops a client hammering wrong keys.
+6. **The environment's keys still count** with an `activity`, checked
+   before it, like keys in the blueprint.
+7. **`roles`** is an audit field a blueprint can list in `fields`, not in
+   the default set. Activities get it as `_injected_roles` only, as D30's
+   answer 3 does for `auth` and `client_id`.
+8. **The settings** are `activity` on the middleware entry, as the audit
+   has, and `cache_seconds` in its `config`.
+9. **A missing activity** (named but never registered) refuses each
+   request with 503 and is logged once, as a step whose activity is
+   missing fails when it runs. Blueprints still load before activities are
+   registered, as today.
+
+### Implementing it
+
+The core first: roles on named keys and their load checks, the roles in
+the context, the role check reading them, the lookup activity with its
+cache, and answer 1's roles header. Then the hosts that build their own
+middleware: Go, Java and the Python engine; .NET and the Rust SDK get it
+from the core, and the Python SDK hands the core what its middleware read,
+as for D30. The visualizer's approve call follows answer 1.
+Each SDK's own tests cover it, as the conformance runner can't see
+middleware.
+
+Versions: roles for keys and the lookup activity are additions. Answer 1
+refuses requests that pass today, so the release that carries D31 is a
+major in each SDK (Go stays v1), and its upgrade notes say how to keep a
+gateway's header (`roles_header`).
+`blueprint-reference.md`'s "a caller with an API key has none" is
+corrected with it.
 
 ## D30: who called, and how
 
