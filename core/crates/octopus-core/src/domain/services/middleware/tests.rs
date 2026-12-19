@@ -726,6 +726,8 @@ fn bad_api_keys_in_the_environment_are_refused_without_showing_a_key() {
         ("a=k1,s3cr3t-key", "entry 2 has no name"),
         ("=s3cr3t-key", "entry 1 has no name"),
         ("a=k1, b= ", "\"b\" is empty"),
+        ("a=s3cr3t:partner", "\"a\" holds ':' or '|'"),
+        ("a=s3cr3t|key", "\"a\" holds ':' or '|'"),
         ("a=k1,a=s3cr3t-key", "\"a\" is given twice"),
         (
             "a=s3cr3t-key,b=s3cr3t-key",

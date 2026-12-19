@@ -287,6 +287,8 @@ def test_a_bad_api_keys_variable_is_refused_at_load(tmp_path, monkeypatch):
     ("a=k1,s3cr3t-key", "entry 2 has no name"),
     ("=s3cr3t-key", "entry 1 has no name"),
     ("a=k1, b= ", '"b" is empty'),
+    ("a=s3cr3t:partner", "\"a\" holds ':' or '|'"),
+    ("a=s3cr3t|key", "\"a\" holds ':' or '|'"),
     ("a=k1,a=s3cr3t-key", '"a" is given twice'),
     ("a=s3cr3t-key,b=s3cr3t-key", '"a" and "b" are the same key'),
 ])

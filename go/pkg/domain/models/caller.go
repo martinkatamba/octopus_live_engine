@@ -170,9 +170,10 @@ func ParseAPIKeysFrom(config map[string]interface{}, env string) (listed []strin
 
 // ParseAPIKeysEnv reads the keys in OCTOPUS_API_KEYS: `name=key` pairs
 // separated by commas, in their order. Spaces around a name or key are
-// dropped, and so are empty entries; a key may hold `=` but not `,`.
-// Refused: an entry without a name, an empty key, a name used twice and one
-// key under two names. A message never shows a key.
+// dropped, and so are empty entries; a key may hold `=` but not `,`, `:` or
+// `|` (`:` and `|` are kept for roles). Refused: an entry without a name, an
+// empty key, a key with `:` or `|`, a name used twice and one key under two
+// names. A message never shows a key.
 func ParseAPIKeysEnv(value string) ([]NamedKey, error) {
 	var named []NamedKey
 	i := 0
@@ -189,6 +190,9 @@ func ParseAPIKeysEnv(value string) ([]NamedKey, error) {
 		}
 		if key == "" {
 			return nil, fmt.Errorf("%s: API key %q is empty", APIKeysEnv, name)
+		}
+		if strings.ContainsAny(key, ":|") {
+			return nil, fmt.Errorf("%s: API key %q holds ':' or '|', which are kept for roles", APIKeysEnv, name)
 		}
 		for _, nk := range named {
 			if nk.Name == name {

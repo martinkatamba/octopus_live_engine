@@ -156,9 +156,10 @@ API_KEYS_ENV = "OCTOPUS_API_KEYS"
 def parse_api_keys_env(value: Optional[str]) -> Dict[str, str]:
     """The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas,
     as a name-to-key map in their order. Spaces around a name or key are
-    dropped, and so are empty entries; a key may hold `=` but not `,`.
-    Raises ValueError for an entry without a name, an empty key, a name used
-    twice and one key under two names. A message never shows a key."""
+    dropped, and so are empty entries; a key may hold `=` but not `,`, `:`
+    or `|` (`:` and `|` are kept for roles). Raises ValueError for an entry
+    without a name, an empty key, a key with `:` or `|`, a name used twice
+    and one key under two names. A message never shows a key."""
     named: Dict[str, str] = {}
     entries = [e.strip() for e in (value or "").split(",")]
     for i, entry in enumerate([e for e in entries if e], start=1):
@@ -168,6 +169,9 @@ def parse_api_keys_env(value: Optional[str]) -> Dict[str, str]:
             raise ValueError(f"{API_KEYS_ENV}: entry {i} has no name; write name=key")
         if not key:
             raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is empty")
+        if ":" in key or "|" in key:
+            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} holds ':' or '|', "
+                             "which are kept for roles")
         if name in named:
             raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is given twice")
         for other, k in named.items():

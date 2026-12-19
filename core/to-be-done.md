@@ -2283,11 +2283,14 @@ through the Python SDK.
       - An API key middleware with neither `api_keys` nor `valid_keys`
         reads `OCTOPUS_API_KEYS` when the blueprint loads: `name=key`
         pairs, separated by commas; spaces around a name or key dropped,
-        empty entries skipped, a key may hold `=` but not `,`. Each key is
+        empty entries skipped, a key may hold `=` but not `,`, `:` or `|`
+        (kept for roles, `name=key:role1|role2`; see roles for named keys,
+        below). Each key is
         named, so its name is the caller's `client_id`. Keys in the
         blueprint win, even an empty list; a null counts as none.
       - Refused at load, as the named-key checks are: an entry without a
-        name, an empty key, a name given twice, one key under two names.
+        name, an empty key, a key with `:` or `|`, a name given twice, one
+        key under two names.
         The message names the entry's position or name, never a key.
         Unset or blank: no keys, as before (every request refused).
       - The core (`API_KEYS_ENV`, `api_keys_from`, `parse_api_keys_env`;

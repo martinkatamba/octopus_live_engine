@@ -172,9 +172,11 @@ public final class Caller {
     /**
      * The keys in {@code OCTOPUS_API_KEYS}: {@code name=key} pairs separated
      * by commas, in their order. Spaces around a name or key are dropped, and
-     * so are empty entries; a key may hold {@code =} but not {@code ,}.
-     * Refused: an entry without a name, an empty key, a name used twice and
-     * one key under two names. A message never shows a key.
+     * so are empty entries; a key may hold {@code =} but not {@code ,},
+     * {@code :} or {@code |} ({@code :} and {@code |} are kept for roles).
+     * Refused: an entry without a name, an empty key, a key with {@code :} or
+     * {@code |}, a name used twice and one key under two names. A message
+     * never shows a key.
      */
     public static Map<String, String> parseApiKeysEnv(String value) {
         Map<String, String> named = new LinkedHashMap<>();
@@ -192,6 +194,10 @@ public final class Caller {
             String key = entry.substring(eq + 1).trim();
             if (key.isEmpty()) {
                 throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is empty");
+            }
+            if (key.indexOf(':') >= 0 || key.indexOf('|') >= 0) {
+                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name
+                    + "\" holds ':' or '|', which are kept for roles");
             }
             if (named.containsKey(name)) {
                 throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is given twice");

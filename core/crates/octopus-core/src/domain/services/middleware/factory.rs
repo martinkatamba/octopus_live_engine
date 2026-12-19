@@ -430,8 +430,9 @@ pub fn api_keys_from(config: &ValueMap, env: Option<&str>) -> Result<ApiKeys, St
 
 /// The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas, as
 /// `(name, key)`. Spaces around a name or key are dropped, and so are empty
-/// entries; a key may hold `=` but not `,`. Refused: an entry without a
-/// name, an empty key, a name used twice and one key under two names. A
+/// entries; a key may hold `=` but not `,`, `:` or `|` (`:` and `|` are
+/// kept for roles). Refused: an entry without a name, an empty key, a key
+/// with `:` or `|`, a name used twice and one key under two names. A
 /// message never shows a key.
 pub fn parse_api_keys_env(value: &str) -> Result<Vec<(String, String)>, String> {
     let mut named: Vec<(String, String)> = Vec::new();
@@ -444,6 +445,12 @@ pub fn parse_api_keys_env(value: &str) -> Result<Vec<(String, String)>, String> 
         };
         if key.is_empty() {
             return Err(format!("{}: API key {:?} is empty", API_KEYS_ENV, name));
+        }
+        if key.contains([':', '|']) {
+            return Err(format!(
+                "{}: API key {:?} holds ':' or '|', which are kept for roles",
+                API_KEYS_ENV, name
+            ));
         }
         if named.iter().any(|(n, _)| n == name) {
             return Err(format!(

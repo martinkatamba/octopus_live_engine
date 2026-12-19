@@ -851,7 +851,7 @@ export OCTOPUS_API_KEYS="checkout-web=k-7f3a9c, partner-acme=k-91be42"
 
 Each entry is `name=key`, and the name is the caller's `client_id`, as in
 the map above. Spaces around a name or key don't count, and a key may hold
-`=` but not `,`. Keys in the blueprint win: with `api_keys` or
+`=` but not `,`, `:` or `|` (`:` and `|` are kept for giving a key roles). Keys in the blueprint win: with `api_keys` or
 `valid_keys` given, even as an empty list, the variable isn't read. Every
 API key middleware without keys of its own reads the same variable.
 
@@ -1049,7 +1049,7 @@ ignored:
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
 | An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
-| For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a name given twice, or one key under two names (the message never shows a key) | `name=key` pairs, separated by commas: a name and its own key for each caller. |
+| For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `:` or `|`, a name given twice, or one key under two names (the message never shows a key) | `name=key` pairs, separated by commas: a name and its own key for each caller. |
 | An audit field that is unknown, arrives under the same name as another, or names a credential header (`Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own headers) | A name from the list, `claim:`, `header:` or `query:`; each arriving once. An audit never records a credential. |
 
 The last three (decision D29) are refused from core 0.6.0 and every SDK's

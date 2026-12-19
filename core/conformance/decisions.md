@@ -270,8 +270,8 @@ middlewares:
    `valid_keys` reads `OCTOPUS_API_KEYS` when the blueprint loads, as
    `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`. It holds `name=key`
    pairs separated by commas, so every key from it is named; an entry
-   without a name, an empty key, a name given twice or one key under two
-   names is refused at load, and the message never shows a key. Keys in
+   without a name, an empty key, a key with `:` or `|` (kept for roles), a
+   name given twice or one key under two names is refused at load, and the message never shows a key. Keys in
    the blueprint win, even an empty list.
 7. **A field's name** is always the part after its prefix
    (`claim:tenant_id` arrives as `tenant_id`); two fields that would arrive
