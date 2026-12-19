@@ -143,8 +143,9 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     /// <c>auth: any</c> it then takes part in the engine's check that someone authenticated:
     /// it lets a request without its credential on, and records the caller it accepts in
     /// <c>HttpContext.Items["auth"]</c> (and <c>"client_id"</c> for an application or
-    /// <c>"user_id"</c> for a person). <paramref name="credential"/> is what a caller sends
-    /// it, for the refusal ("a session cookie").
+    /// <c>"user_id"</c> for a person, and <c>"roles"</c>, a list of names, for the role
+    /// check: D31). <paramref name="credential"/> is what a caller sends it, for the
+    /// refusal ("a session cookie").
     /// </summary>
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory, bool auth, string? credential = null)
     {

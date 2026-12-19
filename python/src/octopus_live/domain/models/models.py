@@ -140,7 +140,7 @@ class ErrorHandlingConfig:
 
 #: The names an audit's `fields` may list.
 AUDIT_FIELD_NAMES = ("job_id", "route", "method", "status_code", "duration_ms",
-                     "client_ip", "auth", "client_id", "user_id")
+                     "client_ip", "auth", "client_id", "user_id", "roles")
 #: The audit payload without `fields`, the same in every engine.
 DEFAULT_AUDIT_FIELDS = ("job_id", "route", "method", "status_code", "duration_ms",
                         "auth", "client_id", "user_id")
@@ -149,52 +149,126 @@ AUDIT_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization", "X
 
 
 #: The environment variable an API key middleware reads its keys from when
-#: its config gives none: `name=key` pairs, separated by commas.
+#: its config gives none: `name=key` pairs (or `name=key:role1|role2`,
+#: D31), separated by commas.
 API_KEYS_ENV = "OCTOPUS_API_KEYS"
 
 
-def parse_api_keys_env(value: Optional[str]) -> Dict[str, str]:
-    """The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas,
-    as a name-to-key map in their order. Spaces around a name or key are
-    dropped, and so are empty entries; a key may hold `=` but not `,`, `:`
-    or `|` (`:` and `|` are kept for roles). Raises ValueError for an entry
-    without a name, an empty key, a key with `:` or `|`, a name used twice
-    and one key under two names. A message never shows a key."""
-    named: Dict[str, str] = {}
-    entries = [e.strip() for e in (value or "").split(",")]
-    for i, entry in enumerate([e for e in entries if e], start=1):
-        name, eq, key = entry.partition("=")
-        name, key = name.strip(), key.strip()
-        if not eq or not name:
-            raise ValueError(f"{API_KEYS_ENV}: entry {i} has no name; write name=key")
-        if not key:
-            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is empty")
-        if ":" in key or "|" in key:
-            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} holds ':' or '|', "
-                             "which are kept for roles")
-        if name in named:
-            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is given twice")
-        for other, k in named.items():
-            if k == key:
-                raise ValueError(f"{API_KEYS_ENV}: API keys {_quote(other)} and {_quote(name)} "
-                                 "are the same key; give each caller its own")
-        named[name] = key
-    return named
+@dataclass
+class ApiKeys:
+    """An API key middleware's keys: those given in a list (a caller with one
+    is its fingerprint), those given by name (a caller with one is its
+    name), and the roles of named keys, by name (D31)."""
+    listed: List[str] = dc_field(default_factory=list)
+    named: Dict[str, str] = dc_field(default_factory=dict)
+    roles: Dict[str, List[str]] = dc_field(default_factory=dict)
 
 
 def _quote(name: str) -> str:
     return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def configured_api_keys(config: Dict[str, Any]) -> Any:
-    """An API key middleware's keys as its config gives them: `api_keys`,
-    else `valid_keys`; with neither, those in `OCTOPUS_API_KEYS`, as
-    `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`."""
-    keys = config.get("api_keys")
-    if keys is None:
-        keys = config.get("valid_keys")
-    if keys is None:
-        keys = parse_api_keys_env(os.getenv(API_KEYS_ENV))
+def _check_role(name: str, role: str) -> str:
+    """A role of a named key: not empty, and without `,`, `:` or `|`, which
+    separate keys and roles in `OCTOPUS_API_KEYS` (D31)."""
+    role = role.strip()
+    if not role:
+        raise ValueError(f"API key {_quote(name)} has an empty role")
+    if any(c in role for c in ",:|"):
+        raise ValueError(f"API key {_quote(name)} has a role holding ',', ':' or '|'")
+    return role
+
+
+def _key_string(name: str, value: Any) -> str:
+    if value is None or value == "":
+        raise ValueError(f"API key {_quote(name)} is empty")
+    if not isinstance(value, str):
+        raise ValueError(f"API key {_quote(name)} must be a string")
+    return value
+
+
+def _add_named_key(keys: ApiKeys, name: str, key: str, roles: List[str]) -> None:
+    for other, k in keys.named.items():
+        if k == key:
+            raise ValueError(f"API keys {_quote(other)} and {_quote(name)} are the same key; "
+                             "give each caller its own")
+    keys.named[name] = key
+    if roles:
+        keys.roles[name] = roles
+
+
+def parse_api_keys_env(value: Optional[str]) -> ApiKeys:
+    """The keys in `OCTOPUS_API_KEYS`: `name=key` or `name=key:role1|role2`
+    pairs separated by commas, in their order. Spaces around a name, key or
+    role are dropped, and so are empty entries; a key may hold `=` but not
+    `,`, `:` or `|`. Raises ValueError for an entry without a name, an empty
+    key, a key with `|`, an empty role, a name used twice and one key under
+    two names. A message never shows a key."""
+    keys = ApiKeys()
+    entries = [e.strip() for e in (value or "").split(",")]
+    for i, entry in enumerate([e for e in entries if e], start=1):
+        name, eq, rest = entry.partition("=")
+        name = name.strip()
+        if not eq or not name:
+            raise ValueError(f"{API_KEYS_ENV}: entry {i} has no name; write name=key")
+        key, colon, roles_text = rest.partition(":")
+        key = key.strip()
+        try:
+            if not key:
+                raise ValueError(f"API key {_quote(name)} is empty")
+            if "|" in key:
+                raise ValueError(f"API key {_quote(name)} holds ':' or '|', which are kept for roles")
+            roles = [_check_role(name, r) for r in roles_text.split("|")] if colon else []
+            if name in keys.named:
+                raise ValueError(f"API key {_quote(name)} is given twice")
+            _add_named_key(keys, name, key, roles)
+        except ValueError as ex:
+            raise ValueError(f"{API_KEYS_ENV}: {ex}") from None
+    return keys
+
+
+def parse_api_keys(config: Dict[str, Any], env: Optional[str] = None,
+                   use_environment: bool = True) -> ApiKeys:
+    """An API key middleware's keys, as the core reads them. `api_keys` wins
+    over `valid_keys`; each may be a list or a map from a name to a key
+    (D30), or to `{key, roles}` (D31). With neither, those in
+    `OCTOPUS_API_KEYS` (or `env`), as `jwt_secret` falls back to
+    `OCTOPUS_JWT_SECRET`. Raises ValueError for a map with an empty name or
+    key, a key that isn't a string, one key under two names, and roles that
+    aren't a list of plain names."""
+    given = config.get("api_keys")
+    if given is None:
+        given = config.get("valid_keys")
+    if given is None:
+        if not use_environment:
+            return ApiKeys()
+        return parse_api_keys_env(env if env is not None else os.getenv(API_KEYS_ENV))
+    if isinstance(given, str):
+        return ApiKeys(listed=[given] if given else [])
+    if isinstance(given, (list, tuple, set)):
+        return ApiKeys(listed=[str(k) for k in given if isinstance(k, str) and k])
+    if not isinstance(given, dict):
+        return ApiKeys()
+    keys = ApiKeys()
+    for name, entry in given.items():
+        name = str(name or "")
+        if not name.strip():
+            raise ValueError("an API key's name can't be empty")
+        if isinstance(entry, dict):
+            other = next((k for k in entry if k not in ("key", "roles")), None)
+            if other is not None:
+                raise ValueError(f"API key {_quote(name)} has {_quote(str(other))}; give only key and roles")
+            key = _key_string(name, entry.get("key"))
+            raw_roles = entry.get("roles")
+            if raw_roles is None:
+                roles: List[str] = []
+            elif isinstance(raw_roles, list) and all(isinstance(r, str) for r in raw_roles):
+                roles = [_check_role(name, r) for r in raw_roles]
+            else:
+                raise ValueError(f"the roles of API key {_quote(name)} must be a list of names")
+        else:
+            key, roles = _key_string(name, entry), []
+        _add_named_key(keys, name, key, roles)
     return keys
 
 
@@ -313,22 +387,12 @@ class WorkflowBlueprint:
             where = f"blueprint {self.workflow_name!r} middleware {mw.name!r}"
             if kind == "api_key":
                 try:
-                    keys = configured_api_keys(mw.config)
+                    parse_api_keys(mw.config)
                 except ValueError as ex:
                     raise ValueError(f"{where}: {ex}") from None
-                if isinstance(keys, dict):
-                    seen: Dict[str, str] = {}
-                    for name, key in keys.items():
-                        if not str(name or "").strip():
-                            raise ValueError(f"{where}: an API key's name can't be empty")
-                        if key is None or key == "":
-                            raise ValueError(f"{where}: API key {name!r} is empty")
-                        if not isinstance(key, str):
-                            raise ValueError(f"{where}: API key {name!r} must be a string")
-                        if key in seen:
-                            raise ValueError(
-                                f"{where}: API keys {seen[key]!r} and {name!r} are the same key; give each caller its own")
-                        seen[key] = name
+                cache = mw.config.get("cache_seconds")
+                if cache is not None and (isinstance(cache, bool) or not isinstance(cache, int) or cache < 0):
+                    raise ValueError(f"{where}: cache_seconds must be a whole number of seconds, 0 or more")
                 credential_headers.append(str(mw.config.get("header_name") or "X-API-Key").lower())
             elif kind == "jwt":
                 credential_headers.append(str(mw.config.get("token_header") or "Authorization").lower())

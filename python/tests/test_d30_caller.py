@@ -287,8 +287,10 @@ def test_a_bad_api_keys_variable_is_refused_at_load(tmp_path, monkeypatch):
     ("a=k1,s3cr3t-key", "entry 2 has no name"),
     ("=s3cr3t-key", "entry 1 has no name"),
     ("a=k1, b= ", '"b" is empty'),
-    ("a=s3cr3t:partner", "\"a\" holds ':' or '|'"),
     ("a=s3cr3t|key", "\"a\" holds ':' or '|'"),
+    ("a=s3cr3t:", '"a" has an empty role'),
+    ("a=s3cr3t:x||y", '"a" has an empty role'),
+    ("a=s3cr3t:x:y", '"a" has a role holding'),
     ("a=k1,a=s3cr3t-key", '"a" is given twice'),
     ("a=s3cr3t-key,b=s3cr3t-key", '"a" and "b" are the same key'),
 ])
@@ -303,5 +305,6 @@ def test_bad_api_keys_in_the_environment_never_show_a_key(env, want):
 
 def test_the_api_keys_variable_is_read_as_name_key_pairs():
     from octopus_live.domain.models.models import parse_api_keys_env
-    assert parse_api_keys_env(" a = k1, b=s3cr3t==,, ") == {"a": "k1", "b": "s3cr3t=="}
-    assert parse_api_keys_env(None) == {} and parse_api_keys_env("  ") == {}
+    keys = parse_api_keys_env(" a = k1, b=s3cr3t==,, ")
+    assert keys.named == {"a": "k1", "b": "s3cr3t=="} and keys.roles == {} and keys.listed == []
+    assert parse_api_keys_env(None).named == {} and parse_api_keys_env("  ").named == {}

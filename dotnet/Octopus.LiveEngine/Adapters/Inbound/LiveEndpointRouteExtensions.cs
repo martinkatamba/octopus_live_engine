@@ -135,10 +135,12 @@ public static class LiveEndpointRouteExtensions
             {
                 payload["_auth_claims"] = authClaims;
             }
-            // The caller auth middleware recorded (D30), as _injected_* only: a client_id
-            // the request sends is left alone (the core's apply_caller).
+            // The caller auth middleware recorded (D30), and its roles (D31), as
+            // _injected_* only: a client_id the request sends is left alone (the core's
+            // apply_caller).
             if (ctx.Items.TryGetValue("auth", out var auth) && auth != null) payload["_injected_auth"] = auth;
             if (ctx.Items.TryGetValue("client_id", out var client) && client != null) payload["_injected_client_id"] = client;
+            if (ctx.Items.TryGetValue("roles", out var callerRoles) && callerRoles != null) payload["_injected_roles"] = callerRoles;
         }
 
         // 1. Health

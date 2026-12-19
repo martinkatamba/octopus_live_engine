@@ -13,14 +13,14 @@ import re
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Union
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple, Union
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp
 
 from ..models.models import MiddlewareExceptionConfig, ExecutionState, ExecutionStatus, StepExecutionTrace
-from ..models.models import configured_api_keys, parse_audit_fields
+from ..models.models import ApiKeys, parse_api_keys, parse_audit_fields
 
 logger = logging.getLogger("OctopusLive.Middleware")
 
@@ -61,6 +61,13 @@ class UserNotAuthorized(OctopusMiddlewareException):
 class InvalidApiKeyException(OctopusMiddlewareException):
     default_code = 401
     default_message = "Invalid or missing API key"
+
+
+class ApiKeyLookupFailed(OctopusMiddlewareException):
+    """An API key middleware's lookup activity failed, is missing or answered
+    nonsense (D31): the key couldn't be checked, so the client may retry."""
+    default_code = 503
+    default_message = "The API key couldn't be checked; try again later"
 
 
 class RateLimitExceeded(OctopusMiddlewareException):
@@ -546,7 +553,7 @@ class LiveMiddleware(BaseHTTPMiddleware):
         context: Dict[str, Any] = {}
         # The caller (D30) is `auth`, `client_id` and `user_id`.
         for key in ("auth_claims", "workflow_injections", "correlation_id", "job_id",
-                    "auth", "client_id", "user_id"):
+                    "auth", "client_id", "user_id", "roles"):
             value = getattr(request.state, key, None)
             if value is not None:
                 context[key] = value
@@ -613,7 +620,7 @@ class LiveMiddleware(BaseHTTPMiddleware):
         # The job the request ran (D30): the routes answer with its ID. The
         # caller, and the token's claims, are what the auth middleware after
         # this one recorded.
-        for key in ("auth", "client_id", "user_id", "auth_claims"):
+        for key in ("auth", "client_id", "user_id", "roles", "auth_claims"):
             value = getattr(request.state, key, None)
             if value is not None:
                 req["context"].setdefault(key, value)
@@ -755,6 +762,8 @@ class BearerAuthAndClaimsMiddleware(LiveMiddleware):
         client_id = _first_claim(claims, "client_id", "azp")
         if client_id is not None:
             request.state.client_id = client_id
+        # The roles the role check reads (D31).
+        request.state.roles = _roles_from_claims(claims)
 
         return await call_next(request)
 
@@ -762,9 +771,12 @@ class BearerAuthAndClaimsMiddleware(LiveMiddleware):
 class ApiKeyAuthMiddleware(LiveMiddleware):
     """API Key verification middleware with customizable header and route exemptions."""
 
+    #: How many found callers a lookup keeps at most (D31).
+    LOOKUP_CACHE_MAX = 10_000
+
     def __init__(
         self,
-        api_keys: Optional[Union[List[str], Set[str], str]] = None,
+        api_keys: Optional[Union[List[str], Set[str], str, Dict[str, Any]]] = None,
         header_name: str = "X-API-Key",
         excludes: Optional[List[str]] = None,
         includes: Optional[List[str]] = None,
@@ -783,25 +795,32 @@ class ApiKeyAuthMiddleware(LiveMiddleware):
         )
         # No configured keys means no request passes: there are no built-in keys to fall back on.
         # With none given, the keys in OCTOPUS_API_KEYS, each by name.
-        keys_input = api_keys if api_keys is not None else configured_api_keys(config)
-        # Keys by name (D30): the caller is known by its key's name.
-        self.named_keys: Dict[str, str] = {}
-        if isinstance(keys_input, dict):
-            self.named_keys = {str(name): str(key) for name, key in keys_input.items() if key}
-            keys_input = list(self.named_keys.values())
-        if isinstance(keys_input, str):
-            self.valid_keys: Set[str] = {keys_input}
-        else:
-            self.valid_keys = {str(k) for k in (keys_input or []) if k}
+        given = dict(config)
+        if api_keys is not None:
+            given["api_keys"] = sorted(api_keys) if isinstance(api_keys, set) else api_keys
+        keys: ApiKeys = parse_api_keys(given)
+        # Keys by name (D30): the caller is known by its key's name; and its roles (D31).
+        self.named_keys: Dict[str, str] = dict(keys.named)
+        self.key_roles: Dict[str, List[str]] = dict(keys.roles)
+        self.valid_keys: Set[str] = set(keys.listed)
         self.header_name = config.get("header_name") or header_name
+        # The activity that looks up a key no static key matches (D31).
+        self.lookup_activity: str = str(config.get("activity") or "").strip()
+        cache = config.get("cache_seconds")
+        self.cache_seconds: int = cache if isinstance(cache, int) and not isinstance(cache, bool) and cache > 0 else 0
+        self._lookup_cache: Dict[str, Any] = {}
+        self._missing_logged = False
 
     def core_config(self) -> Optional[Dict[str, Any]]:
-        if self._overrides(ApiKeyAuthMiddleware, "process"):
+        # A lookup activity runs here, in Python, so the middleware's
+        # `exceptions` can map its own errors (D31); static keys go to the core.
+        if self._overrides(ApiKeyAuthMiddleware, "process") or self.lookup_activity:
             return None
-        cfg: Dict[str, Any] = {
-            "api_keys": dict(self.named_keys) if self.named_keys else sorted(self.valid_keys),
-            "header_name": self.header_name,
-        }
+        api_keys: Any = sorted(self.valid_keys)
+        if self.named_keys:
+            api_keys = {name: ({"key": key, "roles": self.key_roles[name]} if name in self.key_roles else key)
+                        for name, key in self.named_keys.items()}
+        cfg: Dict[str, Any] = {"api_keys": api_keys, "header_name": self.header_name}
         if self.config.get("allow_anonymous"):
             cfg["allow_anonymous"] = True
         return {"name": "ApiKeyAuthMiddleware", "config": cfg, "auth_mode": self.auth_mode}
@@ -810,28 +829,125 @@ class ApiKeyAuthMiddleware(LiveMiddleware):
         req_key = request.headers.get(self.header_name) or request.headers.get(self.header_name.lower())
         if not req_key and (_auth_any(self.auth_mode) or self.config.get("allow_anonymous")):
             return await call_next(request)
-        client_id = self.match(req_key or "")
-        if client_id is None:
+        caller = self.static_caller(req_key or "")
+        if caller is None and req_key and self.lookup_activity:
+            caller = await self.lookup(request, req_key)
+        if caller is None:
             raise InvalidApiKeyException(f"Invalid or missing '{self.header_name}' header")
-        # The caller (D30): an application, so client_id, never user_id.
+        # The caller (D30): an application, so client_id, never user_id; and
+        # its roles (D31).
         request.state.auth = "api_key"
-        request.state.client_id = client_id
+        request.state.client_id, request.state.roles = caller
         return await call_next(request)
 
     def match(self, key: str) -> Optional[str]:
-        """The client_id of the caller with `key`: its name for a key given by
-        name, else its fingerprint; None when no key matches. Keys are
-        compared in constant time."""
+        """The client_id of the caller with `key` among the static keys: its
+        name for a key given by name, else its fingerprint; None when no key
+        matches. Keys are compared in constant time."""
+        caller = self.static_caller(key)
+        return caller[0] if caller else None
+
+    def static_caller(self, key: str) -> Optional[Tuple[str, List[str]]]:
+        """`(client_id, roles)` of the static key `key`, or None."""
         if not key:
             return None
         presented = key.encode()
         for name, k in self.named_keys.items():
             if hmac.compare_digest(k.encode(), presented):
-                return name
+                return name, list(self.key_roles.get(name, []))
         for k in self.valid_keys:
             if hmac.compare_digest(k.encode(), presented):
-                return api_key_fingerprint(k)
+                return api_key_fingerprint(k), []
         return None
+
+    async def lookup(self, request: Request, key: str) -> Optional[Tuple[str, List[str]]]:
+        """Asks the lookup activity about `key` by its SHA-256 (D31):
+        `(client_id, roles)`, or None for an unknown key. Raises
+        ApiKeyLookupFailed when the activity fails, is missing or answers
+        nonsense, or the activity's own error when `exceptions` maps it.
+        Neither the hash nor the answer is logged or stored, apart from the
+        cache of found callers."""
+        digest = api_key_sha256(key)
+        now = time.monotonic()
+        cached = self._lookup_cache.get(digest)
+        if cached is not None:
+            if now - cached[0] < self.cache_seconds:
+                return cached[1]
+            self._lookup_cache.pop(digest, None)
+        executor = self.activity_executor
+        has = getattr(executor, "has_activity", None)
+        if executor is None or (callable(has) and not has(self.lookup_activity)):
+            if not self._missing_logged:
+                self._missing_logged = True
+                logger.error("ApiKeyAuthMiddleware's activity %r isn't registered; keys no static key "
+                             "matches are answered 503", self.lookup_activity)
+            raise ApiKeyLookupFailed()
+        payload = {"key_sha256": digest, "header": self.header_name,
+                   "route": request.url.path, "method": request.method}
+        try:
+            answer = await self._run_handler_activity(self.lookup_activity, payload)
+        except Exception as ex:
+            if self.find_exception_config(ex) is not None:
+                if isinstance(ex, OctopusMiddlewareException):
+                    raise
+                # Mapped by `exceptions`: answered as mapped, 503 without a code.
+                mapped = type(ex.__class__.__name__, (OctopusMiddlewareException,), {"default_code": 503})
+                raise mapped(str(ex) or None) from None
+            logger.error("ApiKeyAuthMiddleware's activity %r failed: %s", self.lookup_activity, ex)
+            raise ApiKeyLookupFailed() from None
+        try:
+            caller = _caller_from_answer(answer)
+        except ValueError as why:
+            logger.error("ApiKeyAuthMiddleware's activity %r %s", self.lookup_activity, why)
+            raise ApiKeyLookupFailed() from None
+        if caller is not None and self.cache_seconds:
+            if len(self._lookup_cache) >= self.LOOKUP_CACHE_MAX:
+                self._lookup_cache = {h: v for h, v in self._lookup_cache.items()
+                                      if now - v[0] < self.cache_seconds}
+            if len(self._lookup_cache) >= self.LOOKUP_CACHE_MAX:
+                oldest = min(self._lookup_cache, key=lambda h: self._lookup_cache[h][0])
+                self._lookup_cache.pop(oldest, None)
+            self._lookup_cache[digest] = (now, caller)
+        return caller
+
+
+def _caller_from_answer(answer: Any) -> Optional[Tuple[str, List[str]]]:
+    """The caller a lookup activity answered (D31): None for an unknown key
+    (nothing, or only nulls), else `(client_id, roles)`. Raises ValueError
+    for an answer without a client_id or with roles that aren't names."""
+    if hasattr(answer, "model_dump"):
+        answer = answer.model_dump()
+    if answer is None:
+        return None
+    if not isinstance(answer, dict):
+        raise ValueError("answered something other than a caller or nothing")
+    if all(v is None for v in answer.values()):
+        return None
+    client_id = answer.get("client_id")
+    if not isinstance(client_id, str) or not client_id.strip():
+        raise ValueError("answered without a client_id (a non-empty string)")
+    roles = answer.get("roles")
+    if roles is None:
+        roles = []
+    if not isinstance(roles, list) or not all(isinstance(r, str) and r.strip() for r in roles):
+        raise ValueError("answered roles that aren't a list of names")
+    return client_id, [r.strip() for r in roles]
+
+
+def api_key_sha256(key: str) -> str:
+    """A key's SHA-256 in lowercase hex, what a lookup activity gets (D31)."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def _roles_from_claims(claims: Dict[str, Any]) -> List[str]:
+    """Roles as a token gives them (D31): its `roles` claim, else `role`; a
+    list, or one role."""
+    value = claims.get("roles")
+    if value is None:
+        value = claims.get("role")
+    if value is None:
+        return []
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
 
 
 class RoleAuthorizationMiddleware(LiveMiddleware):
@@ -840,7 +956,7 @@ class RoleAuthorizationMiddleware(LiveMiddleware):
     def __init__(
         self,
         required_roles: Optional[List[str]] = None,
-        roles_header: str = "X-User-Roles",
+        roles_header: Optional[str] = None,
         role_extractor: Optional[Callable[[Request], List[str]]] = None,
         excludes: Optional[List[str]] = None,
         includes: Optional[List[str]] = None,
@@ -859,14 +975,19 @@ class RoleAuthorizationMiddleware(LiveMiddleware):
         )
         self.required_roles = set(required_roles or [])
         self._role_order = list(dict.fromkeys(required_roles or []))
-        self.roles_header = roles_header
+        # The header counts only when the blueprint (or code) names it, and
+        # only for a request nobody authenticated (D31).
+        self.roles_header = roles_header or "X-User-Roles"
+        self.trust_roles_header = roles_header is not None
         self.role_extractor = role_extractor
 
     def core_config(self) -> Optional[Dict[str, Any]]:
         if self._overrides(RoleAuthorizationMiddleware, "process"):
             return None
-        return {"name": "RoleAuthorizationMiddleware",
-                "config": {"required_roles": self._role_order, "roles_header": self.roles_header}}
+        cfg: Dict[str, Any] = {"required_roles": self._role_order}
+        if self.trust_roles_header:
+            cfg["roles_header"] = self.roles_header
+        return {"name": "RoleAuthorizationMiddleware", "config": cfg}
 
     def core_hooks(self) -> Dict[str, Callable[..., Any]]:
         if not self.role_extractor:
@@ -882,19 +1003,31 @@ class RoleAuthorizationMiddleware(LiveMiddleware):
                 user_roles = self.role_extractor(request)
             except Exception as err:
                 raise UserNotAuthorized(f"Role extraction failed: {str(err)}")
-        elif hasattr(request.state, "auth_claims") and isinstance(request.state.auth_claims, dict):
-            claims = request.state.auth_claims
-            roles_val = claims.get("roles") or claims.get("role") or []
-            user_roles = roles_val if isinstance(roles_val, list) else [str(roles_val)]
         else:
-            raw_hdr = request.headers.get(self.roles_header) or request.headers.get(self.roles_header.lower())
-            if raw_hdr:
-                user_roles = [r.strip() for r in raw_hdr.split(",") if r.strip()]
+            user_roles = self.caller_roles(request)
 
         if self.required_roles and not self.required_roles.intersection(set(user_roles)):
             raise UserNotAuthorized(f"User lacks required role(s): {list(self.required_roles)}")
 
         return await call_next(request)
+
+    def caller_roles(self, request: Request) -> List[str]:
+        """The caller's roles (D31): those the auth middleware recorded, else
+        a verified token's `roles` (or `role`) claim. A caller someone
+        authenticated has no others. For a request nobody authenticated, the
+        roles header counts only when it was named, for a gateway that sets
+        it and strips the client's."""
+        state = request.state
+        roles = getattr(state, "roles", None)
+        if isinstance(roles, list):
+            return [str(r) for r in roles]
+        claims = getattr(state, "auth_claims", None)
+        if isinstance(claims, dict):
+            return _roles_from_claims(claims)
+        if getattr(state, "auth", None) is not None or not self.trust_roles_header:
+            return []
+        raw_hdr = request.headers.get(self.roles_header) or request.headers.get(self.roles_header.lower())
+        return [r.strip() for r in (raw_hdr or "").split(",") if r.strip()]
 
 
 class CorrelationIdMiddleware(LiveMiddleware):
