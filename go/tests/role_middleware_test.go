@@ -35,9 +35,10 @@ func newRoleEngine(t *testing.T, mwBlock string) *gin.Engine {
 
 const reportsURL = "/api/v1.0.0/reports/list"
 
-// Without a bearer middleware the roles come from the header, and match exactly.
+// Without a bearer middleware the roles come from the header the blueprint
+// names (D31), and match exactly.
 func TestRoleAuthorizationReadsTheHeaderWithoutClaims(t *testing.T) {
-	r := newRoleEngine(t, "  - name: RoleAuthorization\n    config:\n      required_roles: [auditor]\n")
+	r := newRoleEngine(t, "  - name: RoleAuthorization\n    config:\n      required_roles: [auditor]\n      roles_header: X-User-Roles\n")
 	cases := map[string]int{
 		"auditor":         200,
 		"viewer, auditor": 200,

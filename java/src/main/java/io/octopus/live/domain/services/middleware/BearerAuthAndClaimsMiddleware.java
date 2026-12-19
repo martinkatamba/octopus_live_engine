@@ -71,6 +71,8 @@ public class BearerAuthAndClaimsMiddleware extends LiveMiddleware {
         if (userId != null) ctx.setUserId(userId);
         Object clientId = firstClaim(claims, "client_id", "azp");
         if (clientId != null) ctx.setClientId(clientId);
+        // The roles the role check reads (D31).
+        ctx.setRoles(Caller.rolesFromClaims(claims));
 
         // Inject claims into workflow execution context
         Map<String, Object> injections = new HashMap<>();
