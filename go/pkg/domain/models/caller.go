@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -107,14 +108,28 @@ type NamedKey struct {
 	Key  string
 }
 
+// APIKeysEnv is the environment variable an API key middleware reads its
+// keys from when its config gives none: `name=key` pairs, separated by commas.
+const APIKeysEnv = "OCTOPUS_API_KEYS"
+
 // ParseAPIKeys reads an API key middleware's keys: `api_keys` wins over
-// `valid_keys`; each may be a list or a map from a name to a key. Refused: a
-// map with an empty name or key, a key that isn't a string, and one key
-// under two names. Named keys come sorted by name.
+// `valid_keys`; each may be a list or a map from a name to a key. With
+// neither, the keys come from OCTOPUS_API_KEYS, as jwt_secret falls back to
+// OCTOPUS_JWT_SECRET. Refused: a map with an empty name or key, a key that
+// isn't a string, and one key under two names. Named keys come sorted by name.
 func ParseAPIKeys(config map[string]interface{}) (listed []string, named []NamedKey, err error) {
-	value, ok := config["api_keys"]
-	if !ok {
+	return ParseAPIKeysFrom(config, os.Getenv(APIKeysEnv))
+}
+
+// ParseAPIKeysFrom is ParseAPIKeys with env as the value of OCTOPUS_API_KEYS.
+func ParseAPIKeysFrom(config map[string]interface{}, env string) (listed []string, named []NamedKey, err error) {
+	value := config["api_keys"]
+	if value == nil {
 		value = config["valid_keys"]
+	}
+	if value == nil {
+		named, err = ParseAPIKeysEnv(env)
+		return nil, named, err
 	}
 	switch v := value.(type) {
 	case []interface{}:
@@ -151,6 +166,41 @@ func ParseAPIKeys(config map[string]interface{}) (listed []string, named []Named
 		}
 	}
 	return listed, named, nil
+}
+
+// ParseAPIKeysEnv reads the keys in OCTOPUS_API_KEYS: `name=key` pairs
+// separated by commas, in their order. Spaces around a name or key are
+// dropped, and so are empty entries; a key may hold `=` but not `,`.
+// Refused: an entry without a name, an empty key, a name used twice and one
+// key under two names. A message never shows a key.
+func ParseAPIKeysEnv(value string) ([]NamedKey, error) {
+	var named []NamedKey
+	i := 0
+	for _, entry := range strings.Split(value, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		i++
+		name, key, found := strings.Cut(entry, "=")
+		name, key = strings.TrimSpace(name), strings.TrimSpace(key)
+		if !found || name == "" {
+			return nil, fmt.Errorf("%s: entry %d has no name; write name=key", APIKeysEnv, i)
+		}
+		if key == "" {
+			return nil, fmt.Errorf("%s: API key %q is empty", APIKeysEnv, name)
+		}
+		for _, nk := range named {
+			if nk.Name == name {
+				return nil, fmt.Errorf("%s: API key %q is given twice", APIKeysEnv, name)
+			}
+			if nk.Key == key {
+				return nil, fmt.Errorf("%s: API keys %q and %q are the same key; give each caller its own", APIKeysEnv, nk.Name, name)
+			}
+		}
+		named = append(named, NamedKey{Name: name, Key: key})
+	}
+	return named, nil
 }
 
 func middlewareKey(name string) string {

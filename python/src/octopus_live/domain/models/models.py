@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass, field as dc_field
 from datetime import datetime, timezone
 from enum import Enum
@@ -147,6 +148,52 @@ DEFAULT_AUDIT_FIELDS = ("job_id", "route", "method", "status_code", "duration_ms
 AUDIT_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization", "X-API-Key")
 
 
+#: The environment variable an API key middleware reads its keys from when
+#: its config gives none: `name=key` pairs, separated by commas.
+API_KEYS_ENV = "OCTOPUS_API_KEYS"
+
+
+def parse_api_keys_env(value: Optional[str]) -> Dict[str, str]:
+    """The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas,
+    as a name-to-key map in their order. Spaces around a name or key are
+    dropped, and so are empty entries; a key may hold `=` but not `,`.
+    Raises ValueError for an entry without a name, an empty key, a name used
+    twice and one key under two names. A message never shows a key."""
+    named: Dict[str, str] = {}
+    entries = [e.strip() for e in (value or "").split(",")]
+    for i, entry in enumerate([e for e in entries if e], start=1):
+        name, eq, key = entry.partition("=")
+        name, key = name.strip(), key.strip()
+        if not eq or not name:
+            raise ValueError(f"{API_KEYS_ENV}: entry {i} has no name; write name=key")
+        if not key:
+            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is empty")
+        if name in named:
+            raise ValueError(f"{API_KEYS_ENV}: API key {_quote(name)} is given twice")
+        for other, k in named.items():
+            if k == key:
+                raise ValueError(f"{API_KEYS_ENV}: API keys {_quote(other)} and {_quote(name)} "
+                                 "are the same key; give each caller its own")
+        named[name] = key
+    return named
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def configured_api_keys(config: Dict[str, Any]) -> Any:
+    """An API key middleware's keys as its config gives them: `api_keys`,
+    else `valid_keys`; with neither, those in `OCTOPUS_API_KEYS`, as
+    `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`."""
+    keys = config.get("api_keys")
+    if keys is None:
+        keys = config.get("valid_keys")
+    if keys is None:
+        keys = parse_api_keys_env(os.getenv(API_KEYS_ENV))
+    return keys
+
+
 def _middleware_name_key(name: str) -> str:
     return str(name or "").strip().lower().replace("_", "").replace("-", "")
 
@@ -261,7 +308,10 @@ class WorkflowBlueprint:
             kind = _auth_kind(mw.name)
             where = f"blueprint {self.workflow_name!r} middleware {mw.name!r}"
             if kind == "api_key":
-                keys = mw.config.get("api_keys", mw.config.get("valid_keys"))
+                try:
+                    keys = configured_api_keys(mw.config)
+                except ValueError as ex:
+                    raise ValueError(f"{where}: {ex}") from None
                 if isinstance(keys, dict):
                     seen: Dict[str, str] = {}
                     for name, key in keys.items():

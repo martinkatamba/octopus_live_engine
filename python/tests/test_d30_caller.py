@@ -231,3 +231,75 @@ def test_good_d30_settings_load(tmp_path):
     f.write_text(blueprint("auth: ANY", "    fields: [job_id, 'claim:customer_tier', 'header:X-Request-ID']"))
     e.load_blueprint_file(str(f))
     assert e.blueprint_repo.get("checkout").auth == "any"
+
+
+# After D30: API keys from OCTOPUS_API_KEYS, when the blueprint gives none.
+
+def partners_blueprint(config):
+    return f"""
+workflow_name: partners
+version: "1.0.0"
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    {config}
+api:
+  - route: /api/v1/partner/orders
+    method: POST
+    steps:
+      - id: who
+        activity: Who
+        is_output: true
+"""
+
+
+def test_api_keys_come_from_the_environment_when_the_blueprint_gives_none(tmp_path, engine, monkeypatch):
+    monkeypatch.setenv("OCTOPUS_API_KEYS", "partner-acme=k-91be42, checkout-web=k-7f3a9c==")
+    app = App(tmp_path, partners_blueprint("excludes: [/health]"), engine=engine)
+    res = app.post("/api/v1/partner/orders", **{"X-API-Key": "k-7f3a9c=="})
+    assert res.status_code == 200, res.text
+    assert res.json()["_injected_client_id"] == "checkout-web"
+    assert res.json()["_injected_auth"] == "api_key"
+    assert app.post("/api/v1/partner/orders", **{"X-API-Key": "k-nope"}).status_code == 401
+    assert app.post("/api/v1/partner/orders").status_code == 401
+
+    # Keys in the blueprint win.
+    app = App(tmp_path, partners_blueprint("config: {api_keys: {own: k-own}}"), engine=engine)
+    assert app.post("/api/v1/partner/orders", **{"X-API-Key": "k-own"}).status_code == 200
+    assert app.post("/api/v1/partner/orders", **{"X-API-Key": "k-91be42"}).status_code == 401
+
+    # Unset: no keys, as before.
+    monkeypatch.delenv("OCTOPUS_API_KEYS")
+    app = App(tmp_path, partners_blueprint("excludes: [/health]"), engine=engine)
+    assert app.post("/api/v1/partner/orders", **{"X-API-Key": "k-91be42"}).status_code == 401
+
+
+def test_a_bad_api_keys_variable_is_refused_at_load(tmp_path, monkeypatch):
+    monkeypatch.setenv("OCTOPUS_API_KEYS", "partner-acme=k-91be42,k-7f3a9c")
+    with pytest.raises(Exception) as ex:
+        App(tmp_path, partners_blueprint("excludes: [/health]"), engine="python")
+    assert "OCTOPUS_API_KEYS: entry 2 has no name" in str(ex.value)
+    assert "k-7f3a9c" not in str(ex.value) and "k-91be42" not in str(ex.value)
+    # Not when the blueprint gives its own keys.
+    App(tmp_path, partners_blueprint("config: {api_keys: [k-own]}"), engine="python")
+
+
+@pytest.mark.parametrize("env,want", [
+    ("a=k1,s3cr3t-key", "entry 2 has no name"),
+    ("=s3cr3t-key", "entry 1 has no name"),
+    ("a=k1, b= ", '"b" is empty'),
+    ("a=k1,a=s3cr3t-key", '"a" is given twice'),
+    ("a=s3cr3t-key,b=s3cr3t-key", '"a" and "b" are the same key'),
+])
+def test_bad_api_keys_in_the_environment_never_show_a_key(env, want):
+    from octopus_live.domain.models.models import parse_api_keys_env
+    with pytest.raises(ValueError) as ex:
+        parse_api_keys_env(env)
+    msg = str(ex.value)
+    assert msg.startswith("OCTOPUS_API_KEYS: ") and want in msg, msg
+    assert "s3cr3t" not in msg and "k1" not in msg, msg
+
+
+def test_the_api_keys_variable_is_read_as_name_key_pairs():
+    from octopus_live.domain.models.models import parse_api_keys_env
+    assert parse_api_keys_env(" a = k1, b=s3cr3t==,, ") == {"a": "k1", "b": "s3cr3t=="}
+    assert parse_api_keys_env(None) == {} and parse_api_keys_env("  ") == {}

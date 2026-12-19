@@ -112,14 +112,30 @@ public final class Caller {
     }
 
     /**
+     * The environment variable an API key middleware reads its keys from when
+     * its config gives none: {@code name=key} pairs, separated by commas.
+     */
+    public static final String API_KEYS_ENV = "OCTOPUS_API_KEYS";
+
+    /**
      * An API key middleware's keys: {@code api_keys} wins over
      * {@code valid_keys}; each may be a list or a map from a name to a key.
+     * With neither, the keys come from {@code OCTOPUS_API_KEYS}, as
+     * {@code jwt_secret} falls back to {@code OCTOPUS_JWT_SECRET}.
      * Refused: a map with an empty name or key, a key that isn't a string,
      * and one key under two names.
      */
     public static ApiKeys parseApiKeys(Map<String, Object> config) {
+        return parseApiKeys(config, System.getenv(API_KEYS_ENV));
+    }
+
+    /** {@link #parseApiKeys(Map)}, with {@code env} as the value of {@code OCTOPUS_API_KEYS}. */
+    public static ApiKeys parseApiKeys(Map<String, Object> config, String env) {
         Map<String, Object> cfg = config != null ? config : Map.of();
         Object value = cfg.get("api_keys") != null ? cfg.get("api_keys") : cfg.get("valid_keys");
+        if (value == null) {
+            return new ApiKeys(new ArrayList<>(), parseApiKeysEnv(env));
+        }
         List<String> listed = new ArrayList<>();
         Map<String, String> named = new LinkedHashMap<>();
         if (value instanceof List<?> list) {
@@ -151,6 +167,44 @@ public final class Caller {
             listed.add(String.valueOf(value));
         }
         return new ApiKeys(listed, named);
+    }
+
+    /**
+     * The keys in {@code OCTOPUS_API_KEYS}: {@code name=key} pairs separated
+     * by commas, in their order. Spaces around a name or key are dropped, and
+     * so are empty entries; a key may hold {@code =} but not {@code ,}.
+     * Refused: an entry without a name, an empty key, a name used twice and
+     * one key under two names. A message never shows a key.
+     */
+    public static Map<String, String> parseApiKeysEnv(String value) {
+        Map<String, String> named = new LinkedHashMap<>();
+        if (value == null) return named;
+        int i = 0;
+        for (String raw : value.split(",", -1)) {
+            String entry = raw.trim();
+            if (entry.isEmpty()) continue;
+            i++;
+            int eq = entry.indexOf('=');
+            String name = eq < 0 ? "" : entry.substring(0, eq).trim();
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException(API_KEYS_ENV + ": entry " + i + " has no name; write name=key");
+            }
+            String key = entry.substring(eq + 1).trim();
+            if (key.isEmpty()) {
+                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is empty");
+            }
+            if (named.containsKey(name)) {
+                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is given twice");
+            }
+            for (Map.Entry<String, String> e : named.entrySet()) {
+                if (e.getValue().equals(key)) {
+                    throw new IllegalArgumentException(API_KEYS_ENV + ": API keys \"" + e.getKey() + "\" and \"" + name
+                        + "\" are the same key; give each caller its own");
+                }
+            }
+            named.put(name, key);
+        }
+        return named;
     }
 
     /** The header an API key middleware entry reads (config: first, as the pipeline reads it). */

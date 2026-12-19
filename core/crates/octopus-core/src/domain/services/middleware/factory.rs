@@ -376,13 +376,23 @@ pub fn build_auth_check(
 /// name as `(name, key)`.
 pub type ApiKeys = (Vec<String>, Vec<(String, String)>);
 
+/// The environment variable an API key middleware reads its keys from when
+/// its config gives none: `name=key` pairs, separated by commas.
+pub const API_KEYS_ENV: &str = "OCTOPUS_API_KEYS";
+
 /// An API key middleware's keys: `(listed, named)`. `api_keys` wins over
 /// `valid_keys`; each may be a list or a map from a name to a key (D30).
-/// Refused: a map with an empty name or key, a key that isn't a string,
-/// and one key under two names.
+/// With neither, the keys come from `OCTOPUS_API_KEYS`, as `jwt_secret`
+/// falls back to `OCTOPUS_JWT_SECRET`. Refused: a map with an empty name or
+/// key, a key that isn't a string, and one key under two names.
 pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
-    let value = config.get("api_keys").or_else(|| config.get("valid_keys"));
-    match value {
+    api_keys_from(config, std::env::var(API_KEYS_ENV).ok().as_deref())
+}
+
+/// [`api_keys_from_config`], with `env` as the value of `OCTOPUS_API_KEYS`.
+pub fn api_keys_from(config: &ValueMap, env: Option<&str>) -> Result<ApiKeys, String> {
+    let given = |key: &str| config.get(key).filter(|v| !matches!(v, Value::Null));
+    match given("api_keys").or_else(|| given("valid_keys")) {
         Some(Value::Array(items)) => Ok((
             items
                 .iter()
@@ -413,8 +423,43 @@ pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
             }
             Ok((Vec::new(), named))
         }
-        _ => Ok((Vec::new(), Vec::new())),
+        Some(_) => Ok((Vec::new(), Vec::new())),
+        None => Ok((Vec::new(), parse_api_keys_env(env.unwrap_or(""))?)),
     }
+}
+
+/// The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas, as
+/// `(name, key)`. Spaces around a name or key are dropped, and so are empty
+/// entries; a key may hold `=` but not `,`. Refused: an entry without a
+/// name, an empty key, a name used twice and one key under two names. A
+/// message never shows a key.
+pub fn parse_api_keys_env(value: &str) -> Result<Vec<(String, String)>, String> {
+    let mut named: Vec<(String, String)> = Vec::new();
+    let entries = value.split(',').map(str::trim).filter(|e| !e.is_empty());
+    for (i, entry) in entries.enumerate() {
+        let err = |msg: &str| format!("{}: entry {} {}", API_KEYS_ENV, i + 1, msg);
+        let (name, key) = match entry.split_once('=') {
+            Some((n, k)) if !n.trim().is_empty() => (n.trim(), k.trim()),
+            _ => return Err(err("has no name; write name=key")),
+        };
+        if key.is_empty() {
+            return Err(format!("{}: API key {:?} is empty", API_KEYS_ENV, name));
+        }
+        if named.iter().any(|(n, _)| n == name) {
+            return Err(format!(
+                "{}: API key {:?} is given twice",
+                API_KEYS_ENV, name
+            ));
+        }
+        if let Some((other, _)) = named.iter().find(|(_, k)| k == key) {
+            return Err(format!(
+                "{}: API keys {:?} and {:?} are the same key; give each caller its own",
+                API_KEYS_ENV, other, name
+            ));
+        }
+        named.push((name.to_string(), key.to_string()));
+    }
+    Ok(named)
 }
 
 /// The load checks on a blueprint's middleware (D30): API keys by name and

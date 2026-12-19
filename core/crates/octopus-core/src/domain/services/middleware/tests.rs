@@ -683,6 +683,63 @@ fn a_listed_api_key_is_known_by_its_fingerprint() {
 }
 
 #[test]
+fn api_keys_come_from_the_environment_when_the_config_gives_none() {
+    let cfg = |yaml: &str| mw_cfg(yaml).config;
+    let env = Some(" checkout-web = k-7f3a9c, partner=a1b2==,, ");
+    let none = cfg("name: ApiKeyAuthMiddleware\n");
+    let (listed, named) = api_keys_from(&none, env).unwrap();
+    assert!(listed.is_empty());
+    assert_eq!(
+        named,
+        vec![
+            ("checkout-web".to_string(), "k-7f3a9c".to_string()),
+            ("partner".to_string(), "a1b2==".to_string()),
+        ]
+    );
+    // Keys in the blueprint win, even an empty list; null counts as none.
+    for yaml in [
+        "name: ApiKeyAuthMiddleware\nconfig: {api_keys: [k1]}\n",
+        "name: ApiKeyAuthMiddleware\nconfig: {valid_keys: {a: k1}}\n",
+        "name: ApiKeyAuthMiddleware\nconfig: {api_keys: []}\n",
+    ] {
+        let (listed, named) = api_keys_from(&cfg(yaml), env).unwrap();
+        assert!(listed.len() + named.len() <= 1, "{}", yaml);
+        assert!(named.iter().all(|(n, _)| n == "a"), "{}", yaml);
+    }
+    let null = cfg("name: ApiKeyAuthMiddleware\nconfig: {api_keys: null}\n");
+    assert_eq!(api_keys_from(&null, env).unwrap().1.len(), 2);
+    // Unset or blank: no keys, as before.
+    assert_eq!(
+        api_keys_from(&none, None).unwrap(),
+        (Vec::new(), Vec::new())
+    );
+    assert_eq!(
+        api_keys_from(&none, Some("  ")).unwrap(),
+        (Vec::new(), Vec::new())
+    );
+}
+
+#[test]
+fn bad_api_keys_in_the_environment_are_refused_without_showing_a_key() {
+    let none = mw_cfg("name: ApiKeyAuthMiddleware\n").config;
+    for (env, want) in [
+        ("a=k1,s3cr3t-key", "entry 2 has no name"),
+        ("=s3cr3t-key", "entry 1 has no name"),
+        ("a=k1, b= ", "\"b\" is empty"),
+        ("a=k1,a=s3cr3t-key", "\"a\" is given twice"),
+        (
+            "a=s3cr3t-key,b=s3cr3t-key",
+            "\"a\" and \"b\" are the same key",
+        ),
+    ] {
+        let msg = api_keys_from(&none, Some(env)).unwrap_err();
+        assert!(msg.starts_with("OCTOPUS_API_KEYS: "), "{}", msg);
+        assert!(msg.contains(want), "{} -> {}", env, msg);
+        assert!(!msg.contains("s3cr3t") && !msg.contains("k1"), "{}", msg);
+    }
+}
+
+#[test]
 fn named_api_keys_are_checked() {
     let keys = |yaml: &str| api_keys_from_config(&mw_cfg(yaml).config);
     assert!(keys("name: ApiKeyAuthMiddleware\nconfig: {api_keys: {a: k1, b: k2}}\n").is_ok());
