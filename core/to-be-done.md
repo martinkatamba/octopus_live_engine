@@ -2269,17 +2269,18 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.5.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Publish Java `octopus-live-wire` 6.0.0 (D30; prepared in the D30
-      release above). Held back on 2026-12-19 by Maven Central's publish
-      limits, so Central still has 5.0.0. Until it's published,
-      `java/README.md` says 6.0.0 isn't on Central yet and points to
-      5.0.0.
-      By hand, on `main`: run `java` with `publish`, approve the `maven`
-      deployment, then press *Publish* at central.sonatype.com. Once
-      Central serves 6.0.0, remove the README note.
+- [ ] Publish Java `octopus-live-wire` (D30's 6.0.0, now D31's 7.0.0).
+      6.0.0 was held back on 2026-12-19 by Maven Central's publish limits,
+      so Central still has 5.0.0. The D31 release takes Java to 7.0.0,
+      which carries D30 and D31; 6.0.0 may stay unpublished. Until 7.0.0
+      is on Central, `java/README.md` says neither is and points to 5.0.0.
+      By hand, on `main` after the D31 release merges: run `java` with
+      `publish`, approve the `maven` deployment, then press *Publish* at
+      central.sonatype.com. Once Central serves 7.0.0, remove the README
+      note.
 - [x] After D30: read named API keys from the environment (such as
       `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
-      (D30's answer 6). Prepared 2026-12-19; not released yet.
+      (D30's answer 6). Prepared 2026-12-19; released with D31's release.
       - An API key middleware with neither `api_keys` nor `valid_keys`
         reads `OCTOPUS_API_KEYS` when the blueprint loads: `name=key`
         pairs, separated by commas; spaces around a name or key dropped,
@@ -2308,16 +2309,16 @@ through the Python SDK.
         the core's `getenv`.
       - Docs: `blueprint-reference.md` (the middleware row, "Keep the keys
         out of the blueprint", the load refusal row) and the root README.
-      - An addition, so a minor in each SDK; the "Upgrading to" notes come
-        with the release.
-- [ ] After D30: roles for named keys
+      - An addition, so a minor in each SDK; it ships in D31's release,
+        whose majors carry its "Upgrading to" notes.
+- [x] After D30: roles for named keys
       (`partner-acme: {key: ..., roles: [partner]}`), so a caller with an
       API key can pass `RoleAuthorizationMiddleware` (D30's answer 12).
       Decided as D31 (2026-12-19, with the proposed answers; see
       [D31 in detail](conformance/decisions.md#d31-roles-for-api-keys-and-keys-from-an-activity)),
       with keys looked up by an activity and the roles header closed to
       clients. Done when "Implement D31" below is.
-- [ ] Implement D31, in this order:
+- [x] Implement D31, in this order (done 2026-12-19, #153, #154, #155):
   - [x] The core (prepared 2026-12-19): the roles header only where nobody
         authenticated and `roles_header` is set (answer 1); roles on named
         keys (`{key, roles}` in a map, `name=key:role1|role2` in
@@ -2408,9 +2409,57 @@ through the Python SDK.
         header tests in `role_middleware_test.go` and
         `BlueprintRulesTest` now name the header, and the env tests
         no longer refuse `a=key:role`.
-  - [ ] The visualizer's approve call, which sends `X-User-Roles`
-        (answer 1).
-  - [ ] The public docs and `blueprint-reference.md`, with the releases
+  - [x] The visualizer's approve call, which sends `X-User-Roles`
+        (answer 1). No code change: it posts to `/signal/{job}`, which
+        matters only for `await_signal` steps, refused at load until D24.
+        The header counts where the blueprint names `roles_header`, and a
+        reviewer's token carries its own roles; `blueprint-reference.md`'s
+        "Roles" says so.
+  - [x] The public docs and `blueprint-reference.md`, with the releases
         (correcting "a caller with an API key has none"). A major in each
         SDK (Go stays v1): each "Upgrading to" says the roles header no
         longer counts without `roles_header`, and how to keep a gateway's.
+        Prepared 2026-12-19 in the D31 release, below.
+- [ ] Publish the D31 release (prepared 2026-12-19). Majors, as for D30:
+      the roles header no longer counts without `roles_header`, and new
+      load refusals.
+      - `octopus-live-core` and `octopus-live-ffi` 0.8.0, and the Python
+        binding `octopus-core` 0.8.0: D31 (roles on keys, `OCTOPUS_API_KEYS`
+        with roles, the lookup activity and `cache_seconds`, the roles
+        header rule, `roles` in the audit and `_injected_roles`). The C
+        contract stays version 1: `octopus_call_route` reads an optional
+        `roles`. For the core crate's own users, the API key parser returns
+        an `ApiKeys` struct, and `RouteRequest` gains `roles`.
+      - Rust SDK `octopus_live_engine` 5.0.0, on core 0.8.0.
+      - Python `octopus-live-wire` 7.0.0, pinning `octopus-core==0.8.0`.
+      - .NET `OctopusLiveWire` 6.0.0, carrying core 0.8.0's library.
+      - Java `octopus-live-wire` 7.0.0 (pom, README, example poms, root
+        README); see "Publish Java `octopus-live-wire`" above.
+      - Go `go/v1.6.0`. Not v2: a Go major means a new module path.
+      Each README's "Upgrading to" section says what can break and what's
+      new; `blueprint-reference.md` has "Roles". Lockfiles change only in
+      their version lines; `python/uv.lock` is relocked on `octopus-core`
+      0.8.0 once it's on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.8.0, then `pypi-wire` uploads
+         `octopus-live-wire` 7.0.0. Then relock `python/uv.lock`
+         (`uv lock --upgrade-package octopus-core` in `python/`) in a
+         follow-up PR.
+      3. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
+      4. Maven: run `java` on `main` with `publish`, approve the `maven`
+         deployment, then press *Publish* at central.sonatype.com (if
+         Central's limits allow; otherwise the Java item above stays open).
+      5. Go:
+         ```sh
+         git fetch origin && git tag go/v1.6.0 origin/main && git push origin go/v1.6.0
+         GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
+         ```
+         If the proxy times out, retry after a few minutes.

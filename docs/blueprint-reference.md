@@ -34,6 +34,7 @@ older blueprints; write the main name.
 - [Middlewares](#middlewares)
   - [Built-in middlewares](#built-in-middlewares)
   - [Who called, and how](#who-called-and-how)
+  - [Roles](#roles)
 - [Masking](#masking)
 - [Persistence](#persistence)
 - [Refused keys](#refused-keys)
@@ -803,14 +804,14 @@ blueprints name differently once.
 | Name (aliases) | Settings (default) |
 |---|---|
 | `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. Records the caller: `auth: jwt`, `user_id` (the `user_id` claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`). `allow_anonymous` (false): let a request without a token on. |
-| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key. With neither, the keys in the `OCTOPUS_API_KEYS` environment variable, `name=key` pairs separated by commas. With no keys at all, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key` and `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list). `allow_anonymous` (false): let a request without a key on. |
-| `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the token's `roles` or `role` claim, or else from the `roles_header` header (`X-User-Roles`, comma-separated). |
+| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key or to `{key, roles}`. With neither, the keys in the `OCTOPUS_API_KEYS` environment variable, `name=key` or `name=key:role1\|role2` pairs separated by commas. `activity`: an activity that looks up a key no other key matches; `cache_seconds` (0): how long a caller it found is remembered. With no keys and no activity, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key`, `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list), and `roles`. `allow_anonymous` (false): let a request without a key on. See [Roles](#roles). |
+| `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the auth middleware that accepted the caller: a token's `roles` or `role` claim, or an API key's roles. `roles_header`: a header (comma-separated) that gives the roles of a request nobody authenticated, for a gateway that sets it; without it, no header counts. See [Roles](#roles). |
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
 | `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
 | `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). |
 | `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`). |
 | `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
-| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets the fields `fields` lists, or by default `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and `user_id`; see [Who called, and how](#who-called-and-how). In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
+| `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets the fields `fields` lists (which may add `client_ip` and `roles`), or by default `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and `user_id`; see [Who called, and how](#who-called-and-how). In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
 
 ### Who called, and how
 
@@ -824,6 +825,7 @@ release with it: Python 6.0.0, .NET 5.0.0, Rust 4.0.0, Java 6.0.0 and
 | `auth` | How the caller authenticated: `jwt`, `api_key`, or what a middleware registered in code records. Null when nobody did. |
 | `client_id` | The application that called: an API key's name, or a token's `client_id` claim (else `azp`). |
 | `user_id` | The person who called: a token's `user_id` claim (else `sub`). An API key never sets it. |
+| `roles` | The caller's roles: a token's `roles` claim (else `role`), or an API key's (decision D31). See [Roles](#roles). |
 
 **Name your API keys**, so the audit says which caller it was:
 
@@ -849,11 +851,14 @@ blueprint loads, as `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`:
 export OCTOPUS_API_KEYS="checkout-web=k-7f3a9c, partner-acme=k-91be42"
 ```
 
-Each entry is `name=key`, and the name is the caller's `client_id`, as in
-the map above. Spaces around a name or key don't count, and a key may hold
-`=` but not `,`, `:` or `|` (`:` and `|` are kept for giving a key roles). Keys in the blueprint win: with `api_keys` or
+Each entry is `name=key`, or `name=key:role1|role2` to give the caller
+[roles](#roles), and the name is the caller's `client_id`, as in the map
+above. Spaces around a name, key or role don't count, and a key may hold
+`=` but not `,`, `:` or `|`. Keys in the blueprint win: with `api_keys` or
 `valid_keys` given, even as an empty list, the variable isn't read. Every
-API key middleware without keys of its own reads the same variable.
+API key middleware without keys of its own reads the same variable. From
+core 0.8.0 and every SDK's release with it: Python 7.0.0, .NET 6.0.0, Rust
+5.0.0, Java 7.0.0 and `go/v1.6.0`.
 
 **`fields`** on the audit says what its activity gets, and nothing else:
 
@@ -874,7 +879,7 @@ API key middleware without keys of its own reads the same variable.
 ```
 
 A field is a name (`job_id`, `route`, `method`, `status_code`,
-`duration_ms`, `client_ip`, `auth`, `client_id` or `user_id`), or
+`duration_ms`, `client_ip`, `auth`, `client_id`, `user_id` or `roles`), or
 `claim:<name>`, `header:<name>` (matched case-insensitively) or
 `query:<name>`. It arrives under the part after its prefix
 (`claim:tenant_id` as `tenant_id`), and is null when the request has no
@@ -884,8 +889,8 @@ request ran. Without `fields` the activity gets the default set: `job_id`,
 `user_id`. Job data can't be listed: a step that needs the order belongs in
 the workflow.
 
-**Activities** get the caller as `_injected_auth` and `_injected_client_id`,
-like other injected values, and never under the bare names, so a
+**Activities** get the caller as `_injected_auth`, `_injected_client_id`
+and `_injected_roles` (from the D31 release), like other injected values, and never under the bare names, so a
 `client_id` the request sends is left alone. `/execute` and `?raw=1` never
 show them.
 
@@ -931,8 +936,9 @@ middlewares:
   credential through on its paths. Where every auth middleware covering a
   path allows it, nothing is required there, and the audit shows
   `auth: null`.
-- `RoleAuthorizationMiddleware` reads roles from the token, so a caller with
-  an API key has none.
+- `RoleAuthorizationMiddleware` reads the roles of whichever auth
+  middleware accepted the caller: the token's, or the API key's
+  ([Roles](#roles)).
 
 **A middleware registered in code** counts as auth when it's registered as
 auth, with what a caller sends it (for the 401's message). It records the
@@ -947,11 +953,106 @@ request without its credential on:
 | Go | `engine.RegisterCustomAuthMiddleware("SessionAuth", "a session cookie", factory)` | `c.Set("auth", "session")` |
 | Java | `engine.addAuthMiddleware(new SessionAuth(), "a session cookie")` | `ctx.setAuth("session")` |
 
+It records the caller's roles, for the role check, under `roles`: a list of
+names (`request.state.roles`, `context.Items["roles"]`, `c.set("roles",
+...)`, `c.Set("roles", []string{...})` or `ctx.setRoles(...)`).
+
 **Upgrading.** The audit no longer sends `customer_tier`: list
 `claim:customer_tier` in `fields` to get it back. Java's audit no longer
 sends `auth_claims`, `response_data`, `workflow_name` or `status`. The
 Python engine's (without the core) no longer sends a `timestamp`, nor
 `client_ip` unless `fields` lists it.
+
+### Roles
+
+`RoleAuthorizationMiddleware` lets a caller through when it has one of
+`required_roles` (decision D31). From core 0.8.0 and every SDK's release
+with it: Python 7.0.0, .NET 6.0.0, Rust 5.0.0, Java 7.0.0 and `go/v1.6.0`.
+
+**Where roles come from.** The auth middleware that accepted the caller
+records its roles: a token's `roles` claim (else `role`), or the roles of
+its API key. A caller someone authenticated has those roles and no others.
+
+**Give an API key roles** in the map form, or in `OCTOPUS_API_KEYS`:
+
+```yaml
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    config:
+      api_keys:
+        back-office: {key: "k-2c71d0", roles: [admin, ops]}
+        checkout-web: "k-7f3a9c"   # no roles
+  - name: RoleAuthorizationMiddleware
+    includes: [/api/v1/admin/*]
+    config:
+      required_roles: [admin]
+```
+
+```sh
+export OCTOPUS_API_KEYS="back-office=k-2c71d0:admin|ops, checkout-web=k-7f3a9c"
+```
+
+A role is a name without `,`, `:` or `|`. Roles match exactly.
+
+**Look keys up in an activity** when they live in your own database. Name
+the activity on the middleware entry, as an audit does:
+
+```yaml
+  - name: ApiKeyAuthMiddleware
+    activity: VerifyApiKey
+    config:
+      header_name: X-API-Key
+      cache_seconds: 60            # remember a found caller for a minute
+```
+
+- The middleware checks the keys in the blueprint (or `OCTOPUS_API_KEYS`)
+  first, and asks the activity only about a key none of them matches.
+- The activity gets `key_sha256` (the key's SHA-256 in lowercase hex),
+  `header`, `route` and `method`, never the key itself: store hashes, and
+  look the hash up.
+- It answers `{client_id, roles}` for a known key, and nothing (or
+  `{client_id: null}`) for an unknown one, which gets 401
+  `InvalidApiKeyException`. It never sets `user_id`.
+- If it fails, isn't registered, or answers without a `client_id`, the
+  request gets 503 `ApiKeyLookupFailed` ("The API key couldn't be checked;
+  try again later"), so clients retry and an outage doesn't pass for a wrong
+  key. A missing activity is logged once. Its own error can be mapped by the
+  middleware's `exceptions`, as a step's are (503 without a `code`):
+
+  ```yaml
+    - name: ApiKeyAuthMiddleware
+      activity: VerifyApiKey
+      exceptions:
+        - exception: KeyExpired
+          code: 401
+          message: This key has expired; ask for a new one
+  ```
+
+- `cache_seconds` (0, no cache) remembers callers the activity found, at
+  most 10 000, dropping the oldest. Unknown keys are never cached; rate
+  limiting is what stops a client trying wrong keys.
+- The call is never a job, a trace or a log line.
+
+**The roles header** (`roles_header`, say `X-User-Roles`) counts only for a
+request nobody authenticated, and only when the blueprint names it. Name it
+behind a gateway that sets the header and strips the client's:
+
+```yaml
+  - name: RoleAuthorizationMiddleware
+    config:
+      required_roles: [admin]
+      roles_header: X-User-Roles   # trusted: a gateway sets it
+```
+
+Up to the releases before D31's, every engine read `X-User-Roles` whenever
+no token was verified, so a client, or a caller with an API key, could claim
+any role by sending it. The visualizer sends `X-User-Roles` when a reviewer
+approves a human step: that counts where the blueprint names `roles_header`,
+or send the reviewer's token instead.
+
+**The audit and activities.** `roles` is an audit field to list in `fields`
+(it isn't in the default set), and activities get the roles as
+`_injected_roles`.
 
 ## Masking
 
@@ -1049,7 +1150,9 @@ ignored:
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
 | An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
-| For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `:` or `|`, a name given twice, or one key under two names (the message never shows a key) | `name=key` pairs, separated by commas: a name and its own key for each caller. |
+| For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `\|`, an empty role, a role holding `:`, a name given twice, or one key under two names (the message never shows a key) | `name=key` or `name=key:role1\|role2` pairs, separated by commas: a name and its own key for each caller. |
+| An API key's roles that aren't a list of names, an empty role, or a role holding `,`, `:` or `\|`; an `api_keys` entry with a field other than `key` and `roles` | `{key: "...", roles: [admin, ops]}`. |
+| `cache_seconds` on an API key middleware that isn't a whole number, 0 or more | A whole number of seconds; 0 for no cache. |
 | An audit field that is unknown, arrives under the same name as another, or names a credential header (`Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own headers) | A name from the list, `claim:`, `header:` or `query:`; each arriving once. An audit never records a credential. |
 
 The last three (decision D29) are refused from core 0.6.0 and every SDK's
@@ -1062,9 +1165,12 @@ core 0.7.0 and every SDK's release with it: Python 6.0.0, .NET 5.0.0,
 Rust 4.0.0, Java 6.0.0 and `go/v1.5.0`. Before that `auth` and `fields`
 were ignored, and API keys could only be given as a list.
 
-`OCTOPUS_API_KEYS` is read, and checked, from the release after D30's (not
-released yet). Before that an API key middleware without keys refused every
-request, whatever the environment held.
+`OCTOPUS_API_KEYS` is read, and checked, and API keys' roles and
+`cache_seconds` are checked (decision D31), from core 0.8.0 and every SDK's
+release with it: Python 7.0.0, .NET 6.0.0, Rust 5.0.0, Java 7.0.0 and
+`go/v1.6.0`. Before that an API key middleware without keys refused every
+request, whatever the environment held, and an `api_keys` map's values had
+to be keys.
 
 The Python SDK refuses `allowed_initiator_roles` (and its alias
 `allowed_roles`) from `octopus-live-wire` 2.0.0. Before that it accepted the
@@ -1101,6 +1207,11 @@ with these differences:
 - `BearerAuthAndClaimsMiddleware` honours `includes` and `token_header` from
   `go/v1.5.0`; up to `go/v1.4.0` it checked every path not excluded, in the
   `Authorization` header.
+- `RoleAuthorizationMiddleware` reads the roles header only when the
+  blueprint names `roles_header` and nobody authenticated, from `go/v1.6.0`
+  (D31), as the other SDKs do from their D31 releases. Go keeps to v1, so
+  this comes in a minor release: up to `go/v1.5.0` it read `X-User-Roles`
+  whenever there were no verified claims.
 
 **Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
 2.2.0 failed 11), but reads fewer keys. It ignores:
@@ -1118,6 +1229,9 @@ Also:
   that has steps from 4.0.0 (D18); up to 3.0.0 it drew the top-level steps.
 - A compensation's output is merged into the job data from 4.0.0 (D4), with
   `compensation_mode: sync`. Up to 3.0.0 it was dropped.
+- An `exceptions` entry's `code` and `message` aren't applied to an error a
+  middleware refuses a request with directly (its activity runs); the API
+  key middleware's lookup activity is the exception, from 7.0.0 (D31).
 - `RedisCacheMiddleware` reads the query string from 6.0.0, so its `query`
   and `query:<name>` key strategies and `?no_cache` work. Up to 5.0.0 a
   request's query parameters never reached the middlewares.

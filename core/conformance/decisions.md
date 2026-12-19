@@ -63,7 +63,8 @@ D29 is in every engine from the D29 release (core 0.6.0, Python 5.0.0, .NET 4.0.
 Rust 3.0.0, Java 5.0.0, `go/v1.4.0`).
 D30 is in every engine from the D30 release (core 0.7.0, Python 6.0.0, .NET 5.0.0,
 Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
-D31 is decided but not yet implemented anywhere.
+D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
+Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
 
 ## D31: roles for API keys, and keys from an activity
 
@@ -217,6 +218,9 @@ major in each SDK (Go stays v1), and its upgrade notes say how to keep a
 gateway's header (`roles_header`).
 `blueprint-reference.md`'s "a caller with an API key has none" is
 corrected with it.
+That release is core 0.8.0, Python 7.0.0, .NET 6.0.0, Rust 5.0.0, Java 7.0.0
+and `go/v1.6.0`. Java skips 6.0.0 on Maven Central if 6.0.0 is still
+unpublished then; 7.0.0 carries D30 and D31.
 
 ## D30: who called, and how
 

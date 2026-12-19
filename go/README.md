@@ -15,6 +15,59 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.6.0
+
+Go keeps to v1, so this change comes in a minor release. What can break
+(decision D31):
+
+- **The roles header no longer counts unless the blueprint names it.**
+  `RoleAuthorizationMiddleware` used to read `X-User-Roles` (or its
+  `roles_header`) whenever no token was verified, so any client, or a caller
+  with an API key, could claim any role by sending it. Now the roles come
+  from the auth middleware that accepted the caller, a caller someone
+  authenticated has no others, and the header counts only for a request
+  nobody authenticated and only when the blueprint sets `roles_header`.
+  Behind a gateway that sets the header (and strips the client's), keep it
+  with `roles_header: X-User-Roles` in the middleware's `config`. To let an
+  API key caller through, give its key roles (below).
+- **Blueprints are refused when they load** for:
+  - an API key's roles that aren't a list of names, an empty role, or a role
+    holding `,`, `:` or `|`;
+  - an `api_keys` entry with a field other than `key` and `roles`;
+  - `cache_seconds` that isn't a whole number, 0 or more;
+  - for an API key middleware without keys of its own, a bad
+    `OCTOPUS_API_KEYS` (the message never shows a key).
+- **Code that builds the middlewares**: `RoleAuthorizationMiddleware` trusts
+  its `RolesHeader` only with `TrustRolesHeader` set, as the blueprint's
+  `roles_header` sets it.
+
+What's new:
+
+- **API keys can have roles**: `api_keys: {back-office: {key: "k-2c71d0",
+  roles: [admin]}}`, and the role check lets their callers through.
+- **Keys from the environment**: an API key middleware without `api_keys` or
+  `valid_keys` reads `OCTOPUS_API_KEYS`, `name=key` or
+  `name=key:role1|role2` pairs separated by commas.
+- **Keys from an activity**: `activity: VerifyApiKey` on the middleware asks
+  it about a key no other key matches. It gets the key's SHA-256
+  (`key_sha256`), `header`, `route` and `method`, never the key, and answers
+  `client_id` and `roles`, or nothing for an unknown key. `cache_seconds`
+  remembers callers it found. If it fails or isn't registered, the request
+  gets 503 `ApiKeyLookupFailed`; the middleware's `exceptions` can map its
+  own error.
+- **`roles` is an audit field** to list in `fields`, and activities get the
+  roles as `_injected_roles`.
+- **A middleware registered in code** records the caller's roles for the
+  role check: `c.Set("roles", []string{...})`.
+- **New in the API**: `models.ReadAPIKeys`, `ReadAPIKeysFrom` and
+  `ReadAPIKeysEnv` return `APIKeys` with the keys' `Roles`; `ParseAPIKeys*`
+  keep their signatures, without the roles. Also `models.CacheSeconds`,
+  `services.CallerRoles`, `ApiKeyAuthMiddleware.KeyRoles` and `SetLookup`,
+  and `NewApiKeyLookupFailed`.
+
+See the blueprint reference's
+[Roles](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#roles).
+
 ### Upgrading to v1.5.0
 
 What can break:
