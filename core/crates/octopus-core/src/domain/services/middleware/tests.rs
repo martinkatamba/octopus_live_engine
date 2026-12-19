@@ -329,10 +329,14 @@ fn built(name: &str, config: ValueMap) -> Arc<dyn Middleware> {
 }
 
 #[test]
-fn role_authorization_reads_claims_before_the_header() {
+fn role_authorization_reads_claims_then_a_header_the_blueprint_names() {
+    // D31: the header counts only when the blueprint sets `roles_header`.
     let mw = built(
         "RoleAuthorizationMiddleware",
-        crate::vmap! { "required_roles" => vec!["admin", "ops"] },
+        crate::vmap! {
+            "required_roles" => vec!["admin", "ops"],
+            "roles_header" => "X-User-Roles",
+        },
     );
     assert!(mw
         .before(
@@ -687,10 +691,10 @@ fn api_keys_come_from_the_environment_when_the_config_gives_none() {
     let cfg = |yaml: &str| mw_cfg(yaml).config;
     let env = Some(" checkout-web = k-7f3a9c, partner=a1b2==,, ");
     let none = cfg("name: ApiKeyAuthMiddleware\n");
-    let (listed, named) = api_keys_from(&none, env).unwrap();
-    assert!(listed.is_empty());
+    let keys = api_keys_from(&none, env).unwrap();
+    assert!(keys.listed.is_empty() && keys.roles.is_empty());
     assert_eq!(
-        named,
+        keys.named,
         vec![
             ("checkout-web".to_string(), "k-7f3a9c".to_string()),
             ("partner".to_string(), "a1b2==".to_string()),
@@ -702,20 +706,17 @@ fn api_keys_come_from_the_environment_when_the_config_gives_none() {
         "name: ApiKeyAuthMiddleware\nconfig: {valid_keys: {a: k1}}\n",
         "name: ApiKeyAuthMiddleware\nconfig: {api_keys: []}\n",
     ] {
-        let (listed, named) = api_keys_from(&cfg(yaml), env).unwrap();
-        assert!(listed.len() + named.len() <= 1, "{}", yaml);
-        assert!(named.iter().all(|(n, _)| n == "a"), "{}", yaml);
+        let keys = api_keys_from(&cfg(yaml), env).unwrap();
+        assert!(keys.listed.len() + keys.named.len() <= 1, "{}", yaml);
+        assert!(keys.named.iter().all(|(n, _)| n == "a"), "{}", yaml);
     }
     let null = cfg("name: ApiKeyAuthMiddleware\nconfig: {api_keys: null}\n");
-    assert_eq!(api_keys_from(&null, env).unwrap().1.len(), 2);
+    assert_eq!(api_keys_from(&null, env).unwrap().named.len(), 2);
     // Unset or blank: no keys, as before.
-    assert_eq!(
-        api_keys_from(&none, None).unwrap(),
-        (Vec::new(), Vec::new())
-    );
+    assert_eq!(api_keys_from(&none, None).unwrap(), ApiKeys::default());
     assert_eq!(
         api_keys_from(&none, Some("  ")).unwrap(),
-        (Vec::new(), Vec::new())
+        ApiKeys::default()
     );
 }
 
@@ -726,8 +727,10 @@ fn bad_api_keys_in_the_environment_are_refused_without_showing_a_key() {
         ("a=k1,s3cr3t-key", "entry 2 has no name"),
         ("=s3cr3t-key", "entry 1 has no name"),
         ("a=k1, b= ", "\"b\" is empty"),
-        ("a=s3cr3t:partner", "\"a\" holds ':' or '|'"),
         ("a=s3cr3t|key", "\"a\" holds ':' or '|'"),
+        ("a=s3cr3t:", "\"a\" has an empty role"),
+        ("a=s3cr3t:x||y", "\"a\" has an empty role"),
+        ("a=s3cr3t:x:y", "\"a\" has a role holding"),
         ("a=k1,a=s3cr3t-key", "\"a\" is given twice"),
         (
             "a=s3cr3t-key,b=s3cr3t-key",
@@ -739,6 +742,334 @@ fn bad_api_keys_in_the_environment_are_refused_without_showing_a_key() {
         assert!(msg.contains(want), "{} -> {}", env, msg);
         assert!(!msg.contains("s3cr3t") && !msg.contains("k1"), "{}", msg);
     }
+}
+
+#[test]
+fn named_keys_carry_roles_in_the_blueprint_and_the_environment() {
+    // D31: `{key, roles}` in a map, `name=key:role1|role2` in the variable.
+    let keys = api_keys_from(
+        &mw_cfg(
+            "name: ApiKeyAuthMiddleware\nconfig:\n  api_keys:\n    back-office: {key: k-2c71d0, roles: [admin, \" ops \"]}\n    checkout-web: k-7f3a9c\n",
+        )
+        .config,
+        None,
+    )
+    .unwrap();
+    assert_eq!(keys.named.len(), 2);
+    assert_eq!(
+        keys.roles,
+        BTreeMap::from([(
+            "back-office".to_string(),
+            vec!["admin".to_string(), "ops".to_string()]
+        )])
+    );
+    let env = api_keys_from(
+        &mw_cfg("name: ApiKeyAuthMiddleware\n").config,
+        Some(
+            "back-office=k-2c71d0:admin, partner-acme = k-91be42 : partner | billing, web=k-7f3a9c",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        env.named,
+        vec![
+            ("back-office".to_string(), "k-2c71d0".to_string()),
+            ("partner-acme".to_string(), "k-91be42".to_string()),
+            ("web".to_string(), "k-7f3a9c".to_string()),
+        ]
+    );
+    assert_eq!(env.roles["partner-acme"], vec!["partner", "billing"]);
+    assert!(!env.roles.contains_key("web"));
+
+    let bad = |config: &str| {
+        api_keys_from(
+            &mw_cfg(&format!(
+                "name: ApiKeyAuthMiddleware\nconfig:\n  api_keys:\n    a: {}\n",
+                config
+            ))
+            .config,
+            None,
+        )
+        .unwrap_err()
+    };
+    for (config, want) in [
+        ("{key: s3cr3t, roles: admin}", "must be a list of names"),
+        ("{key: s3cr3t, roles: [1]}", "must be a list of names"),
+        ("{key: s3cr3t, roles: [\"\"]}", "has an empty role"),
+        ("{key: s3cr3t, roles: [\"a:b\"]}", "has a role holding"),
+        ("{key: s3cr3t, role: admin}", "give only key and roles"),
+        ("{roles: [admin]}", "\"a\" is empty"),
+        ("{key: 12}", "must be a string"),
+    ] {
+        let msg = bad(config);
+        assert!(msg.contains(want), "{} -> {}", config, msg);
+        assert!(!msg.contains("s3cr3t"), "{}", msg);
+    }
+}
+
+fn api_key_mw(
+    config: ValueMap,
+    activity: &str,
+    executor: Option<Arc<dyn IActivityExecutor>>,
+) -> Arc<dyn Middleware> {
+    let cfg = crate::domain::models::MiddlewareConfig {
+        name: "ApiKeyAuthMiddleware".to_string(),
+        activity: activity.to_string(),
+        config,
+        ..Default::default()
+    };
+    build_middleware(&cfg, executor, None).expect("a built-in")
+}
+
+fn roles_of(d: &Decision) -> Vec<String> {
+    match d.context.get("roles") {
+        Some(Value::Array(items)) => items.iter().map(|v| v.to_display_string()).collect(),
+        other => panic!("no roles: {:?}", other),
+    }
+}
+
+#[test]
+fn every_auth_middleware_records_the_callers_roles() {
+    let mw = build_middleware(
+        &mw_cfg("name: ApiKeyAuthMiddleware\nconfig:\n  api_keys:\n    back-office: {key: k-2c71d0, roles: [admin]}\n    web: k-7f3a9c\n  valid_keys: []\n"),
+        None,
+        None,
+    )
+    .unwrap();
+    let ok = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-2c71d0").meta());
+    assert_eq!(roles_of(&ok), vec!["admin"]);
+    let ok = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-7f3a9c").meta());
+    assert!(roles_of(&ok).is_empty());
+
+    let bearer = build_middleware(
+        &mw_cfg("name: BearerAuthAndClaimsMiddleware\nconfig: {jwt_secret: s}\n"),
+        None,
+        None,
+    )
+    .unwrap();
+    for (claims, want) in [
+        (r#"{"sub":"u","roles":["a","b"]}"#, vec!["a", "b"]),
+        (r#"{"sub":"u","role":"a"}"#, vec!["a"]),
+        (r#"{"sub":"u"}"#, vec![]),
+    ] {
+        let tok = jwt("s", claims);
+        let d = bearer.before(
+            &Req::new("GET", "/a")
+                .header("Authorization", &format!("Bearer {}", tok))
+                .meta(),
+        );
+        assert_eq!(roles_of(&d), want, "{}", claims);
+    }
+}
+
+#[test]
+fn the_role_check_trusts_the_roles_header_only_when_the_blueprint_names_it() {
+    let guarded = |config: ValueMap| built("RoleAuthorizationMiddleware", config);
+    let roles = crate::vmap! { "required_roles" => vec!["admin"] };
+    let mut with_header = roles.clone();
+    with_header.insert("roles_header".into(), Value::from("X-User-Roles"));
+
+    // Nobody authenticated: the header counts only with `roles_header`.
+    let anonymous = Req::new("GET", "/x").header("X-User-Roles", "admin");
+    assert_eq!(
+        status(&guarded(roles.clone()).before(&anonymous.meta())),
+        Some(403)
+    );
+    assert!(guarded(with_header.clone())
+        .before(&anonymous.meta())
+        .is_next());
+
+    // An API key caller without roles: the header never counts (the D31 bypass).
+    let mut key_caller = Req::new("GET", "/x").header("X-User-Roles", "admin");
+    key_caller
+        .context
+        .insert("auth".into(), Value::from("api_key"));
+    key_caller
+        .context
+        .insert("roles".into(), Value::Array(vec![]));
+    assert_eq!(
+        status(&guarded(roles.clone()).before(&key_caller.meta())),
+        Some(403)
+    );
+    assert_eq!(
+        status(&guarded(with_header.clone()).before(&key_caller.meta())),
+        Some(403)
+    );
+
+    // Even if an older host carries no roles: someone authenticated.
+    let mut bare = Req::new("GET", "/x").header("X-User-Roles", "admin");
+    bare.context.insert("auth".into(), Value::from("api_key"));
+    assert_eq!(
+        status(&guarded(with_header.clone()).before(&bare.meta())),
+        Some(403)
+    );
+
+    // The key's own roles pass.
+    let mut admin = Req::new("GET", "/x");
+    admin.context.insert("auth".into(), Value::from("api_key"));
+    admin
+        .context
+        .insert("roles".into(), Value::Array(vec![Value::from("admin")]));
+    assert!(guarded(roles).before(&admin.meta()).is_next());
+}
+
+/// A lookup activity that knows one key, counting its calls and keeping
+/// what it got.
+fn lookup_executor(
+    answer: fn(&ValueMap) -> Result<ValueMap, String>,
+) -> (Arc<CallableActivityExecutor>, Arc<Mutex<Vec<ValueMap>>>) {
+    let executor = CallableActivityExecutor::new();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    executor.register_activity(
+        "VerifyApiKey",
+        Arc::new(move |input: &ValueMap| {
+            seen.lock().unwrap().push(input.clone());
+            answer(input)
+        }),
+    );
+    (executor, calls)
+}
+
+fn partner_acme(input: &ValueMap) -> Result<ValueMap, String> {
+    if input["key_sha256"].as_str() == Some(api_key_sha256("k-91be42").as_str()) {
+        Ok(crate::vmap! { "client_id" => "partner-acme", "roles" => vec!["partner"] })
+    } else {
+        Ok(ValueMap::new())
+    }
+}
+
+#[test]
+fn a_lookup_activity_finds_keys_no_static_key_matches() {
+    let (executor, calls) = lookup_executor(partner_acme);
+    let mw = api_key_mw(
+        crate::vmap! { "api_keys" => Value::Object(crate::vmap! { "web" => "k-7f3a9c" }) },
+        "VerifyApiKey",
+        Some(executor),
+    );
+    let ok = mw.before(
+        &Req::new("POST", "/orders")
+            .header("X-API-Key", "k-91be42")
+            .meta(),
+    );
+    assert!(ok.is_next());
+    assert_eq!(ok.context["client_id"], Value::from("partner-acme"));
+    assert_eq!(ok.context["auth"], Value::from("api_key"));
+    assert_eq!(roles_of(&ok), vec!["partner"]);
+    {
+        let calls = calls.lock().unwrap();
+        let input = &calls[0];
+        assert_eq!(input["key_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(input["header"], Value::from("X-API-Key"));
+        assert_eq!(input["route"], Value::from("/orders"));
+        assert_eq!(input["method"], Value::from("POST"));
+        assert!(
+            !format!("{:?}", input).contains("k-91be42"),
+            "the key reached the activity"
+        );
+    }
+
+    // A static key matches first, without asking the activity.
+    let ok = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-7f3a9c").meta());
+    assert_eq!(ok.context["client_id"], Value::from("web"));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+
+    // An unknown key is a wrong key, 401; no cache, so each asks again.
+    let bad = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-nope").meta());
+    assert_eq!(status(&bad), Some(401));
+    assert_eq!(body(&bad)["error"], Value::from("InvalidApiKeyException"));
+    mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-91be42").meta());
+    assert_eq!(calls.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn found_callers_are_cached_and_unknown_keys_never_are() {
+    let (executor, calls) = lookup_executor(partner_acme);
+    let mw = api_key_mw(
+        crate::vmap! { "cache_seconds" => 60 },
+        "VerifyApiKey",
+        Some(executor),
+    );
+    for _ in 0..3 {
+        let ok = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-91be42").meta());
+        assert_eq!(ok.context["client_id"], Value::from("partner-acme"));
+    }
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    for _ in 0..2 {
+        mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-nope").meta());
+    }
+    assert_eq!(calls.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_failing_or_missing_lookup_activity_answers_503() {
+    let (executor, _) = lookup_executor(|_| Err("database down".to_string()));
+    let mw = api_key_mw(ValueMap::new(), "VerifyApiKey", Some(executor.clone()));
+    let d = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-1").meta());
+    assert_eq!(status(&d), Some(503));
+    assert_eq!(body(&d)["error"], Value::from("ApiKeyLookupFailed"));
+
+    // Nonsense (roles without a client_id) is a failure too, not a wrong key.
+    let (odd, _) = lookup_executor(|_| Ok(crate::vmap! { "roles" => vec!["admin"] }));
+    let d = api_key_mw(ValueMap::new(), "VerifyApiKey", Some(odd))
+        .before(&Req::new("GET", "/a").header("X-API-Key", "k-1").meta());
+    assert_eq!(status(&d), Some(503));
+
+    // Named, never registered.
+    let d = api_key_mw(ValueMap::new(), "NoSuchActivity", Some(executor))
+        .before(&Req::new("GET", "/a").header("X-API-Key", "k-1").meta());
+    assert_eq!(status(&d), Some(503));
+    let d = api_key_mw(ValueMap::new(), "VerifyApiKey", None)
+        .before(&Req::new("GET", "/a").header("X-API-Key", "k-1").meta());
+    assert_eq!(status(&d), Some(503));
+}
+
+#[test]
+fn the_lookup_activitys_own_error_can_be_mapped() {
+    let (executor, _) =
+        lookup_executor(|_| Err("[KeyExpired,Exception:500] key expired".to_string()));
+    let cfg = crate::domain::models::MiddlewareConfig {
+        name: "ApiKeyAuthMiddleware".to_string(),
+        activity: "VerifyApiKey".to_string(),
+        exceptions: vec![MiddlewareExceptionConfig {
+            exception: "KeyExpired".into(),
+            code: 401,
+            message: "This key has expired; ask for a new one".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mw = build_middleware(&cfg, Some(executor), None).unwrap();
+    let d = mw.before(&Req::new("GET", "/a").header("X-API-Key", "k-1").meta());
+    assert_eq!(status(&d), Some(401));
+    assert_eq!(body(&d)["error"], Value::from("KeyExpired"));
+    assert_eq!(
+        body(&d)["detail"],
+        Value::from("This key has expired; ask for a new one")
+    );
+}
+
+#[test]
+fn cache_seconds_is_checked_at_load() {
+    let load = |cache: &str| {
+        let yaml = format!(
+            "workflow_name: k\nversion: \"1\"\nmiddlewares:\n  - name: ApiKeyAuthMiddleware\n    activity: VerifyApiKey\n    config: {{cache_seconds: {}}}\nsteps:\n  - id: a\n    activity: A\n",
+            cache
+        );
+        let bp = crate::domain::models::WorkflowBlueprint::from_yaml_str(&yaml).unwrap();
+        validate_blueprint_middleware(&bp)
+    };
+    assert!(load("60").is_ok() && load("0").is_ok());
+    for bad in ["-1", "1.5", "soon"] {
+        let msg = load(bad).unwrap_err();
+        assert!(msg.contains("cache_seconds"), "{} -> {}", bad, msg);
+    }
+}
+
+#[test]
+fn roles_is_an_audit_field_but_not_a_default_one() {
+    assert!(AuditField::parse("roles").is_ok());
+    assert!(!DEFAULT_AUDIT_FIELDS.contains(&"roles"));
 }
 
 #[test]

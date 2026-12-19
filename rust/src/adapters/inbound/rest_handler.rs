@@ -87,7 +87,7 @@ fn extract_or_create_job_id(c: &HttpContext, payload: &ValueMap, opts: &EngineOp
 fn extract_injections(c: &HttpContext, payload: &mut ValueMap) {
     apply_injections(payload, c.get("workflow_injections"), c.get("auth_claims"));
     // The caller auth middleware recorded (D30), as `_injected_*` only.
-    apply_caller(payload, c.get("auth"), c.get("client_id"));
+    apply_caller(payload, c.get("auth"), c.get("client_id"), c.get("roles"));
 }
 
 fn bind_json(c: &mut HttpContext) -> Option<ValueMap> {
@@ -1035,6 +1035,7 @@ pub fn register_live_routes_with_config(
                         auth_claims: c.get("auth_claims").cloned(),
                         auth: c.get("auth").cloned(),
                         client_id: c.get("client_id").cloned(),
+                        roles: c.get("roles").cloned(),
                         raw: c.query("raw") == "true" || c.query("raw") == "1",
                     };
                     let answer = run_declared_route(wf_uc.as_ref(), &bp_obj, &declared, &opts, req);

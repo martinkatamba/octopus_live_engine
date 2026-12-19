@@ -664,9 +664,10 @@ impl Engine {
 
     /// Runs a declared route; returns `(status, headers, body)`. `request`
     /// may hold `payload`, `job_id_candidates`, `client_ip`, `injections`,
-    /// `auth_claims`, `auth`, `client_id` and `raw`. `auth` and `client_id`
-    /// are the caller auth middleware recorded (D30); activities get them as
-    /// `_injected_auth` and `_injected_client_id`.
+    /// `auth_claims`, `auth`, `client_id`, `roles` and `raw`. `auth`,
+    /// `client_id` and `roles` are the caller auth middleware recorded (D30,
+    /// D31); activities get them as `_injected_auth`, `_injected_client_id`
+    /// and `_injected_roles`.
     #[pyo3(signature = (method, route, request = None))]
     fn call_route(
         &self,
@@ -696,6 +697,7 @@ impl Engine {
                 .transpose()?;
             req.auth = r.get_item("auth")?.map(|v| from_py(&v)).transpose()?;
             req.client_id = r.get_item("client_id")?.map(|v| from_py(&v)).transpose()?;
+            req.roles = r.get_item("roles")?.map(|v| from_py(&v)).transpose()?;
             if let Some(raw) = r.get_item("raw")? {
                 req.raw = raw.is_truthy()?;
             }

@@ -2318,17 +2318,47 @@ through the Python SDK.
       with keys looked up by an activity and the roles header closed to
       clients. Done when "Implement D31" below is.
 - [ ] Implement D31, in this order:
-  - [ ] The core: the roles header only where nobody authenticated and
-        `roles_header` is set (answer 1); roles on named keys (`{key,
-        roles}` in a map, `name=key:role1|role2` in `OCTOPUS_API_KEYS`)
-        and their load checks; the caller's roles in the request context,
-        from each auth middleware; `RoleAuthorizationMiddleware` reading
-        them; the lookup activity (`activity`; `key_sha256`, `header`,
+  - [x] The core (prepared 2026-12-19): the roles header only where nobody
+        authenticated and `roles_header` is set (answer 1); roles on named
+        keys (`{key, roles}` in a map, `name=key:role1|role2` in
+        `OCTOPUS_API_KEYS`) and their load checks; the caller's roles in the
+        request context, from each auth middleware; `RoleAuthorizationMiddleware`
+        reading them; the lookup activity (`activity`; `key_sha256`, `header`,
         `route`, `method` in; `client_id` and `roles`, or null, out; static
         and environment keys first; 503 when it fails or is missing, logged
         without the hash; never a job, a trace or a log line), with
         `cache_seconds` (found callers only, at most 10 000); `roles` as an
         audit field and `_injected_roles`.
+      - The core: `CALLER_ROLES` (`roles`) in the context, set by both auth
+        middlewares; `RoleAuthorizationMiddleware.trust_roles_header`, set
+        when the blueprint gives `roles_header`; `ApiKeys` is now a struct
+        (`listed`, `named`, `roles`); `KeyLookup`, `KeyCaller`,
+        `api_key_sha256`, `KEY_LOOKUP_CACHE_MAX`; the 503 is
+        `ApiKeyLookupFailed`, and the lookup activity's own error, when
+        the middleware's `exceptions` name it, answers as mapped (503
+        without a code). `cache_seconds` must be a whole number, 0 or more,
+        refused at load otherwise. `roles` joins the audit field names;
+        `apply_caller` gains `roles`, and `RouteRequest` a `roles` field.
+      - Already passed through so the workspace builds: the C ABI's
+        `octopus_call_route` and the Python binding's `call_route` read
+        `roles`, and the Rust SDK's host passes its context's `roles`
+        (its activities get `_injected_roles`).
+      - Tests: the core's unit tests (roles on keys, both forms and their
+        refusals; roles recorded by both auth middlewares; the header only
+        with `roles_header` and never for an authenticated caller; the
+        lookup: input without the key, static keys first, unknown 401,
+        cache, failing, nonsense and missing 503, a mapped exception;
+        `cache_seconds` at load), the engine's `_injected_roles`. .NET's
+        `OnTheCoreTheBuiltInsAreTheCores` sets `roles_header`, and
+        `TheRolesHeaderCountsOnlyWhenTheBlueprintNamesIt` checks the
+        bypass is closed on the core.
+      - Still open in the hosts: the Python SDK always hands the core a
+        `roles_header`, so on the core it still trusts the header until
+        the Python step. .NET's `CoreMiddleware.ContextKeys` and the Python
+        SDK's `_core_request` don't carry `roles` from one core middleware
+        to the next yet, so a key's roles don't reach the role check there
+        (it refuses, as a caller someone authenticated has no other roles),
+        and neither gives activities `_injected_roles` yet.
   - [ ] .NET, Rust and Python on the core: their hosts pass the roles
         through and run the lookup activity through their executors; the
         Python SDK hands the core what its middleware read.

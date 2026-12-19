@@ -2283,7 +2283,14 @@ api:
             "Who",
             Arc::new(|input: &ValueMap| {
                 let mut out = ValueMap::new();
-                for k in ["_injected_auth", "_injected_client_id", "client_id", "auth"] {
+                for k in [
+                    "_injected_auth",
+                    "_injected_client_id",
+                    "_injected_roles",
+                    "client_id",
+                    "auth",
+                    "roles",
+                ] {
                     out.insert(k.into(), input.get(k).cloned().unwrap_or(Value::Null));
                 }
                 Ok(out)
@@ -2297,12 +2304,18 @@ api:
         let mut payload = ValueMap::new();
         payload.insert("client_id".into(), Value::String("from-body".into()));
         payload.insert("_injected_auth".into(), Value::String("forged".into()));
+        payload.insert(
+            "_injected_roles".into(),
+            Value::Array(vec![Value::from("admin")]),
+        );
+        payload.insert("roles".into(), Value::String("from-body".into()));
         let answer = engine.call_route(
             &route,
             RouteRequest {
                 payload: payload.clone(),
                 auth: Some(Value::String("api_key".into())),
                 client_id: Some(Value::String("partner-acme".into())),
+                roles: Some(Value::Array(vec![Value::from("partner")])),
                 ..Default::default()
             },
         );
@@ -2314,6 +2327,12 @@ api:
         );
         assert_eq!(body["client_id"], Value::String("from-body".into()));
         assert_eq!(body["auth"], Value::Null);
+        // D31: the caller's roles, under `_injected_roles` only.
+        assert_eq!(
+            body["_injected_roles"],
+            Value::Array(vec![Value::from("partner")])
+        );
+        assert_eq!(body["roles"], Value::String("from-body".into()));
 
         // Without a caller, what the client sent under those keys is dropped.
         let answer = engine.call_route(
@@ -2325,5 +2344,6 @@ api:
         );
         let body = answer.body.as_object().unwrap().clone();
         assert_eq!(body["_injected_auth"], Value::Null);
+        assert_eq!(body["_injected_roles"], Value::Null);
     }
 }

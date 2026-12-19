@@ -29,7 +29,25 @@ fn skipped(req: &RequestMeta, excludes: &[String], includes: &[String]) -> bool 
 pub const CALLER_AUTH: &str = "auth";
 pub const CALLER_CLIENT_ID: &str = "client_id";
 pub const CALLER_USER_ID: &str = "user_id";
-pub const CALLER_CONTEXT_KEYS: [&str; 3] = [CALLER_AUTH, CALLER_CLIENT_ID, CALLER_USER_ID];
+/// The caller's roles (D31), a list: from the token's `roles` (or `role`)
+/// claim, or the API key's. Set by every auth middleware that recorded a
+/// caller; `RoleAuthorizationMiddleware` reads them.
+pub const CALLER_ROLES: &str = "roles";
+pub const CALLER_CONTEXT_KEYS: [&str; 4] =
+    [CALLER_AUTH, CALLER_CLIENT_ID, CALLER_USER_ID, CALLER_ROLES];
+
+/// Roles as a claim gives them: a list, or one role.
+fn roles_from_claim(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::Array(items)) => items.iter().map(|v| v.to_display_string()).collect(),
+        Some(Value::Null) | None => Vec::new(),
+        Some(v) => vec![v.to_display_string()],
+    }
+}
+
+fn roles_value(roles: &[String]) -> Value {
+    Value::Array(roles.iter().map(|r| Value::String(r.clone())).collect())
+}
 
 // --- A. Bearer (JWT) Auth Middleware ---
 
@@ -127,7 +145,11 @@ impl Middleware for BearerAuthAndClaimsMiddleware {
                     if let Some(client) = claim(&["client_id", "azp"]) {
                         d = d.set(CALLER_CLIENT_ID, client);
                     }
-                    d.set("auth_claims", Value::Object(claims))
+                    // The roles the role check reads (D31).
+                    let roles =
+                        roles_from_claim(claims.get("roles").or_else(|| claims.get("role")));
+                    d.set(CALLER_ROLES, roles_value(&roles))
+                        .set("auth_claims", Value::Object(claims))
                         .set("workflow_injections", Value::Object(injections))
                 }
                 Err(err) => self.errors.reject(
@@ -205,6 +227,10 @@ pub struct ApiKeyAuthMiddleware {
     /// Keys given by name (`api_keys: {name: key}`, D30), as `(name, key)`;
     /// a caller with one is its name.
     pub named_keys: Vec<(String, String)>,
+    /// The roles of named keys, by name (D31).
+    pub key_roles: BTreeMap<String, Vec<String>>,
+    /// The activity that looks up a key no static key matches (D31).
+    pub lookup: Option<KeyLookup>,
     pub header_name: String,
     pub excludes: Vec<String>,
     pub includes: Vec<String>,
@@ -236,6 +262,8 @@ impl ApiKeyAuthMiddleware {
         Self {
             valid_keys,
             named_keys: Vec::new(),
+            key_roles: BTreeMap::new(),
+            lookup: None,
             header_name: "X-API-Key".to_string(),
             excludes,
             includes: Vec::new(),
@@ -243,6 +271,238 @@ impl ApiKeyAuthMiddleware {
             auth_any: false,
             allow_anonymous: false,
         }
+    }
+}
+
+/// A caller an API key stands for (D31): its `client_id` and roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyCaller {
+    pub client_id: String,
+    pub roles: Vec<String>,
+}
+
+/// How many found callers a [`KeyLookup`] keeps at most (D31).
+pub const KEY_LOOKUP_CACHE_MAX: usize = 10_000;
+
+/// The activity an `ApiKeyAuthMiddleware` asks about a key that matches no
+/// static key (D31). It gets the key's SHA-256 (`key_sha256`), the header
+/// it came in, the route and the method, never the key; it returns the
+/// caller (`client_id` and `roles`), or nothing for an unknown key. A found
+/// caller is kept for `cache_seconds`; an unknown key never is.
+#[derive(Clone)]
+pub struct KeyLookup {
+    pub activity: String,
+    pub executor: Option<Arc<dyn IActivityExecutor>>,
+    pub cache_seconds: u64,
+    cache: Arc<Mutex<HashMap<String, (Instant, KeyCaller)>>>,
+    missing_logged: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Why a lookup gave no caller: an unknown key (401), or no answer (the
+/// activity failed, is missing or answered nonsense: 503, or what the
+/// middleware's `exceptions` map the activity's own error to).
+enum LookupMiss {
+    Unknown,
+    Failed(OctopusMiddlewareError),
+}
+
+impl KeyLookup {
+    pub fn new(
+        activity: &str,
+        executor: Option<Arc<dyn IActivityExecutor>>,
+        cache_seconds: u64,
+    ) -> Self {
+        Self {
+            activity: activity.trim().to_string(),
+            executor,
+            cache_seconds,
+            cache: Arc::new(Mutex::new(HashMap::new())),
+            missing_logged: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    fn cached(&self, hash: &str) -> Option<KeyCaller> {
+        if self.cache_seconds == 0 {
+            return None;
+        }
+        let ttl = Duration::from_secs(self.cache_seconds);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        match cache.get(hash) {
+            Some((at, caller)) if at.elapsed() < ttl => Some(caller.clone()),
+            Some(_) => {
+                cache.remove(hash);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn remember(&self, hash: String, caller: &KeyCaller) {
+        if self.cache_seconds == 0 {
+            return;
+        }
+        let ttl = Duration::from_secs(self.cache_seconds);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= KEY_LOOKUP_CACHE_MAX {
+            cache.retain(|_, (at, _)| at.elapsed() < ttl);
+        }
+        if cache.len() >= KEY_LOOKUP_CACHE_MAX {
+            if let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(h, _)| h.clone())
+            {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(hash, (Instant::now(), caller.clone()));
+    }
+
+    fn unavailable() -> OctopusMiddlewareError {
+        OctopusMiddlewareError {
+            name: "ApiKeyLookupFailed".to_string(),
+            code: 503,
+            message: "The API key couldn't be checked; try again later".to_string(),
+            details: ValueMap::new(),
+            headers: BTreeMap::new(),
+        }
+    }
+
+    /// Asks the activity about the key with this hash. Neither the hash nor
+    /// the answer is logged or stored, apart from the cache.
+    fn find(
+        &self,
+        hash: &str,
+        header: &str,
+        req: &RequestMeta,
+        errors: &ErrorResponder,
+    ) -> Result<KeyCaller, LookupMiss> {
+        if let Some(caller) = self.cached(hash) {
+            return Ok(caller);
+        }
+        let exec = match &self.executor {
+            Some(e) if e.has_activity(&self.activity) => e,
+            _ => {
+                if !self
+                    .missing_logged
+                    .swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    eprintln!(
+                        "octopus: ApiKeyAuthMiddleware's activity {:?} isn't registered; \
+                         keys no static key matches are answered 503",
+                        self.activity
+                    );
+                }
+                return Err(LookupMiss::Failed(Self::unavailable()));
+            }
+        };
+        let input = crate::vmap! {
+            "key_sha256" => hash,
+            "header" => header,
+            "route" => req.path,
+            "method" => req.method,
+        };
+        let answer = match exec.execute_activity(&self.activity, &input) {
+            Ok(answer) => answer,
+            Err(err) => {
+                // The activity's own error, when `exceptions` maps it.
+                let types = OctopusMiddlewareError::type_chain(&err);
+                if let Some(t) = types.iter().find(|t| {
+                    errors
+                        .exceptions
+                        .iter()
+                        .any(|ec| ec.exception.eq_ignore_ascii_case(t))
+                }) {
+                    let parsed = OctopusMiddlewareError::parse_from_error_str(&err);
+                    return Err(LookupMiss::Failed(OctopusMiddlewareError {
+                        name: t.clone(),
+                        code: 503,
+                        message: parsed.map(|p| p.message).unwrap_or_default(),
+                        details: ValueMap::new(),
+                        headers: BTreeMap::new(),
+                    }));
+                }
+                eprintln!(
+                    "octopus: ApiKeyAuthMiddleware's activity {:?} failed: {}",
+                    self.activity, err
+                );
+                return Err(LookupMiss::Failed(Self::unavailable()));
+            }
+        };
+        match caller_from_answer(&answer) {
+            Ok(Some(caller)) => {
+                self.remember(hash.to_string(), &caller);
+                Ok(caller)
+            }
+            Ok(None) => Err(LookupMiss::Unknown),
+            Err(why) => {
+                eprintln!(
+                    "octopus: ApiKeyAuthMiddleware's activity {:?} {}",
+                    self.activity, why
+                );
+                Err(LookupMiss::Failed(Self::unavailable()))
+            }
+        }
+    }
+}
+
+/// The caller a lookup activity answered: `None` for an unknown key (an
+/// empty answer, or one whose values are all null), else `client_id` (a
+/// non-empty string) and `roles` (a list of names, or none).
+fn caller_from_answer(answer: &ValueMap) -> Result<Option<KeyCaller>, String> {
+    if answer.values().all(|v| v.is_null()) {
+        return Ok(None);
+    }
+    let client_id = match answer.get("client_id") {
+        Some(Value::String(c)) if !c.trim().is_empty() => c.clone(),
+        _ => return Err("answered without a client_id (a non-empty string)".to_string()),
+    };
+    let roles = match answer.get("roles") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut roles = Vec::with_capacity(items.len());
+            for item in items {
+                match item.as_str() {
+                    Some(r) if !r.trim().is_empty() => roles.push(r.trim().to_string()),
+                    _ => return Err("answered roles that aren't a list of names".to_string()),
+                }
+            }
+            roles
+        }
+        Some(_) => return Err("answered roles that aren't a list of names".to_string()),
+    };
+    Ok(Some(KeyCaller { client_id, roles }))
+}
+
+/// A key's SHA-256 in lowercase hex, what a lookup activity gets (D31).
+pub fn api_key_sha256(key: &str) -> String {
+    sha256(key.as_bytes())
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
+}
+
+impl ApiKeyAuthMiddleware {
+    /// The caller a static key stands for: a named key's name and roles, or
+    /// a listed key's fingerprint. Compared in constant time.
+    fn static_caller(&self, presented: &[u8]) -> Option<KeyCaller> {
+        if let Some((name, _)) = self
+            .named_keys
+            .iter()
+            .find(|(_, k)| constant_time_eq(k.as_bytes(), presented))
+        {
+            return Some(KeyCaller {
+                client_id: name.clone(),
+                roles: self.key_roles.get(name).cloned().unwrap_or_default(),
+            });
+        }
+        self.valid_keys
+            .iter()
+            .find(|k| constant_time_eq(k.as_bytes(), presented))
+            .map(|k| KeyCaller {
+                client_id: api_key_fingerprint(k),
+                roles: Vec::new(),
+            })
     }
 }
 
@@ -256,34 +516,39 @@ impl Middleware for ApiKeyAuthMiddleware {
         if req_key.is_empty() && (self.auth_any || self.allow_anonymous) {
             return Decision::next();
         }
-        let presented = req_key.as_bytes();
-        let client_id = if req_key.is_empty() {
-            None
-        } else if let Some((name, _)) = self
-            .named_keys
-            .iter()
-            .find(|(_, k)| constant_time_eq(k.as_bytes(), presented))
-        {
-            Some(name.clone())
-        } else {
-            self.valid_keys
-                .iter()
-                .find(|k| constant_time_eq(k.as_bytes(), presented))
-                .map(|k| api_key_fingerprint(k))
-        };
-        let Some(client_id) = client_id else {
-            return self.errors.reject(
+        let refuse = || {
+            self.errors.reject(
                 req,
                 new_invalid_api_key_exception(&format!(
                     "Invalid or missing '{}' header",
                     self.header_name
                 )),
-            );
+            )
         };
-        // The caller (D30): an application, so `client_id`, never `user_id`.
+        if req_key.is_empty() {
+            return refuse();
+        }
+        // Static keys first; then the lookup activity, if there is one (D31).
+        let caller = match self.static_caller(req_key.as_bytes()) {
+            Some(caller) => caller,
+            None => match &self.lookup {
+                Some(lookup) => {
+                    let hash = api_key_sha256(&req_key);
+                    match lookup.find(&hash, &self.header_name, req, &self.errors) {
+                        Ok(caller) => caller,
+                        Err(LookupMiss::Unknown) => return refuse(),
+                        Err(LookupMiss::Failed(err)) => return self.errors.reject(req, err),
+                    }
+                }
+                None => return refuse(),
+            },
+        };
+        // The caller (D30): an application, so `client_id`, never `user_id`;
+        // and its roles (D31).
         Decision::next()
             .set(CALLER_AUTH, Value::from("api_key"))
-            .set(CALLER_CLIENT_ID, Value::String(client_id))
+            .set(CALLER_CLIENT_ID, Value::String(caller.client_id))
+            .set(CALLER_ROLES, roles_value(&caller.roles))
     }
 }
 
@@ -557,6 +822,9 @@ pub struct RoleAuthorizationMiddleware {
     pub errors: ErrorResponder,
     /// The caller's roles from host code; an `Err` refuses the request.
     pub role_extractor: Option<RequestHook<Vec<String>>>,
+    /// The blueprint set `roles_header` itself (D31): only then does the
+    /// header count, and only for a request nobody authenticated.
+    pub trust_roles_header: bool,
 }
 
 impl RoleAuthorizationMiddleware {
@@ -579,16 +847,24 @@ impl RoleAuthorizationMiddleware {
             includes: Vec::new(),
             errors: ErrorResponder::new(exceptions, executor, dispatcher),
             role_extractor: None,
+            trust_roles_header: false,
         }
     }
 
+    /// The caller's roles (D31): those the auth middleware recorded, else a
+    /// verified token's `roles` (or `role`) claim. A caller someone
+    /// authenticated has no others. For a request nobody authenticated, the
+    /// `roles_header` header counts only when the blueprint set it, for a
+    /// gateway that sets it and strips the client's.
     fn caller_roles(&self, req: &RequestMeta) -> Vec<String> {
+        if let Some(Value::Array(items)) = req.get(CALLER_ROLES) {
+            return items.iter().map(|v| v.to_display_string()).collect();
+        }
         if let Some(Value::Object(claims)) = req.get("auth_claims") {
-            return match claims.get("roles").or_else(|| claims.get("role")) {
-                Some(Value::Array(items)) => items.iter().map(|v| v.to_display_string()).collect(),
-                Some(Value::Null) | None => Vec::new(),
-                Some(v) => vec![v.to_display_string()],
-            };
+            return roles_from_claim(claims.get("roles").or_else(|| claims.get("role")));
+        }
+        if req.get(CALLER_AUTH).is_some_and(|v| !v.is_null()) || !self.trust_roles_header {
+            return Vec::new();
         }
         req.header(&self.roles_header)
             .split(',')
@@ -908,8 +1184,8 @@ impl Middleware for PayloadValidationMiddleware {
 
 // --- H. Response Audit Middleware (post-request) ---
 
-/// The names an audit's `fields` may list (D30).
-pub const AUDIT_FIELD_NAMES: [&str; 9] = [
+/// The names an audit's `fields` may list (D30; `roles` from D31).
+pub const AUDIT_FIELD_NAMES: [&str; 10] = [
     "job_id",
     "route",
     "method",
@@ -919,6 +1195,7 @@ pub const AUDIT_FIELD_NAMES: [&str; 9] = [
     "auth",
     "client_id",
     "user_id",
+    "roles",
 ];
 
 /// The audit payload without `fields` (D30), the same in every engine.
