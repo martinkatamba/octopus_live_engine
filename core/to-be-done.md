@@ -2225,8 +2225,9 @@ through the Python SDK.
         The examples' audit activities still read `customer_tier`, with
         `"STANDARD"` when it's missing, so they log `STANDARD` from this
         release; their blueprints could list `claim:customer_tier`.
-- [ ] Publish the D30 release (prepared 2026-12-19). Majors, as for D29:
-      new load refusals and a changed audit payload.
+- [x] Publish the D30 release (prepared and published 2026-12-19, checked
+      on each registry; all but Java, which has its own item below).
+      Majors, as for D29: new load refusals and a changed audit payload.
       - `octopus-live-core` and `octopus-live-ffi` 0.7.0, and the Python
         binding `octopus-core` 0.7.0: D30 (named keys, the caller, audit
         `fields`, `auth: any` and the engine's check, `allow_anonymous`,
@@ -2239,12 +2240,13 @@ through the Python SDK.
       - Python `octopus-live-wire` 6.0.0, pinning `octopus-core==0.7.0`.
       - .NET `OctopusLiveWire` 5.0.0, carrying core 0.7.0's library.
       - Java `octopus-live-wire` 6.0.0. Version in `java/pom.xml`, the
-        README, both example poms and the root README.
+        README, both example poms and the root README. Not published yet:
+        see "Publish Java 6.0.0" below.
       - Go `go/v1.5.0`. Not v2: a Go major means a new module path.
       Each README's "Upgrading to" section says what can break and what's
       new. Lockfiles change only in their version lines; `python/uv.lock`
-      is relocked after `octopus-core` 0.7.0 is on PyPI (with a current
-      uv, as for D29).
+      was relocked on `octopus-core` 0.7.0 once it was on PyPI (with a
+      current uv, as for D29).
 
       By hand, on `main` after the merge:
       1. crates.io, each needing the one before it:
@@ -2267,6 +2269,14 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.5.0
          ```
          If the proxy times out, retry after a few minutes.
+- [ ] Publish Java `octopus-live-wire` 6.0.0 (D30; prepared in the D30
+      release above). Held back on 2026-12-19 by Maven Central's publish
+      limits, so Central still has 5.0.0. Until it's published,
+      `java/README.md` says 6.0.0 isn't on Central yet and points to
+      5.0.0.
+      By hand, on `main`: run `java` with `publish`, approve the `maven`
+      deployment, then press *Publish* at central.sonatype.com. Once
+      Central serves 6.0.0, remove the README note.
 - [ ] After D30: read named API keys from the environment (such as
       `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
       (D30's answer 6).

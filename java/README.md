@@ -21,6 +21,10 @@ Java 17 or later. Add the dependency:
 
 Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:6.0.0")`.
 
+> **6.0.0 isn't on Maven Central yet.** Until it is, the latest published
+> version is 5.0.0: use `<version>5.0.0</version>`. 5.0.0 doesn't have
+> 6.0.0's changes (see [Upgrading to 6.0.0](#upgrading-to-600)).
+
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
 
