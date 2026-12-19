@@ -150,9 +150,10 @@ func RegisterLiveRoutesWithConfig(
 				payload["_auth_claims"] = claimsMap
 			}
 		}
-		// The caller an auth middleware recorded (D30), never under the bare
-		// names, so a client_id the request sends is left alone.
-		for _, key := range []string{services.CallerAuth, services.CallerClientID} {
+		// The caller an auth middleware recorded (D30), and its roles (D31),
+		// never under the bare names, so a client_id the request sends is
+		// left alone.
+		for _, key := range []string{services.CallerAuth, services.CallerClientID, services.CallerRoles} {
 			if v, exists := c.Get(key); exists && v != nil {
 				payload["_injected_"+key] = v
 			}

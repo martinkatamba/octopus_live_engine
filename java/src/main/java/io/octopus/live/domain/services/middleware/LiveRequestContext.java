@@ -1,6 +1,7 @@
 package io.octopus.live.domain.services.middleware;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class LiveRequestContext {
@@ -19,6 +20,7 @@ public class LiveRequestContext {
     private Object auth;
     private Object clientId;
     private Object userId;
+    private List<String> roles;
     private Map<String, String> responseHeaders = new HashMap<>();
     private boolean shortCircuited = false;
     private int shortCircuitStatusCode = 200;
@@ -78,6 +80,13 @@ public class LiveRequestContext {
     /** The person who called: a token's user_id or sub. */
     public Object getUserId() { return userId; }
     public void setUserId(Object userId) { this.userId = userId; }
+
+    /**
+     * The caller's roles, as the auth middleware that accepted it recorded
+     * them (D31): a token's, or an API key's; null when nobody did.
+     */
+    public List<String> getRoles() { return roles; }
+    public void setRoles(List<String> roles) { this.roles = roles; }
 
     public Map<String, String> getResponseHeaders() { return responseHeaders; }
     public void setResponseHeaders(Map<String, String> responseHeaders) { this.responseHeaders = responseHeaders != null ? responseHeaders : new HashMap<>(); }

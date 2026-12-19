@@ -104,6 +104,10 @@ public class MiddlewarePipeline {
                 Caller.ApiKeys keys = Caller.parseApiKeys(cfg);
                 akMw.setValidKeys(new HashSet<>(keys.listed()));
                 akMw.setNamedKeys(keys.named());
+                // Roles on named keys, and the lookup activity (D31).
+                akMw.setKeyRoles(keys.roles());
+                akMw.setLookupActivity(mc.getActivity());
+                akMw.setCacheSeconds(Caller.cacheSeconds(cfg));
                 // A top-level header_name lands in the cache header field (default X-Cache), so check config: first.
                 if (cfg.get("header_name") != null) {
                     akMw.setHeaderName(String.valueOf(cfg.get("header_name")));

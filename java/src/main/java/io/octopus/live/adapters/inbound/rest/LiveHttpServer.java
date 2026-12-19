@@ -142,10 +142,12 @@ public class LiveHttpServer {
         if (ctx.getAuthClaims() != null && !ctx.getAuthClaims().isEmpty()) {
             payload.put("_auth_claims", new HashMap<>(ctx.getAuthClaims()));
         }
-        // The caller an auth middleware recorded (D30), never under the bare
-        // names, so a client_id the request sends is left alone.
+        // The caller an auth middleware recorded (D30), and its roles (D31),
+        // never under the bare names, so a client_id the request sends is
+        // left alone.
         if (ctx.getAuth() != null) payload.put("_injected_auth", ctx.getAuth());
         if (ctx.getClientId() != null) payload.put("_injected_client_id", ctx.getClientId());
+        if (ctx.getRoles() != null) payload.put("_injected_roles", new ArrayList<>(ctx.getRoles()));
     }
 
     /** Job data as clients may see it: without what middleware injected (the core's {@code public_data}). */

@@ -275,8 +275,11 @@ class BlueprintRulesTest {
     }
 
     @Test
-    void withoutClaimsTheHeaderIsRead() {
+    void withoutClaimsTheHeaderIsReadOnlyOnceNamed() {
+        // D31: a client's own X-User-Roles counts only when the header is named.
         RoleAuthorizationMiddleware mw = requiring("auditor");
+        assertThrows(UserNotAuthorizedException.class, () -> mw.process(request(null, "viewer, auditor")));
+        mw.setRolesHeader("X-User-Roles");
         assertDoesNotThrow(() -> mw.process(request(null, "viewer, auditor")));
         assertThrows(UserNotAuthorizedException.class, () -> mw.process(request(null, null)));
     }

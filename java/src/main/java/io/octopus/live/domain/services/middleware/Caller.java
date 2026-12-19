@@ -23,9 +23,12 @@ public final class Caller {
 
     /** The names an audit's {@code fields} may list. */
     public static final List<String> AUDIT_FIELD_NAMES = List.of(
-        "job_id", "route", "method", "status_code", "duration_ms", "client_ip", "auth", "client_id", "user_id");
+        "job_id", "route", "method", "status_code", "duration_ms", "client_ip", "auth", "client_id", "user_id", "roles");
 
-    /** The audit payload without {@code fields}, the same in every engine. */
+    /**
+     * The audit payload without {@code fields}, the same in every engine.
+     * {@code roles} (D31) is an audit field but not a default one.
+     */
     public static final List<String> DEFAULT_AUDIT_FIELDS = List.of(
         "job_id", "route", "method", "status_code", "duration_ms", "auth", "client_id", "user_id");
 
@@ -36,8 +39,17 @@ public final class Caller {
     /** One entry of an audit's {@code fields}: kind is name, claim, header or query; key is what it arrives under. */
     public record AuditField(String kind, String key) {}
 
-    /** The keys of an API key middleware: those given in a list, and those given by name (sorted by name). */
-    public record ApiKeys(List<String> listed, Map<String, String> named) {}
+    /**
+     * The keys of an API key middleware: those given in a list, those given
+     * by name (sorted by name), and the roles of the caller with a named key,
+     * by its name (D31).
+     */
+    public record ApiKeys(List<String> listed, Map<String, String> named, Map<String, List<String>> roles) {
+        /** Keys without roles, as before D31. */
+        public ApiKeys(List<String> listed, Map<String, String> named) {
+            this(listed, named, new LinkedHashMap<>());
+        }
+    }
 
     /**
      * A key's fingerprint, the {@code client_id} of a caller whose key was
@@ -113,17 +125,19 @@ public final class Caller {
 
     /**
      * The environment variable an API key middleware reads its keys from when
-     * its config gives none: {@code name=key} pairs, separated by commas.
+     * its config gives none: {@code name=key} or {@code name=key:role1|role2}
+     * pairs, separated by commas.
      */
     public static final String API_KEYS_ENV = "OCTOPUS_API_KEYS";
 
     /**
      * An API key middleware's keys: {@code api_keys} wins over
-     * {@code valid_keys}; each may be a list or a map from a name to a key.
-     * With neither, the keys come from {@code OCTOPUS_API_KEYS}, as
-     * {@code jwt_secret} falls back to {@code OCTOPUS_JWT_SECRET}.
-     * Refused: a map with an empty name or key, a key that isn't a string,
-     * and one key under two names.
+     * {@code valid_keys}; each may be a list or a map from a name to a key
+     * (D30), or to {@code {key, roles}} (D31). With neither, the keys come
+     * from {@code OCTOPUS_API_KEYS}, as {@code jwt_secret} falls back to
+     * {@code OCTOPUS_JWT_SECRET}. Refused: a map with an empty name or key, a
+     * key that isn't a string, one key under two names, and roles that aren't
+     * a list of plain names.
      */
     public static ApiKeys parseApiKeys(Map<String, Object> config) {
         return parseApiKeys(config, System.getenv(API_KEYS_ENV));
@@ -134,53 +148,112 @@ public final class Caller {
         Map<String, Object> cfg = config != null ? config : Map.of();
         Object value = cfg.get("api_keys") != null ? cfg.get("api_keys") : cfg.get("valid_keys");
         if (value == null) {
-            return new ApiKeys(new ArrayList<>(), parseApiKeysEnv(env));
+            return readApiKeysEnv(env);
         }
-        List<String> listed = new ArrayList<>();
-        Map<String, String> named = new LinkedHashMap<>();
+        ApiKeys keys = new ApiKeys(new ArrayList<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
         if (value instanceof List<?> list) {
-            for (Object o : list) if (o != null && !String.valueOf(o).isBlank()) listed.add(String.valueOf(o));
+            for (Object o : list) if (o != null && !String.valueOf(o).isBlank()) keys.listed().add(String.valueOf(o));
         } else if (value instanceof Map<?, ?> map) {
             Map<String, Object> sorted = new TreeMap<>();
             for (Map.Entry<?, ?> e : map.entrySet()) sorted.put(String.valueOf(e.getKey()), e.getValue());
-            Map<String, String> byKey = new LinkedHashMap<>();
             for (Map.Entry<String, Object> e : sorted.entrySet()) {
                 String name = e.getKey();
                 if (name.isBlank()) {
                     throw new IllegalArgumentException("an API key's name can't be empty");
                 }
-                Object k = e.getValue();
-                if (k == null || (k instanceof String ks && ks.isEmpty())) {
-                    throw new IllegalArgumentException("API key '" + name + "' is empty");
+                Object entry = e.getValue();
+                String key;
+                List<String> roles = new ArrayList<>();
+                if (entry instanceof Map<?, ?> fields) {
+                    for (Object k : new TreeMap<>(stringKeys(fields)).keySet()) {
+                        if (!"key".equals(k) && !"roles".equals(k)) {
+                            throw new IllegalArgumentException("API key " + quote(name) + " has " + quote(String.valueOf(k))
+                                + "; give only key and roles");
+                        }
+                    }
+                    key = keyString(name, fields.get("key"));
+                    Object rawRoles = fields.get("roles");
+                    if (rawRoles instanceof List<?> rl) {
+                        for (Object r : rl) {
+                            if (!(r instanceof String rs)) {
+                                throw new IllegalArgumentException("the roles of API key " + quote(name) + " must be a list of names");
+                            }
+                            roles.add(checkRole(name, rs));
+                        }
+                    } else if (rawRoles != null) {
+                        throw new IllegalArgumentException("the roles of API key " + quote(name) + " must be a list of names");
+                    }
+                } else {
+                    key = keyString(name, entry);
                 }
-                if (!(k instanceof String key)) {
-                    throw new IllegalArgumentException("API key '" + name + "' must be a string");
-                }
-                if (byKey.containsKey(key)) {
-                    throw new IllegalArgumentException("API keys '" + byKey.get(key) + "' and '" + name
-                        + "' are the same key; give each caller its own");
-                }
-                byKey.put(key, name);
-                named.put(name, key);
+                addNamedKey(keys, name, key, roles);
             }
-        } else if (value != null && !String.valueOf(value).isBlank()) {
-            listed.add(String.valueOf(value));
+        } else if (!String.valueOf(value).isBlank()) {
+            keys.listed().add(String.valueOf(value));
         }
-        return new ApiKeys(listed, named);
+        return keys;
+    }
+
+    private static Map<String, Object> stringKeys(Map<?, ?> map) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : map.entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+        return out;
+    }
+
+    private static String quote(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private static String keyString(String name, Object value) {
+        if (value == null || (value instanceof String s && s.isEmpty())) {
+            throw new IllegalArgumentException("API key " + quote(name) + " is empty");
+        }
+        if (!(value instanceof String key)) {
+            throw new IllegalArgumentException("API key " + quote(name) + " must be a string");
+        }
+        return key;
+    }
+
+    /** A role of a named key: not empty, and without {@code ,}, {@code :} or {@code |} (D31). */
+    private static String checkRole(String name, String role) {
+        String r = role.trim();
+        if (r.isEmpty()) {
+            throw new IllegalArgumentException("API key " + quote(name) + " has an empty role");
+        }
+        if (r.indexOf(',') >= 0 || r.indexOf(':') >= 0 || r.indexOf('|') >= 0) {
+            throw new IllegalArgumentException("API key " + quote(name) + " has a role holding ',', ':' or '|'");
+        }
+        return r;
+    }
+
+    private static void addNamedKey(ApiKeys keys, String name, String key, List<String> roles) {
+        for (Map.Entry<String, String> e : keys.named().entrySet()) {
+            if (e.getValue().equals(key)) {
+                throw new IllegalArgumentException("API keys " + quote(e.getKey()) + " and " + quote(name)
+                    + " are the same key; give each caller its own");
+            }
+        }
+        keys.named().put(name, key);
+        if (!roles.isEmpty()) keys.roles().put(name, roles);
+    }
+
+    /** {@link #readApiKeysEnv(String)} without the keys' roles: name to key. */
+    public static Map<String, String> parseApiKeysEnv(String value) {
+        return readApiKeysEnv(value).named();
     }
 
     /**
-     * The keys in {@code OCTOPUS_API_KEYS}: {@code name=key} pairs separated
-     * by commas, in their order. Spaces around a name or key are dropped, and
-     * so are empty entries; a key may hold {@code =} but not {@code ,},
-     * {@code :} or {@code |} ({@code :} and {@code |} are kept for roles).
-     * Refused: an entry without a name, an empty key, a key with {@code :} or
-     * {@code |}, a name used twice and one key under two names. A message
-     * never shows a key.
+     * The keys in {@code OCTOPUS_API_KEYS}: {@code name=key} or
+     * {@code name=key:role1|role2} pairs separated by commas, in their order.
+     * Spaces around a name, key or role are dropped, and so are empty
+     * entries; a key may hold {@code =} but not {@code ,}, {@code :} or
+     * {@code |}. Refused: an entry without a name, an empty key, a key with
+     * {@code |}, an empty role, a name used twice and one key under two
+     * names. A message never shows a key.
      */
-    public static Map<String, String> parseApiKeysEnv(String value) {
-        Map<String, String> named = new LinkedHashMap<>();
-        if (value == null) return named;
+    public static ApiKeys readApiKeysEnv(String value) {
+        ApiKeys keys = new ApiKeys(new ArrayList<>(), new LinkedHashMap<>(), new LinkedHashMap<>());
+        if (value == null) return keys;
         int i = 0;
         for (String raw : value.split(",", -1)) {
             String entry = raw.trim();
@@ -191,26 +264,59 @@ public final class Caller {
             if (name.isEmpty()) {
                 throw new IllegalArgumentException(API_KEYS_ENV + ": entry " + i + " has no name; write name=key");
             }
-            String key = entry.substring(eq + 1).trim();
-            if (key.isEmpty()) {
-                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is empty");
-            }
-            if (key.indexOf(':') >= 0 || key.indexOf('|') >= 0) {
-                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name
-                    + "\" holds ':' or '|', which are kept for roles");
-            }
-            if (named.containsKey(name)) {
-                throw new IllegalArgumentException(API_KEYS_ENV + ": API key \"" + name + "\" is given twice");
-            }
-            for (Map.Entry<String, String> e : named.entrySet()) {
-                if (e.getValue().equals(key)) {
-                    throw new IllegalArgumentException(API_KEYS_ENV + ": API keys \"" + e.getKey() + "\" and \"" + name
-                        + "\" are the same key; give each caller its own");
+            String rest = entry.substring(eq + 1);
+            int colon = rest.indexOf(':');
+            String key = (colon < 0 ? rest : rest.substring(0, colon)).trim();
+            try {
+                if (key.isEmpty()) {
+                    throw new IllegalArgumentException("API key " + quote(name) + " is empty");
                 }
+                if (key.indexOf('|') >= 0) {
+                    throw new IllegalArgumentException("API key " + quote(name) + " holds ':' or '|', which are kept for roles");
+                }
+                List<String> roles = new ArrayList<>();
+                if (colon >= 0) {
+                    for (String r : rest.substring(colon + 1).split("\\|", -1)) roles.add(checkRole(name, r));
+                }
+                if (keys.named().containsKey(name)) {
+                    throw new IllegalArgumentException("API key " + quote(name) + " is given twice");
+                }
+                addNamedKey(keys, name, key, roles);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(API_KEYS_ENV + ": " + e.getMessage());
             }
-            named.put(name, key);
         }
-        return named;
+        return keys;
+    }
+
+    /**
+     * An API key middleware's {@code cache_seconds} (D31): how long a caller
+     * its lookup activity found is remembered, 0 when not given.
+     *
+     * @throws IllegalArgumentException for anything but a whole number, 0 or more
+     */
+    public static int cacheSeconds(Map<String, Object> config) {
+        Object v = config != null ? config.get("cache_seconds") : null;
+        if (v == null) return 0;
+        if ((v instanceof Integer || v instanceof Long) && ((Number) v).longValue() >= 0
+                && ((Number) v).longValue() <= Integer.MAX_VALUE) {
+            return ((Number) v).intValue();
+        }
+        throw new IllegalArgumentException("cache_seconds must be a whole number of seconds, 0 or more");
+    }
+
+    /** A token's roles (D31): its {@code roles} claim, else {@code role}; a list, or one role. */
+    public static List<String> rolesFromClaims(Map<String, Object> claims) {
+        List<String> out = new ArrayList<>();
+        if (claims == null) return out;
+        Object r = claims.get("roles");
+        if (r == null) r = claims.get("role");
+        if (r instanceof List<?> list) {
+            for (Object item : list) if (item != null) out.add(item.toString());
+        } else if (r != null) {
+            out.add(r.toString());
+        }
+        return out;
     }
 
     /** The header an API key middleware entry reads (config: first, as the pipeline reads it). */
@@ -259,6 +365,7 @@ public final class Caller {
             try {
                 if ("ApiKeyAuthMiddleware".equals(builtin)) {
                     parseApiKeys(mc.getConfig());
+                    cacheSeconds(mc.getConfig());
                     credentials.add(apiKeyHeader(mc));
                 } else if ("BearerAuthAndClaimsMiddleware".equals(builtin)) {
                     credentials.add(tokenHeader(mc));
@@ -301,6 +408,7 @@ public final class Caller {
                     case "auth" -> ctx.getAuth();
                     case "client_id" -> ctx.getClientId();
                     case "user_id" -> ctx.getUserId();
+                    case "roles" -> ctx.getRoles();
                     default -> null;
                 };
             };

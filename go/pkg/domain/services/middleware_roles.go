@@ -12,16 +12,21 @@ import (
 // --- Role Authorization Middleware ---
 
 // RoleAuthorizationMiddleware lets a request through only if the caller has
-// one of RequiredRoles, as the core's does (decision D11). The roles come from
-// the verified claims a BearerAuthAndClaimsMiddleware set before it (their
-// "roles", or else "role"), or, for a request with no claims, from RolesHeader
-// (default X-User-Roles, comma-separated). The caller can set that header, so
-// rely on it only behind a gateway that sets it. Roles match exactly.
+// one of RequiredRoles, as the core's does (decision D11). The roles are those
+// the auth middleware before it recorded (D31): a verified token's "roles"
+// (or else "role"), or an API key's. A caller someone authenticated has no
+// others. For a request nobody authenticated, RolesHeader (comma-separated)
+// counts only when TrustRolesHeader is set, as it is when a blueprint gives
+// roles_header: the caller can set that header, so name it only behind a
+// gateway that sets it and strips the client's. Roles match exactly.
 //
 // It replaces allowed_initiator_roles, which every engine refuses.
 type RoleAuthorizationMiddleware struct {
-	RequiredRoles    []string
-	RolesHeader      string
+	RequiredRoles []string
+	RolesHeader   string
+	// TrustRolesHeader makes RolesHeader count for a request nobody
+	// authenticated (D31).
+	TrustRolesHeader bool
 	Excludes         []string
 	Includes         []string
 	Exceptions       []models.MiddlewareExceptionConfig
@@ -47,31 +52,21 @@ func NewRoleAuthorizationMiddleware(requiredRoles []string, rolesHeader string, 
 	}
 }
 
-// callerRoles are the verified claims' roles when the request has claims,
-// and otherwise the roles header's.
+// callerRoles are the roles the auth middleware recorded, else the verified
+// claims' (D31). A caller someone authenticated has no others; the roles
+// header counts only when trusted and nobody authenticated.
 func (m *RoleAuthorizationMiddleware) callerRoles(c *gin.Context) []string {
+	if v, exists := c.Get(CallerRoles); exists {
+		if roles, ok := v.([]string); ok {
+			return roles
+		}
+	}
 	if v, exists := c.Get("auth_claims"); exists {
 		claims, _ := v.(map[string]interface{})
-		r, ok := claims["roles"]
-		if !ok || r == nil {
-			r = claims["role"]
-		}
-		switch roles := r.(type) {
-		case nil:
-			return nil
-		case []interface{}:
-			out := make([]string, 0, len(roles))
-			for _, item := range roles {
-				if item != nil {
-					out = append(out, fmt.Sprint(item))
-				}
-			}
-			return out
-		case []string:
-			return roles
-		default:
-			return []string{fmt.Sprint(roles)}
-		}
+		return rolesFromClaims(claims)
+	}
+	if v, exists := c.Get(CallerAuth); (exists && v != nil) || !m.TrustRolesHeader {
+		return nil
 	}
 	var out []string
 	for _, part := range strings.Split(c.GetHeader(m.RolesHeader), ",") {

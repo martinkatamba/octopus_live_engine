@@ -2380,7 +2380,34 @@ through the Python SDK.
         from the blueprint and the environment, a token's roles, the
         header rule, the lookup, its cache, 503s and a mapped error, load
         refusals); `D31RolesTests.cs`; `rust/tests/d31_roles_test.rs`.
-  - [ ] Go and Java, each by its own tests.
+  - [x] Go and Java, each by its own tests (prepared 2026-12-19). Both
+        close the roles-header bypass: the header counts only when the
+        blueprint gives `roles_header` and nobody authenticated.
+      - Go: `NamedKey` stays as it was (comparable, so v1 code still
+        builds); the roles come in the new `APIKeys` (`Listed`, `Named`,
+        `Roles`) from `ReadAPIKeys`, `ReadAPIKeysFrom` and
+        `ReadAPIKeysEnv`, and `ParseAPIKeys*` keep their signatures
+        without the roles. `CacheSeconds` makes the load check (a JSON
+        blueprint's whole numbers count). `CallerRoles` (`roles`) in the
+        gin context, set by both auth middlewares;
+        `ApiKeyAuthMiddleware.KeyRoles` and `SetLookup`;
+        `NewApiKeyLookupFailed`, `APIKeySHA256`, `KeyLookupCacheMax`;
+        `RoleAuthorizationMiddleware.TrustRolesHeader`. The lookup's own
+        error maps as a step's does (its name in the Unwrap chain, or a
+        part of its message), 503 without a code.
+      - Java: `Caller.ApiKeys` gains `roles` (the two-argument
+        constructor stays); `Caller.readApiKeysEnv`, `cacheSeconds`,
+        `rolesFromClaims`; `LiveRequestContext.roles`;
+        `ApiKeyAuthMiddleware` `keyRoles`, `lookupActivity`,
+        `cacheSeconds`, `apiKeySha256`, `staticCaller`;
+        `ApiKeyLookupFailedException`; `RoleAuthorizationMiddleware`
+        trusts the header only once `setRolesHeader` names one. Java's
+        direct middleware errors don't apply an `exceptions:` entry's
+        code or message, so the lookup builds the mapped error itself.
+      - Tests: `go/tests/d31_roles_test.go`, `D31RolesTest.java`; the
+        header tests in `role_middleware_test.go` and
+        `BlueprintRulesTest` now name the header, and the env tests
+        no longer refuse `a=key:role`.
   - [ ] The visualizer's approve call, which sends `X-User-Roles`
         (answer 1).
   - [ ] The public docs and `blueprint-reference.md`, with the releases

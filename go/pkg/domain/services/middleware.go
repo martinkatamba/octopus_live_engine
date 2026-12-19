@@ -496,6 +496,8 @@ func (m *BearerAuthAndClaimsMiddleware) Handler() gin.HandlerFunc {
 		if v := firstClaim(claims, "client_id", "azp"); v != nil {
 			c.Set(CallerClientID, v)
 		}
+		// The roles the role check reads (D31).
+		c.Set(CallerRoles, rolesFromClaims(claims))
 		c.Next()
 	}
 }
@@ -543,7 +545,9 @@ type ApiKeyAuthMiddleware struct {
 	// the first 8 hex digits of its SHA-256 (D30).
 	ValidKeys map[string]bool
 	// NamedKeys are keys given by name (D30); a caller with one is its name.
-	NamedKeys        []models.NamedKey
+	NamedKeys []models.NamedKey
+	// KeyRoles are the roles of the caller with a named key, by its name (D31).
+	KeyRoles         map[string][]string
 	AuthAny          bool
 	AllowAnonymous   bool
 	HeaderName       string
@@ -552,6 +556,9 @@ type ApiKeyAuthMiddleware struct {
 	Exceptions       []models.MiddlewareExceptionConfig
 	ActivityExecutor ports.IActivityExecutor
 	Dispatcher       ports.IAsyncActivityDispatcher
+	// lookup asks an activity about keys no static key matches (D31); see
+	// SetLookup.
+	lookup *keyLookup
 }
 
 func NewApiKeyAuthMiddleware(keys []string, excludes []string, exceptions []models.MiddlewareExceptionConfig, executor ports.IActivityExecutor, dispatcher ...ports.IAsyncActivityDispatcher) *ApiKeyAuthMiddleware {
@@ -588,14 +595,24 @@ func (m *ApiKeyAuthMiddleware) Handler() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		clientID := m.match(reqKey)
-		if clientID == "" {
+		caller := m.staticCaller(reqKey)
+		if caller == nil && reqKey != "" && m.lookup != nil {
+			found, failed := m.find(c, reqKey)
+			if failed != nil {
+				RespondMiddlewareError(c, failed, m.Exceptions, m.ActivityExecutor, m.Dispatcher)
+				return
+			}
+			caller = found
+		}
+		if caller == nil {
 			RespondMiddlewareError(c, NewInvalidApiKeyException(fmt.Sprintf("Invalid or missing '%s' header", m.HeaderName)), m.Exceptions, m.ActivityExecutor, m.Dispatcher)
 			return
 		}
-		// The caller (D30): an application, so client_id, never user_id.
+		// The caller (D30): an application, so client_id, never user_id;
+		// and its roles (D31).
 		c.Set(CallerAuth, "api_key")
-		c.Set(CallerClientID, clientID)
+		c.Set(CallerClientID, caller.clientID)
+		c.Set(CallerRoles, caller.roles)
 		c.Next()
 	}
 }
@@ -1256,8 +1273,9 @@ func BuildMiddlewareFromConfig(
 
 	case "RoleAuthorizationMiddleware":
 		roles := getStringSliceFromMap(cfg.Config, "required_roles", nil)
-		hdr := getStringFromMap(cfg.Config, "roles_header", "X-User-Roles")
+		hdr, named := roleHeaderConfig(cfg)
 		mw := NewRoleAuthorizationMiddleware(roles, hdr, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
+		mw.TrustRolesHeader = named
 		mw.Includes = cfg.Includes
 		return mw.Handler()
 
@@ -1267,13 +1285,16 @@ func BuildMiddlewareFromConfig(
 
 	case "ApiKeyAuthMiddleware":
 		// A blueprint's keys were checked when it loaded.
-		keys, named, _ := models.ParseAPIKeys(cfg.Config)
-		mw := NewApiKeyAuthMiddleware(keys, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
-		mw.NamedKeys = named
+		keys, _ := models.ReadAPIKeys(cfg.Config)
+		mw := NewApiKeyAuthMiddleware(keys.Listed, cfg.Excludes, cfg.Exceptions, executor, dispatcher)
+		mw.NamedKeys = keys.Named
+		mw.KeyRoles = keys.Roles
 		mw.HeaderName = getStringFromMap(cfg.Config, "header_name", "X-API-Key")
 		mw.Includes = cfg.Includes
 		mw.AuthAny = strings.EqualFold(cfg.AuthMode, "any")
 		mw.AllowAnonymous = getBoolFromMap(cfg.Config, "allow_anonymous", false)
+		cacheSeconds, _ := models.CacheSeconds(cfg.Config)
+		mw.SetLookup(cfg.Activity, cacheSeconds)
 		return mw.Handler()
 
 	case "RedisCacheMiddleware":

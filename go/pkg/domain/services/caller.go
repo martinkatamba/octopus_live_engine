@@ -12,11 +12,13 @@ import (
 	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/ports"
 )
 
-// The context keys an auth middleware records the caller under (D30).
+// The context keys an auth middleware records the caller under (D30), and
+// its roles, which the role check reads (D31).
 const (
 	CallerAuth     = "auth"
 	CallerClientID = "client_id"
 	CallerUserID   = "user_id"
+	CallerRoles    = "roles"
 )
 
 // AuthCheckName is the auth check's name in the chain. Nobody declares it.
@@ -30,24 +32,8 @@ func APIKeyFingerprint(key string) string {
 	return "key:" + hex.EncodeToString(sum[:4])
 }
 
-// match is the client_id of the caller with key, or "" when no key matches.
-// Keys are compared in constant time.
-func (m *ApiKeyAuthMiddleware) match(key string) string {
-	if key == "" {
-		return ""
-	}
-	presented := []byte(key)
-	for _, nk := range m.NamedKeys {
-		if subtle.ConstantTimeCompare([]byte(nk.Key), presented) == 1 {
-			return nk.Name
-		}
-	}
-	for k := range m.ValidKeys {
-		if subtle.ConstantTimeCompare([]byte(k), presented) == 1 {
-			return APIKeyFingerprint(k)
-		}
-	}
-	return ""
+func constantTimeEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // firstClaim is the first of names the claims hold a value for.
