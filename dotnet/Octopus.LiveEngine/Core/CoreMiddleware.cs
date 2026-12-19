@@ -20,9 +20,10 @@ public interface IPostResponseMiddleware
 internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddleware
 {
     // What middleware and handlers leave on the request, as the core names it: the
-    // caller (D30) is auth, client_id and user_id.
+    // caller (D30) is auth, client_id and user_id, and its roles (D31), which the
+    // role check reads.
     private static readonly string[] ContextKeys =
-        { "auth_claims", "workflow_injections", "correlation_id", "job_id", "auth", "client_id", "user_id" };
+        { "auth_claims", "workflow_injections", "correlation_id", "job_id", "auth", "client_id", "user_id", "roles" };
 
     private readonly CoreMiddlewareHandle _handle;
     private readonly CorePipelineManager _pipeline;

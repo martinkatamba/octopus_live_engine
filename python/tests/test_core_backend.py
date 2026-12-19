@@ -199,10 +199,13 @@ def test_core_middleware_roles_body_limits_cache_and_audit():
     from octopus_live.domain.services.middleware import (
         PayloadValidationMiddleware, RedisCacheMiddleware, ResponseAuditMiddleware, RoleAuthorizationMiddleware)
 
-    _, client = _app_with(RoleAuthorizationMiddleware(required_roles=["admin"]), _Acts())
+    # The roles header counts only when it's named (D31), as for a gateway.
+    _, client = _app_with(RoleAuthorizationMiddleware(required_roles=["admin"], roles_header="X-User-Roles"), _Acts())
     assert client.get("/api/v1.0.0/mw/run", headers={"X-User-Roles": "admin"}).status_code == 200
     denied = client.get("/api/v1.0.0/mw/run", headers={"X-User-Roles": "guest"})
     assert denied.status_code == 403 and denied.json()["error"] == "UserNotAuthorized"
+    _, client = _app_with(RoleAuthorizationMiddleware(required_roles=["admin"]), _Acts())
+    assert client.get("/api/v1.0.0/mw/run", headers={"X-User-Roles": "admin"}).status_code == 403
 
     _, client = _app_with(PayloadValidationMiddleware(max_body_size_bytes=16, require_json_body=True,
                                                       required_fields=["name"]), _Acts(), method="POST")

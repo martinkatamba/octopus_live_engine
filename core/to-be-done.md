@@ -2352,17 +2352,35 @@ through the Python SDK.
         `OnTheCoreTheBuiltInsAreTheCores` sets `roles_header`, and
         `TheRolesHeaderCountsOnlyWhenTheBlueprintNamesIt` checks the
         bypass is closed on the core.
-      - Still open in the hosts: the Python SDK always hands the core a
-        `roles_header`, so on the core it still trusts the header until
-        the Python step. .NET's `CoreMiddleware.ContextKeys` and the Python
-        SDK's `_core_request` don't carry `roles` from one core middleware
-        to the next yet, so a key's roles don't reach the role check there
-        (it refuses, as a caller someone authenticated has no other roles),
-        and neither gives activities `_injected_roles` yet.
-  - [ ] .NET, Rust and Python on the core: their hosts pass the roles
-        through and run the lookup activity through their executors; the
-        Python SDK hands the core what its middleware read.
-  - [ ] Go, the Python engine and Java, each by its own tests.
+      - Left open for the hosts step (done below): the Python SDK always
+        handed the core a `roles_header`, and neither .NET nor Python
+        carried `roles` between core middlewares or gave `_injected_roles`.
+  - [x] .NET, Rust and Python on the core (prepared 2026-12-19): their
+        hosts pass the roles through and run the lookup activity through
+        their executors; the Python SDK hands the core what its middleware
+        read. The Python engine came with it, as the two share the
+        middleware classes.
+      - .NET: `roles` joins `CoreMiddleware.ContextKeys`, so a key's roles
+        reach the role check; declared routes give activities
+        `_injected_roles`. The lookup activity runs through the core's
+        executor, as `exceptions:` activities do.
+      - Python: `parse_api_keys` returns `ApiKeys` (`listed`, `named`,
+        `roles`) and replaces `configured_api_keys`; the load checks
+        `cache_seconds`. Bearer sets `request.state.roles`;
+        `ApiKeyAuthMiddleware` gives a key's roles and, with `activity`,
+        runs the lookup in Python on both engines (`core_config` is None
+        then, so the middleware's `exceptions` map the activity's error;
+        503 `ApiKeyLookupFailed` otherwise), with the 10 000 cap on
+        `cache_seconds`. `RoleAuthorizationMiddleware.roles_header`
+        defaults to None and is sent to the core only when given.
+        `_core_request` and the post-response context carry `roles`; the
+        Python engine's routes give `_injected_roles`.
+      - Rust: nothing to change past the core step.
+      - Tests: `python/tests/test_d31_roles.py` (both engines: key roles
+        from the blueprint and the environment, a token's roles, the
+        header rule, the lookup, its cache, 503s and a mapped error, load
+        refusals); `D31RolesTests.cs`; `rust/tests/d31_roles_test.rs`.
+  - [ ] Go and Java, each by its own tests.
   - [ ] The visualizer's approve call, which sends `X-User-Roles`
         (answer 1).
   - [ ] The public docs and `blueprint-reference.md`, with the releases
