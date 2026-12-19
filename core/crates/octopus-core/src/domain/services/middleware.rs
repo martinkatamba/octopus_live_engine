@@ -10,8 +10,9 @@ mod tests;
 
 pub use builtins::*;
 pub use factory::{
-    api_keys_from_config, auth_cover, build_auth_check, build_middleware,
-    build_middleware_with_hooks, validate_blueprint_middleware, ApiKeys, MiddlewareHooks,
+    api_keys_from, api_keys_from_config, auth_cover, build_auth_check, build_middleware,
+    build_middleware_with_hooks, parse_api_keys_env, validate_blueprint_middleware, ApiKeys,
+    MiddlewareHooks, API_KEYS_ENV,
 };
 pub use request::{
     Decision, ErrorResponder, Middleware, RequestMeta, Response, ResponseMeta, JSON_CONTENT_TYPE,

@@ -20,7 +20,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.types import ASGIApp
 
 from ..models.models import MiddlewareExceptionConfig, ExecutionState, ExecutionStatus, StepExecutionTrace
-from ..models.models import parse_audit_fields
+from ..models.models import configured_api_keys, parse_audit_fields
 
 logger = logging.getLogger("OctopusLive.Middleware")
 
@@ -782,7 +782,8 @@ class ApiKeyAuthMiddleware(LiveMiddleware):
             **config
         )
         # No configured keys means no request passes: there are no built-in keys to fall back on.
-        keys_input = api_keys if api_keys is not None else config.get("valid_keys")
+        # With none given, the keys in OCTOPUS_API_KEYS, each by name.
+        keys_input = api_keys if api_keys is not None else configured_api_keys(config)
         # Keys by name (D30): the caller is known by its key's name.
         self.named_keys: Dict[str, str] = {}
         if isinstance(keys_input, dict):

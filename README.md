@@ -239,7 +239,7 @@ Routes declared in a blueprint's `api:` block are served next to these. In every
 
 ## Security defaults
 
-- **`ApiKeyAuthMiddleware`** accepts only the keys in its `valid_keys` (or `api_keys`); with no keys configured it refuses every request. There are no built-in keys.
+- **`ApiKeyAuthMiddleware`** accepts only the keys in its `valid_keys` (or `api_keys`), or with neither, those in the `OCTOPUS_API_KEYS` environment variable (`name=key` pairs, separated by commas); with no keys at all it refuses every request. There are no built-in keys.
 - **`BearerAuthAndClaimsMiddleware`** verifies tokens with the validator you register in code, or as HS256 JWTs signed with `jwt_secret` from the blueprint or the `OCTOPUS_JWT_SECRET` environment variable (`exp` and `nbf` are checked). With none of these it refuses every request.
 - An unknown middleware name in a blueprint is ignored, so check the spelling.
 

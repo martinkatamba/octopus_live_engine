@@ -803,7 +803,7 @@ blueprints name differently once.
 | Name (aliases) | Settings (default) |
 |---|---|
 | `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. Records the caller: `auth: jwt`, `user_id` (the `user_id` claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`). `allow_anonymous` (false): let a request without a token on. |
-| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key. With none, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key` and `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list). `allow_anonymous` (false): let a request without a key on. |
+| `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key. With neither, the keys in the `OCTOPUS_API_KEYS` environment variable, `name=key` pairs separated by commas. With no keys at all, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key` and `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list). `allow_anonymous` (false): let a request without a key on. |
 | `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the token's `roles` or `role` claim, or else from the `roles_header` header (`X-User-Roles`, comma-separated). |
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
 | `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
@@ -840,6 +840,20 @@ A list of keys keeps working; a caller with a listed key gets `key:` and
 the first 8 hex digits of the key's SHA-256 as its `client_id`, enough to
 tell keys apart and see which to rotate. The key itself never reaches the
 audit, the job or a log. Keys are compared in constant time.
+
+**Keep the keys out of the blueprint** by leaving out `api_keys` and
+`valid_keys`. The middleware then reads `OCTOPUS_API_KEYS` when the
+blueprint loads, as `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`:
+
+```sh
+export OCTOPUS_API_KEYS="checkout-web=k-7f3a9c, partner-acme=k-91be42"
+```
+
+Each entry is `name=key`, and the name is the caller's `client_id`, as in
+the map above. Spaces around a name or key don't count, and a key may hold
+`=` but not `,`, `:` or `|` (`:` and `|` are kept for giving a key roles). Keys in the blueprint win: with `api_keys` or
+`valid_keys` given, even as an empty list, the variable isn't read. Every
+API key middleware without keys of its own reads the same variable.
 
 **`fields`** on the audit says what its activity gets, and nothing else:
 
@@ -1035,6 +1049,7 @@ ignored:
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
 | An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
+| For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `:` or `|`, a name given twice, or one key under two names (the message never shows a key) | `name=key` pairs, separated by commas: a name and its own key for each caller. |
 | An audit field that is unknown, arrives under the same name as another, or names a credential header (`Authorization`, `Cookie`, `Proxy-Authorization`, `X-API-Key`, or the auth middlewares' own headers) | A name from the list, `claim:`, `header:` or `query:`; each arriving once. An audit never records a credential. |
 
 The last three (decision D29) are refused from core 0.6.0 and every SDK's
@@ -1046,6 +1061,10 @@ The `auth`, API key and audit field checks (decision D30) are made from
 core 0.7.0 and every SDK's release with it: Python 6.0.0, .NET 5.0.0,
 Rust 4.0.0, Java 6.0.0 and `go/v1.5.0`. Before that `auth` and `fields`
 were ignored, and API keys could only be given as a list.
+
+`OCTOPUS_API_KEYS` is read, and checked, from the release after D30's (not
+released yet). Before that an API key middleware without keys refused every
+request, whatever the environment held.
 
 The Python SDK refuses `allowed_initiator_roles` (and its alias
 `allowed_roles`) from `octopus-live-wire` 2.0.0. Before that it accepted the

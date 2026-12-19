@@ -2277,9 +2277,39 @@ through the Python SDK.
       By hand, on `main`: run `java` with `publish`, approve the `maven`
       deployment, then press *Publish* at central.sonatype.com. Once
       Central serves 6.0.0, remove the README note.
-- [ ] After D30: read named API keys from the environment (such as
+- [x] After D30: read named API keys from the environment (such as
       `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
-      (D30's answer 6).
+      (D30's answer 6). Prepared 2026-12-19; not released yet.
+      - An API key middleware with neither `api_keys` nor `valid_keys`
+        reads `OCTOPUS_API_KEYS` when the blueprint loads: `name=key`
+        pairs, separated by commas; spaces around a name or key dropped,
+        empty entries skipped, a key may hold `=` but not `,`, `:` or `|`
+        (kept for roles, `name=key:role1|role2`; see roles for named keys,
+        below). Each key is
+        named, so its name is the caller's `client_id`. Keys in the
+        blueprint win, even an empty list; a null counts as none.
+      - Refused at load, as the named-key checks are: an entry without a
+        name, an empty key, a key with `:` or `|`, a name given twice, one
+        key under two names.
+        The message names the entry's position or name, never a key.
+        Unset or blank: no keys, as before (every request refused).
+      - The core (`API_KEYS_ENV`, `api_keys_from`, `parse_api_keys_env`;
+        .NET and the Rust SDK get it from the core), Go
+        (`models.APIKeysEnv`, `ParseAPIKeysFrom`, `ParseAPIKeysEnv`),
+        Java (`Caller.API_KEYS_ENV`, `parseApiKeys(config, env)`,
+        `parseApiKeysEnv`) and the Python engine (`parse_api_keys_env`,
+        `configured_api_keys`; on the core too, as the SDK hands the core
+        the keys it read). Tests in each: the core's unit tests, the Rust
+        SDK's `api_keys_env_test` (sets the variable in its own test
+        binary), Go's `api_keys_env_test.go`, Java's `ApiKeysEnvTest` (Java
+        can't set its environment, so it passes the value in) and Python's
+        `test_d30_caller.py` on both engines. .NET has no test of its own:
+        on Unix, .NET's `Environment.SetEnvironmentVariable` doesn't reach
+        the core's `getenv`.
+      - Docs: `blueprint-reference.md` (the middleware row, "Keep the keys
+        out of the blueprint", the load refusal row) and the root README.
+      - An addition, so a minor in each SDK; the "Upgrading to" notes come
+        with the release.
 - [ ] After D30: roles for named keys
       (`partner-acme: {key: ..., roles: [partner]}`), so a caller with an
       API key can pass `RoleAuthorizationMiddleware` (D30's answer 12).
