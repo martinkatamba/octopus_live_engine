@@ -33,10 +33,12 @@ middlewares:
   - name: ResponseAuditMiddleware
     activity: Audit
     includes: [/api/v1.0.0/shop/orders]
-  # A built-in only the core has.
+  # A built-in only the core has. The roles header counts because the
+  # blueprint names it, as for a gateway (D31).
   - name: RoleAuthorizationMiddleware
     config:
       required_roles: [admin]
+      roles_header: X-User-Roles
     includes: [/api/v1.0.0/shop/admin]
 api:
   - route: /api/v1.0.0/shop/admin
@@ -77,11 +79,11 @@ steps:
         }
     }
 
-    private static async Task<Server> Serve(string? apiKey = null, EngineOptions? options = null)
+    private static async Task<Server> Serve(string? apiKey = null, EngineOptions? options = null, string? blueprint = null)
     {
         var octopus = new OctopusLiveEngine(apiKey, options: options);
         var path = Path.Combine(Directory.CreateTempSubdirectory("octopus-shop-").FullName, "shop.yaml");
-        await File.WriteAllTextAsync(path, Blueprint);
+        await File.WriteAllTextAsync(path, blueprint ?? Blueprint);
         octopus.LoadBlueprintFile(path);
 
         var builder = WebApplication.CreateBuilder();
@@ -295,6 +297,19 @@ steps:
         req.Headers.Add("X-User-Roles", "admin");
         using var ok = await server.Client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheRolesHeaderCountsOnlyWhenTheBlueprintNamesIt()
+    {
+        // D31: a client's own X-User-Roles no longer passes the role check.
+        var unnamed = Blueprint.Replace("      roles_header: X-User-Roles\n", "");
+        Assert.NotEqual(Blueprint, unnamed);
+        await using var server = await Serve(blueprint: unnamed);
+        using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1.0.0/shop/admin");
+        req.Headers.Add("X-User-Roles", "admin");
+        using var res = await server.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
     }
 
     [Fact]

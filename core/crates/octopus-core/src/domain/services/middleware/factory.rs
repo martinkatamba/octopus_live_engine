@@ -142,6 +142,8 @@ pub fn build_middleware_with_hooks(
             );
             mw.includes = cfg.includes.clone();
             mw.role_extractor = hooks.role_extractor.clone();
+            // The header counts only when the blueprint names it (D31).
+            mw.trust_roles_header = cfg.config.get("roles_header").is_some_and(|v| !v.is_null());
             Some(Arc::new(mw))
         }
         "correlationidmiddleware" | "correlationid" | "requestidmiddleware" | "requestid" => {
@@ -151,17 +153,24 @@ pub fn build_middleware_with_hooks(
             Some(Arc::new(mw))
         }
         "apikeyauthmiddleware" | "apikeyauth" | "apikey" | "apikeyauthmw" => {
-            let (keys, named) = api_keys_from_config(&cfg.config).unwrap_or_default();
+            let keys = api_keys_from_config(&cfg.config).unwrap_or_default();
+            // The activity that looks up other keys (D31).
+            let lookup = (!cfg.activity.trim().is_empty()).then(|| {
+                let cache = get_int_from_map(&cfg.config, "cache_seconds", 0).max(0) as u64;
+                KeyLookup::new(&cfg.activity, executor.clone(), cache)
+            });
             let mut mw = ApiKeyAuthMiddleware::new(
-                keys,
+                keys.listed,
                 cfg.excludes.clone(),
                 cfg.exceptions.clone(),
                 executor,
                 dispatcher,
             );
+            mw.key_roles = keys.roles;
+            mw.lookup = lookup;
             mw.header_name = get_string_from_map(&cfg.config, "header_name", "X-API-Key");
             mw.includes = cfg.includes.clone();
-            mw.named_keys = named;
+            mw.named_keys = keys.named;
             mw.auth_any = cfg.auth_any();
             mw.allow_anonymous = get_bool_from_map(&cfg.config, "allow_anonymous", false);
             Some(Arc::new(mw))
@@ -372,19 +381,29 @@ pub fn build_auth_check(
     Some((last?, Arc::new(check)))
 }
 
-/// An API key middleware's keys: those given in a list, and those given by
-/// name as `(name, key)`.
-pub type ApiKeys = (Vec<String>, Vec<(String, String)>);
+/// An API key middleware's keys: those given in a list, those given by name,
+/// and the roles of named keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ApiKeys {
+    /// Keys given in a list; a caller with one is its fingerprint (D30).
+    pub listed: Vec<String>,
+    /// Keys given by name, as `(name, key)`; a caller with one is its name.
+    pub named: Vec<(String, String)>,
+    /// The roles of named keys, by name (D31); a key without roles has none.
+    pub roles: BTreeMap<String, Vec<String>>,
+}
 
 /// The environment variable an API key middleware reads its keys from when
-/// its config gives none: `name=key` pairs, separated by commas.
+/// its config gives none: `name=key` pairs (or `name=key:role1|role2`, D31),
+/// separated by commas.
 pub const API_KEYS_ENV: &str = "OCTOPUS_API_KEYS";
 
-/// An API key middleware's keys: `(listed, named)`. `api_keys` wins over
-/// `valid_keys`; each may be a list or a map from a name to a key (D30).
-/// With neither, the keys come from `OCTOPUS_API_KEYS`, as `jwt_secret`
-/// falls back to `OCTOPUS_JWT_SECRET`. Refused: a map with an empty name or
-/// key, a key that isn't a string, and one key under two names.
+/// An API key middleware's keys. `api_keys` wins over `valid_keys`; each may
+/// be a list or a map from a name to a key (D30), or to `{key, roles}`
+/// (D31). With neither, the keys come from `OCTOPUS_API_KEYS`, as
+/// `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`. Refused: a map with an
+/// empty name or key, a key that isn't a string, one key under two names,
+/// and roles that aren't a list of plain names.
 pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
     api_keys_from(config, std::env::var(API_KEYS_ENV).ok().as_deref())
 }
@@ -393,80 +412,163 @@ pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
 pub fn api_keys_from(config: &ValueMap, env: Option<&str>) -> Result<ApiKeys, String> {
     let given = |key: &str| config.get(key).filter(|v| !matches!(v, Value::Null));
     match given("api_keys").or_else(|| given("valid_keys")) {
-        Some(Value::Array(items)) => Ok((
-            items
+        Some(Value::Array(items)) => Ok(ApiKeys {
+            listed: items
                 .iter()
                 .filter_map(|v| v.as_str().map(|s| s.to_string()))
                 .collect(),
-            Vec::new(),
-        )),
+            ..ApiKeys::default()
+        }),
         Some(Value::Object(map)) => {
-            let mut named: Vec<(String, String)> = Vec::with_capacity(map.len());
-            for (name, key) in map {
+            let mut keys = ApiKeys::default();
+            for (name, entry) in map {
                 if name.trim().is_empty() {
                     return Err("an API key's name can't be empty".to_string());
                 }
-                let key = match key {
-                    Value::String(k) if !k.is_empty() => k.clone(),
-                    Value::String(_) | Value::Null => {
-                        return Err(format!("API key {:?} is empty", name))
-                    }
-                    _ => return Err(format!("API key {:?} must be a string", name)),
+                let (key, roles) = match entry {
+                    Value::Object(fields) => named_key_with_roles(name, fields)?,
+                    other => (key_string(name, Some(other))?, Vec::new()),
                 };
-                if let Some((other, _)) = named.iter().find(|(_, k)| *k == key) {
-                    return Err(format!(
-                        "API keys {:?} and {:?} are the same key; give each caller its own",
-                        other, name
-                    ));
-                }
-                named.push((name.clone(), key));
+                add_named_key(&mut keys, name, key, roles)?;
             }
-            Ok((Vec::new(), named))
+            Ok(keys)
         }
-        Some(_) => Ok((Vec::new(), Vec::new())),
-        None => Ok((Vec::new(), parse_api_keys_env(env.unwrap_or(""))?)),
+        Some(_) => Ok(ApiKeys::default()),
+        None => parse_api_keys_env(env.unwrap_or("")),
     }
 }
 
-/// The keys in `OCTOPUS_API_KEYS`: `name=key` pairs separated by commas, as
-/// `(name, key)`. Spaces around a name or key are dropped, and so are empty
-/// entries; a key may hold `=` but not `,`, `:` or `|` (`:` and `|` are
-/// kept for roles). Refused: an entry without a name, an empty key, a key
-/// with `:` or `|`, a name used twice and one key under two names. A
-/// message never shows a key.
-pub fn parse_api_keys_env(value: &str) -> Result<Vec<(String, String)>, String> {
-    let mut named: Vec<(String, String)> = Vec::new();
+/// A named key's key: a non-empty string.
+fn key_string(name: &str, value: Option<&Value>) -> Result<String, String> {
+    match value {
+        Some(Value::String(k)) if !k.is_empty() => Ok(k.clone()),
+        Some(Value::String(_)) | Some(Value::Null) | None => {
+            Err(format!("API key {:?} is empty", name))
+        }
+        _ => Err(format!("API key {:?} must be a string", name)),
+    }
+}
+
+/// A named key given as `{key, roles}` (D31).
+fn named_key_with_roles(name: &str, fields: &ValueMap) -> Result<(String, Vec<String>), String> {
+    if let Some(other) = fields.keys().find(|k| *k != "key" && *k != "roles") {
+        return Err(format!(
+            "API key {:?} has {:?}; give only key and roles",
+            name, other
+        ));
+    }
+    let key = key_string(name, fields.get("key"))?;
+    let roles = match fields.get("roles") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => {
+            let mut roles = Vec::with_capacity(items.len());
+            for item in items {
+                match item.as_str() {
+                    Some(r) => roles.push(check_role(name, r)?),
+                    None => {
+                        return Err(format!(
+                            "the roles of API key {:?} must be a list of names",
+                            name
+                        ))
+                    }
+                }
+            }
+            roles
+        }
+        Some(_) => {
+            return Err(format!(
+                "the roles of API key {:?} must be a list of names",
+                name
+            ))
+        }
+    };
+    Ok((key, roles))
+}
+
+/// A role of a named key: not empty, and without `,`, `:` or `|`, which
+/// separate keys and roles in `OCTOPUS_API_KEYS` (D31).
+fn check_role(name: &str, role: &str) -> Result<String, String> {
+    let role = role.trim();
+    if role.is_empty() {
+        return Err(format!("API key {:?} has an empty role", name));
+    }
+    if role.contains([',', ':', '|']) {
+        return Err(format!(
+            "API key {:?} has a role holding ',', ':' or '|'",
+            name
+        ));
+    }
+    Ok(role.to_string())
+}
+
+/// Adds a named key, refusing one key under two names.
+fn add_named_key(
+    keys: &mut ApiKeys,
+    name: &str,
+    key: String,
+    roles: Vec<String>,
+) -> Result<(), String> {
+    if let Some((other, _)) = keys.named.iter().find(|(_, k)| *k == key) {
+        return Err(format!(
+            "API keys {:?} and {:?} are the same key; give each caller its own",
+            other, name
+        ));
+    }
+    keys.named.push((name.to_string(), key));
+    if !roles.is_empty() {
+        keys.roles.insert(name.to_string(), roles);
+    }
+    Ok(())
+}
+
+/// The keys in `OCTOPUS_API_KEYS`: `name=key` or `name=key:role1|role2`
+/// pairs separated by commas. Spaces around a name, key or role are
+/// dropped, and so are empty entries; a key may hold `=` but not `,`, `:` or
+/// `|`. Refused: an entry without a name, an empty key, a key with `|`, an
+/// empty role, a name used twice and one key under two names. A message
+/// never shows a key.
+pub fn parse_api_keys_env(value: &str) -> Result<ApiKeys, String> {
+    let mut keys = ApiKeys::default();
     let entries = value.split(',').map(str::trim).filter(|e| !e.is_empty());
     for (i, entry) in entries.enumerate() {
-        let err = |msg: &str| format!("{}: entry {} {}", API_KEYS_ENV, i + 1, msg);
-        let (name, key) = match entry.split_once('=') {
-            Some((n, k)) if !n.trim().is_empty() => (n.trim(), k.trim()),
-            _ => return Err(err("has no name; write name=key")),
+        let (name, rest) = match entry.split_once('=') {
+            Some((n, k)) if !n.trim().is_empty() => (n.trim(), k),
+            _ => {
+                return Err(format!(
+                    "{}: entry {} has no name; write name=key",
+                    API_KEYS_ENV,
+                    i + 1
+                ))
+            }
+        };
+        let env_err = |msg: String| format!("{}: {}", API_KEYS_ENV, msg);
+        let (key, roles) = match rest.split_once(':') {
+            Some((k, r)) => (k.trim(), Some(r)),
+            None => (rest.trim(), None),
         };
         if key.is_empty() {
-            return Err(format!("{}: API key {:?} is empty", API_KEYS_ENV, name));
+            return Err(env_err(format!("API key {:?} is empty", name)));
         }
-        if key.contains([':', '|']) {
-            return Err(format!(
-                "{}: API key {:?} holds ':' or '|', which are kept for roles",
-                API_KEYS_ENV, name
-            ));
+        if key.contains('|') {
+            return Err(env_err(format!(
+                "API key {:?} holds ':' or '|', which are kept for roles",
+                name
+            )));
         }
-        if named.iter().any(|(n, _)| n == name) {
-            return Err(format!(
-                "{}: API key {:?} is given twice",
-                API_KEYS_ENV, name
-            ));
+        let roles = match roles {
+            Some(r) => r
+                .split('|')
+                .map(|role| check_role(name, role))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(env_err)?,
+            None => Vec::new(),
+        };
+        if keys.named.iter().any(|(n, _)| n == name) {
+            return Err(env_err(format!("API key {:?} is given twice", name)));
         }
-        if let Some((other, _)) = named.iter().find(|(_, k)| k == key) {
-            return Err(format!(
-                "{}: API keys {:?} and {:?} are the same key; give each caller its own",
-                API_KEYS_ENV, other, name
-            ));
-        }
-        named.push((name.to_string(), key.to_string()));
+        add_named_key(&mut keys, name, key.to_string(), roles).map_err(env_err)?;
     }
-    Ok(named)
+    Ok(keys)
 }
 
 /// The load checks on a blueprint's middleware (D30): API keys by name and
@@ -487,6 +589,16 @@ pub fn validate_blueprint_middleware(bp: &WorkflowBlueprint) -> Result<(), Strin
         match built_in_auth(&cfg.name) {
             Some(BuiltInAuth::ApiKey) => {
                 api_keys_from_config(&cfg.config).map_err(err)?;
+                match cfg.config.get("cache_seconds") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Int(n)) if *n >= 0 => {}
+                    Some(_) => {
+                        return Err(err(
+                            "cache_seconds must be a whole number of seconds, 0 or more"
+                                .to_string(),
+                        ))
+                    }
+                }
                 credential_headers.push(get_string_from_map(
                     &cfg.config,
                     "header_name",
