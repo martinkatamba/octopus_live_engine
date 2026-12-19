@@ -2451,7 +2451,8 @@ through the Python SDK.
          deployment uploads `octopus-core` 0.8.0, then `pypi-wire` uploads
          `octopus-live-wire` 7.0.0. Then relock `python/uv.lock`
          (`uv lock --upgrade-package octopus-core` in `python/`) in a
-         follow-up PR.
+         follow-up PR. Done 2026-12-20: both on PyPI, and the lock
+         relocked on 0.8.0.
       3. NuGet: run `ffi` on `main` with `publish`, then approve the
          `nuget` deployment.
       4. Maven: run `java` on `main` with `publish`, approve the `maven`
