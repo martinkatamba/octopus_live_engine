@@ -84,6 +84,24 @@ public abstract class LiveMiddleware {
         return null;
     }
 
+    /**
+     * The error the client gets for {@code exc}: as the matching
+     * {@code exceptions} entry answers it, with the entry's code and message
+     * when it gives them and its headers added, and the error's own name, as
+     * in the core. {@code exc} itself when no entry matches.
+     */
+    public OctopusMiddlewareException answered(OctopusMiddlewareException exc) {
+        MiddlewareExceptionConfig ec = findExceptionConfig(exc);
+        if (ec == null) return exc;
+        int code = ec.getCode() > 0 ? ec.getCode() : exc.getStatusCode();
+        String message = ec.getMessage() != null && !ec.getMessage().isEmpty() ? ec.getMessage() : exc.getDetail();
+        Map<String, String> headers = new HashMap<>(exc.getHeaders());
+        if (ec.getHeaders() != null) headers.putAll(ec.getHeaders());
+        OctopusMiddlewareException out = new OctopusMiddlewareException(exc.getErrorName(), code, message, exc.getDetails(), headers);
+        out.initCause(exc);
+        return out;
+    }
+
     public void handleException(LiveRequestContext ctx, Exception exc) {
         MiddlewareExceptionConfig excCfg = findExceptionConfig(exc);
         if (excCfg != null && excCfg.getActivity() != null && !excCfg.getActivity().isBlank()) {

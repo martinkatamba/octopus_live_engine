@@ -8,7 +8,9 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class MiddlewareExceptionConfig {
     private String exception;
-    private int code = 400;
+    // 0 when the entry gives no code: a middleware's error keeps its own, and
+    // a step's failure answers 400.
+    private int code = 0;
     private String message;
     private String activity;
     @JsonProperty("async")
@@ -20,6 +22,7 @@ public class MiddlewareExceptionConfig {
     public String getException() { return exception; }
     public void setException(String exception) { this.exception = exception; }
 
+    /** The entry's HTTP code; 0 when it gives none. */
     public int getCode() { return code; }
     public void setCode(int code) { this.code = code; }
 

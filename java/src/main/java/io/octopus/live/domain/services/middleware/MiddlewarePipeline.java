@@ -263,8 +263,11 @@ public class MiddlewarePipeline {
                     return;
                 }
             } catch (OctopusMiddlewareException exc) {
-                mw.handleException(ctx, exc);
-                throw exc;
+                // As the middleware's exceptions entry answers it, and its
+                // activity sees that answer, as in the core.
+                OctopusMiddlewareException answered = mw.answered(exc);
+                mw.handleException(ctx, answered);
+                throw answered;
             }
         }
     }
