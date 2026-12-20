@@ -55,6 +55,12 @@ isn't on Maven Central. What can break (decision D31):
   - `cache_seconds` that isn't a whole number, 0 or more;
   - for an API key middleware without keys of its own, a bad
     `OCTOPUS_API_KEYS` (the message never shows a key).
+- **A middleware's `exceptions` entry now answers its refusals.** Its
+  `code`, `message` and `headers` are what the client gets, as in the other
+  SDKs; up to 6.0.0 only its activity ran, and the client got the
+  middleware's own error. An entry without a `code` keeps the error's own
+  (401 for a wrong API key, say), where Java used to read a missing code as
+  400; a step's failure without one still answers 400.
 - **Code that builds the middlewares**: `RoleAuthorizationMiddleware` trusts
   a roles header only once `setRolesHeader` names one. `Caller.ApiKeys` has
   a third component, `roles` (the two-argument constructor stays).

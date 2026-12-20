@@ -2274,8 +2274,8 @@ through the Python SDK.
       so Central still has 5.0.0. The D31 release takes Java to 7.0.0,
       which carries D30 and D31; 6.0.0 may stay unpublished. Until 7.0.0
       is on Central, `java/README.md` says neither is and points to 5.0.0.
-      By hand, on `main` after the D31 release merges: run `java` with
-      `publish`, approve the `maven` deployment, then press *Publish* at
+      By hand, on `main` after the D31 release and the Java exceptions fix
+      (below) merge: run `java` with `publish`, approve the `maven` deployment, then press *Publish* at
       central.sonatype.com. Once Central serves 7.0.0, remove the README
       note.
 - [x] After D30: read named API keys from the environment (such as
@@ -2420,6 +2420,18 @@ through the Python SDK.
         SDK (Go stays v1): each "Upgrading to" says the roles header no
         longer counts without `roles_header`, and how to keep a gateway's.
         Prepared 2026-12-19 in the D31 release, below.
+- [x] Java: a middleware's `exceptions` entry answers its refusals
+      (prepared 2026-12-20, found while implementing D31 in Java). Up to
+      6.0.0 only the entry's activity ran: the client got the middleware's
+      own code and message, unlike the core, Go and Python. Now
+      `MiddlewarePipeline.processPre` answers with the entry's `code`,
+      `message` and `headers` (`LiveMiddleware.answered`), and the entry's
+      activity sees that answer, as in the core. `MiddlewareExceptionConfig`'s
+      `code` defaults to 0 (not given) in place of 400, so an entry without
+      one keeps the error's own; a step's failure still answers 400. This
+      also fixes D31's lookup: an activity error mapped without a `code`
+      answered 400, not 503. Ships in Java 7.0.0, which isn't on Central
+      yet. Tests: `MiddlewareExceptionsTest`.
 - [ ] Publish the D31 release (prepared 2026-12-19). Majors, as for D30:
       the roles header no longer counts without `roles_header`, and new
       load refusals.

@@ -1229,9 +1229,11 @@ Also:
   that has steps from 4.0.0 (D18); up to 3.0.0 it drew the top-level steps.
 - A compensation's output is merged into the job data from 4.0.0 (D4), with
   `compensation_mode: sync`. Up to 3.0.0 it was dropped.
-- An `exceptions` entry's `code` and `message` aren't applied to an error a
-  middleware refuses a request with directly (its activity runs); the API
-  key middleware's lookup activity is the exception, from 7.0.0 (D31).
+- A middleware's `exceptions` entry answers a request the middleware
+  refuses with its `code`, `message` and `headers` from 7.0.0, as in the
+  other SDKs; a code or message the entry doesn't give keeps the error's
+  own. Up to 6.0.0 only the entry's activity ran, and the client got the
+  error's own code and message.
 - `RedisCacheMiddleware` reads the query string from 6.0.0, so its `query`
   and `query:<name>` key strategies and `?no_cache` work. Up to 5.0.0 a
   request's query parameters never reached the middlewares.

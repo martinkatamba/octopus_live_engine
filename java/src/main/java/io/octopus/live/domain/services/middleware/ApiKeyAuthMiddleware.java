@@ -199,7 +199,8 @@ public class ApiKeyAuthMiddleware extends LiveMiddleware {
     /**
      * The lookup activity's own error as the middleware's {@code exceptions}
      * name it, matched as a step's are (its name, or a part of its
-     * message), or null: the entry's code (503 without one) and message.
+     * message), or null: a 503 under the entry's name, which the pipeline
+     * then answers with the entry's code and message.
      */
     private OctopusMiddlewareException mapped(Exception e) {
         Throwable root = e;
@@ -213,9 +214,7 @@ public class ApiKeyAuthMiddleware extends LiveMiddleware {
             String want = ec.getException();
             if (want == null || want.isBlank()) continue;
             if (want.equalsIgnoreCase(name) || text.contains(want.toLowerCase(Locale.ROOT))) {
-                int code = ec.getCode() > 0 ? ec.getCode() : 503;
-                String message = ec.getMessage() != null ? ec.getMessage() : root.getMessage();
-                return new OctopusMiddlewareException(want, code, message);
+                return new OctopusMiddlewareException(want, 503, root.getMessage());
             }
         }
         return null;
