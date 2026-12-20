@@ -1,0 +1,30 @@
+{
+  "description": "An unknown key in `await_signal` (here a misspelt `source`) is refused when the blueprint loads, as D2 refuses unknown keys. (D24.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_unknown_key",
+  "activities": {
+    "PayExpense": [
+      {
+        "return": {}
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {},
+      "expect": {
+        "load_fails": true
+      }
+    }
+  ]
+}

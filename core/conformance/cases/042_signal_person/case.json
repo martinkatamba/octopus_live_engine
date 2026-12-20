@@ -1,0 +1,157 @@
+{
+  "description": "A person's signal (D24). The request that reaches the wait answers 202 with the paused body and a lookup URL, never a signal URL. The lookup answers 202 while the job waits; the signal resumes the job inside its request and answers 200; the lookup then answers 200, and 404 for an unknown job.",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_person",
+  "api_key": "conf-key",
+  "activities": {
+    "RequestExpense": [
+      {
+        "return": {
+          "requested": true
+        }
+      }
+    ],
+    "PayExpense": [
+      {
+        "return": {
+          "paid": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_signal_person/execute",
+        "headers": {
+          "X-API-Key": "conf-key"
+        },
+        "body": {
+          "amount": 120
+        }
+      },
+      "expect": {
+        "http_status": 202,
+        "http_headers": {
+          "X-Job-ID": "{job_id}",
+          "X-Execution-Status": "AWAITING_SIGNAL"
+        },
+        "http_headers_match": {
+          "Location": "(https?://[^/]+)?/api/v1[.]0[.]0/conf_signal_person/result/{job_id}"
+        },
+        "http_body": {
+          "job_id": "{job_id}",
+          "status": "AWAITING_SIGNAL",
+          "waiting_for": "manager_approval",
+          "expires_at": null,
+          "status_url": "/api/v1.0.0/conf_signal_person/result/{job_id}"
+        },
+        "text_absent": [
+          "/signal/"
+        ],
+        "calls": {
+          "RequestExpense": 1,
+          "PayExpense": 0
+        },
+        "stored": {
+          "status": "AWAITING_SIGNAL"
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/v1.0.0/conf_signal_person/result/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            }
+          },
+          "expect": {
+            "http_status": 202,
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "AWAITING_SIGNAL",
+              "waiting_for": "manager_approval"
+            },
+            "calls": {
+              "PayExpense": 0
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_person/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "query": {
+              "signal": "manager_approval"
+            },
+            "body": {
+              "approved": true
+            }
+          },
+          "expect": {
+            "http_status": 200,
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "COMPLETED"
+            },
+            "calls": {
+              "PayExpense": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "paid": true,
+                "signal": {
+                  "name": "manager_approval",
+                  "data": {
+                    "approved": true
+                  },
+                  "timed_out": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/v1.0.0/conf_signal_person/result/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            }
+          },
+          "expect": {
+            "http_status": 200
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "path": "/api/v1.0.0/conf_signal_person/result/conf-no-such-job",
+            "headers": {
+              "X-API-Key": "conf-key"
+            }
+          },
+          "expect": {
+            "http_status": 404
+          }
+        }
+      ]
+    }
+  ]
+}

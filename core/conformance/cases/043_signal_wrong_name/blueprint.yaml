@@ -1,0 +1,9 @@
+workflow_name: conf_signal_wrong_name
+version: "1.0.0"
+steps:
+  - id: step_request
+    activity: RequestRefund
+  - id: step_wait_approval
+    await_signal: refund_approval
+  - id: step_refund
+    activity: Refund

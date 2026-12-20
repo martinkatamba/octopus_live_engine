@@ -549,9 +549,27 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         unless `allow_self: true`; early signals are kept for the wait's
         `timeout_seconds` (else an hour); names as drafted; body HMAC and
         `api_key` first; an SDK shipping D24 takes a major version.
-  - [ ] Runner contract: a `signal` action and a clock it can move (cases
-        042–044 and 046–048); the HTTP contract for the `202`, the lookup,
-        `roles` and `verify` (also wanted for D5's route rule).
+  - [x] Runner contract (prepared 2026-12-20): `before` and `then`
+        actions on a run (`signal`, `advance_clock_s`, `request`), a run
+        that starts with a `request`, `{job_id}`, the `http_*`
+        expectations, and `api_key` and `env` on a case; `pending` on a
+        case keeps an engine's mismatches out of `--strict` until it
+        ships. Cases 042–049 (048 split in two: a webhook without
+        `verify`, and an unknown key), pending for every engine but 044 on
+        the core, Rust and Go.
+        - The core, Rust and Go runners do `signal` and
+          `advance_clock_s` (by sleeping: no engine has a clock to move).
+          No runner has an HTTP host, so `request` is unsupported
+          everywhere; the Python, .NET and Java runners record that for a
+          run that starts with one. Each SDK wires its host into its runner
+          when it implements D24.
+        - Found: the core loads the long form of `await_signal` (a map)
+          and skips the wait, so the job runs on to `COMPLETED` (045–047).
+          Go refuses the long form at parse ("cannot unmarshal !!map into
+          string"), so it passes 048 and 049 for the wrong reason; it stays
+          pending on them.
+        - Still to add: a verified caller a runner can present (`roles`,
+          `allow_self`), and D5's route rule.
   - [ ] Implement D24, in this order:
         1. The core, which covers Rust, and .NET once it has a `Signal`
            method and route.
@@ -584,9 +602,10 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [ ] `rewind_to_step_index`, `jump_to_step_index`;
   - [ ] `compensation_mode: async`;
   - [ ] `is_output`;
-  - [ ] `await_signal` / `human_step` with signals (planned as 042–048,
-        with D24);
-  - [ ] declared `api:` routes (needs an HTTP-level runner contract);
+  - [x] `await_signal` / `human_step` with signals: 042–049, written
+        2026-12-20, pending until each SDK ships D24;
+  - [ ] declared `api:` routes (the runner contract has `request` since
+        2026-12-20; no runner has an HTTP host yet);
   - [ ] each middleware. The core's `RequestMeta` / `Decision` is the shape
         to add to the runner contract; the core runner can call
         `Engine::middleware_chain()` directly.

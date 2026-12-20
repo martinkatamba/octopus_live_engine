@@ -1,0 +1,19 @@
+workflow_name: conf_webhook_early
+version: "1.0.0"
+steps:
+  - id: step_prepare
+    activity: Prepare
+  - id: step_wait_check
+    await_signal:
+      name: identity_check
+      source: webhook
+      events: [check.passed, check.failed]
+      event_field: event
+      correlate:
+        body: reference
+        job_field: applicant_id
+      verify:
+        api_key: {header: X-Webhook-Key, secret_env: CONF_CHECK_KEY}
+    timeout_seconds: 60
+  - id: step_open_account
+    activity: OpenAccount

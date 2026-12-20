@@ -1,0 +1,75 @@
+{
+  "description": "When the wait's timeout_seconds passes, the job resumes with signal {name, data: {}, by: {}, timed_out: true}, and a signal after that finds nothing. (D24, as before it.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_timeout",
+  "activities": {
+    "RequestAccess": [
+      {
+        "return": {
+          "requested": true
+        }
+      }
+    ],
+    "AfterWait": [
+      {
+        "return": {
+          "after": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "job_id": "conf-job-044"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "AfterWait": 0
+        },
+        "stored": {
+          "status": "AWAITING_SIGNAL"
+        }
+      },
+      "then": [
+        {
+          "advance_clock_s": 1.5,
+          "expect": {
+            "status": "COMPLETED",
+            "calls": {
+              "AfterWait": 1
+            },
+            "data": {
+              "after": true,
+              "signal": {
+                "name": "access_approval",
+                "data": {},
+                "by": {},
+                "timed_out": true
+              }
+            }
+          }
+        },
+        {
+          "signal": {
+            "name": "access_approval"
+          },
+          "expect": {
+            "error_contains": "awaiting a signal",
+            "calls": {
+              "AfterWait": 1
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

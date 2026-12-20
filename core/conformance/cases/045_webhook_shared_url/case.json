@@ -1,0 +1,162 @@
+{
+  "description": "A webhook on the shared URL (D24): a wrong key answers 401 and keeps nothing; an event not in `events` answers 200 {ignored: true}; a listed event finds its job by `correlate`, answers 202 {job_id, status: accepted} at once and resumes the job, with signal {name: <event>, data: <body>, by: {source: webhook, name: <wait>}}.",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_webhook_shared",
+  "env": {
+    "CONF_WEBHOOK_KEY": "conf-webhook-key"
+  },
+  "activities": {
+    "PlaceOrder": [
+      {
+        "return": {
+          "placed": true
+        }
+      }
+    ],
+    "ShipOrder": [
+      {
+        "return": {
+          "shipped": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "order_id": "ord-045"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "ShipOrder": 0
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_shared/webhook/payment_result",
+            "headers": {
+              "X-Webhook-Key": "not-the-key"
+            },
+            "body": {
+              "type": "payment.succeeded",
+              "data": {
+                "object": {
+                  "metadata": {
+                    "order_id": "ord-045"
+                  }
+                }
+              }
+            }
+          },
+          "expect": {
+            "http_status": 401,
+            "calls": {
+              "ShipOrder": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_shared/webhook/payment_result",
+            "headers": {
+              "X-Webhook-Key": "conf-webhook-key"
+            },
+            "body": {
+              "type": "payment.refunded",
+              "data": {
+                "object": {
+                  "metadata": {
+                    "order_id": "ord-045"
+                  }
+                }
+              }
+            }
+          },
+          "expect": {
+            "http_status": 200,
+            "http_body": {
+              "ignored": true
+            },
+            "calls": {
+              "ShipOrder": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_shared/webhook/payment_result",
+            "headers": {
+              "X-Webhook-Key": "conf-webhook-key"
+            },
+            "body": {
+              "type": "payment.succeeded",
+              "data": {
+                "object": {
+                  "metadata": {
+                    "order_id": "ord-045"
+                  }
+                }
+              }
+            }
+          },
+          "settle": true,
+          "expect": {
+            "http_status": 202,
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "accepted"
+            },
+            "calls": {
+              "ShipOrder": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "shipped": true,
+                "signal": {
+                  "name": "payment.succeeded",
+                  "data": {
+                    "type": "payment.succeeded",
+                    "data": {
+                      "object": {
+                        "metadata": {
+                          "order_id": "ord-045"
+                        }
+                      }
+                    }
+                  },
+                  "by": {
+                    "source": "webhook",
+                    "name": "payment_result"
+                  },
+                  "timed_out": false
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

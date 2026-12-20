@@ -1,0 +1,131 @@
+{
+  "description": "A signed webhook on the job's own URL, delivered twice (D24): a bad signature answers 401 and keeps nothing; the first good delivery answers 202 and resumes the job once; the second answers 200 {status: already_received} and runs nothing. The signature is the hex HMAC-SHA256 of the raw body with the secret in `env`.",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_webhook_twice",
+  "env": {
+    "CONF_CARRIER_SECRET": "conf-carrier-secret"
+  },
+  "activities": {
+    "Dispatch": [
+      {
+        "return": {
+          "dispatched": true
+        }
+      }
+    ],
+    "RecordDelivery": [
+      {
+        "return": {
+          "recorded": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "job_id": "conf-job-046"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "RecordDelivery": 0
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_twice/webhook/carrier_update/{job_id}",
+            "headers": {
+              "X-Signature": "0000000000000000000000000000000000000000000000000000000000000000",
+              "Content-Type": "application/json"
+            },
+            "raw_body": "{\"status\":\"delivered\"}"
+          },
+          "expect": {
+            "http_status": 401,
+            "calls": {
+              "RecordDelivery": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_twice/webhook/carrier_update/{job_id}",
+            "headers": {
+              "X-Signature": "7690f49962672472f6896e2fe509a38ce7a3a0f90de5f9f0580941e163b359cb",
+              "Content-Type": "application/json"
+            },
+            "raw_body": "{\"status\":\"delivered\"}"
+          },
+          "settle": true,
+          "expect": {
+            "http_status": 202,
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "accepted"
+            },
+            "calls": {
+              "RecordDelivery": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "recorded": true,
+                "signal": {
+                  "name": "carrier_update",
+                  "data": {
+                    "status": "delivered"
+                  },
+                  "by": {
+                    "source": "webhook",
+                    "name": "carrier_update"
+                  },
+                  "timed_out": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_twice/webhook/carrier_update/{job_id}",
+            "headers": {
+              "X-Signature": "7690f49962672472f6896e2fe509a38ce7a3a0f90de5f9f0580941e163b359cb",
+              "Content-Type": "application/json"
+            },
+            "raw_body": "{\"status\":\"delivered\"}"
+          },
+          "expect": {
+            "http_status": 200,
+            "http_body": {
+              "status": "already_received"
+            },
+            "calls": {
+              "RecordDelivery": 1
+            },
+            "stored": {
+              "status": "COMPLETED"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

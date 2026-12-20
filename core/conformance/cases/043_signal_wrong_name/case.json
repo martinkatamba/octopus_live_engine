@@ -1,0 +1,172 @@
+{
+  "description": "A signal with the wrong name is refused and the job keeps waiting (409 SignalMismatch over HTTP); the right one resumes it; a signal after the wait is over finds nothing (404 NoSuspension). Run 1 over HTTP, run 2 through the engine's own signal API. (D24.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_wrong_name",
+  "api_key": "conf-key",
+  "activities": {
+    "RequestRefund": [
+      {
+        "return": {
+          "requested": true
+        }
+      }
+    ],
+    "Refund": [
+      {
+        "return": {
+          "refunded": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "job_id": "conf-job-043-http"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "Refund": 0
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_wrong_name/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "query": {
+              "signal": "wrong_name"
+            },
+            "body": {}
+          },
+          "expect": {
+            "http_status": 409,
+            "calls": {
+              "Refund": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_wrong_name/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "query": {
+              "signal": "refund_approval"
+            },
+            "body": {}
+          },
+          "expect": {
+            "http_status": 200,
+            "calls": {
+              "Refund": 1
+            },
+            "stored": {
+              "status": "COMPLETED"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_wrong_name/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "query": {
+              "signal": "refund_approval"
+            },
+            "body": {}
+          },
+          "expect": {
+            "http_status": 404,
+            "calls": {
+              "Refund": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "input": {
+        "job_id": "conf-job-043-code"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "Refund": 0
+        }
+      },
+      "then": [
+        {
+          "signal": {
+            "name": "wrong_name"
+          },
+          "expect": {
+            "error_contains": "different signal",
+            "calls": {
+              "Refund": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "signal": {
+            "name": "refund_approval",
+            "data": {
+              "note": "ok"
+            }
+          },
+          "expect": {
+            "status": "COMPLETED",
+            "calls": {
+              "Refund": 1
+            },
+            "data": {
+              "refunded": true,
+              "signal": {
+                "name": "refund_approval",
+                "data": {
+                  "note": "ok"
+                },
+                "timed_out": false
+              }
+            }
+          }
+        },
+        {
+          "signal": {
+            "name": "refund_approval"
+          },
+          "expect": {
+            "error_contains": "awaiting a signal",
+            "calls": {
+              "Refund": 1
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "description": "A webhook wait without `verify` is refused when the blueprint loads. (D24.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_webhook_needs_verify",
+  "activities": {
+    "ShipOrder": [
+      {
+        "return": {}
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {},
+      "expect": {
+        "load_fails": true
+      }
+    }
+  ]
+}

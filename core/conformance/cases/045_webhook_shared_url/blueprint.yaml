@@ -1,0 +1,19 @@
+workflow_name: conf_webhook_shared
+version: "1.0.0"
+steps:
+  - id: step_order
+    activity: PlaceOrder
+  - id: step_wait_payment
+    await_signal:
+      name: payment_result
+      source: webhook
+      events: [payment.succeeded, payment.failed]
+      event_field: type
+      correlate:
+        body: data.object.metadata.order_id
+        job_field: order_id
+      verify:
+        api_key: {header: X-Webhook-Key, secret_env: CONF_WEBHOOK_KEY}
+    timeout_seconds: 60
+  - id: step_ship
+    activity: ShipOrder

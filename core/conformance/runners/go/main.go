@@ -29,13 +29,30 @@ type entry struct {
 type caseFile struct {
 	Workflow     string             `json:"workflow"`
 	SharedEngine bool               `json:"shared_engine"`
+	APIKey       string             `json:"api_key"`
+	Env          map[string]string  `json:"env"`
 	Activities   map[string][]entry `json:"activities"`
 	Runs         []struct {
 		Input     map[string]interface{} `json:"input"`
+		Request   map[string]interface{} `json:"request"`
 		WaitAsync bool                   `json:"wait_async"`
 		Events    bool                   `json:"events"`
 		Diagram   bool                   `json:"diagram"`
+		Before    []action               `json:"before"`
+		Then      []action               `json:"then"`
 	} `json:"runs"`
+}
+
+// action is one of a run's `before` or `then` actions (README: "Signals,
+// time and HTTP").
+type action struct {
+	Signal *struct {
+		Name string                 `json:"name"`
+		Data map[string]interface{} `json:"data"`
+		By   map[string]interface{} `json:"by"`
+	} `json:"signal"`
+	AdvanceClockS *float64               `json:"advance_clock_s"`
+	Request       map[string]interface{} `json:"request"`
 }
 
 const asyncWait = 5 * time.Second
@@ -60,8 +77,57 @@ func storedState(engine *octopus.OctopusLiveEngine, jobID string, waitAsync bool
 	}
 }
 
+// settledState is the stored job once it is no longer AWAITING_SIGNAL (up
+// to 5 s).
+func settledState(engine *octopus.OctopusLiveEngine, jobID string) interface{} {
+	deadline := time.Now().Add(asyncWait)
+	for {
+		st, err := engine.GetExecutionState(context.Background(), jobID)
+		if err != nil || st == nil {
+			return nil
+		}
+		if st.Status != models.StatusAwaitingSignal || time.Now().After(deadline) {
+			return st
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// act runs one action on the run's job. The runner has no HTTP host, so a
+// request is unsupported.
+func act(engine *octopus.OctopusLiveEngine, a action, jobID string, tally func() (map[string]int, []string)) map[string]interface{} {
+	res := map[string]interface{}{}
+	switch {
+	case a.Signal != nil:
+		data, by := a.Signal.Data, a.Signal.By
+		if data == nil {
+			data = map[string]interface{}{}
+		}
+		if by == nil {
+			by = map[string]interface{}{}
+		}
+		st, err := engine.Signal(context.Background(), jobID, a.Signal.Name, data, by)
+		res["state"] = st
+		if err != nil {
+			res["error"] = err.Error()
+		}
+		res["stored"] = storedState(engine, jobID, false)
+	case a.AdvanceClockS != nil:
+		// The engine's clock can't be moved: let the time pass.
+		time.Sleep(time.Duration(*a.AdvanceClockS * float64(time.Second)))
+		st := settledState(engine, jobID)
+		res["state"], res["stored"] = st, st
+	case a.Request != nil:
+		return map[string]interface{}{"unsupported": "request"}
+	default:
+		return map[string]interface{}{"unsupported": "this action"}
+	}
+	res["calls"], res["sequence"] = tally()
+	return res
+}
+
 func newEngine(dir string, c *caseFile, mu *sync.Mutex, calls map[string]int, sequence *[]string) (*octopus.OctopusLiveEngine, error) {
-	engine := octopus.NewOctopusLiveEngine("")
+	engine := octopus.NewOctopusLiveEngine(c.APIKey)
 	if err := engine.LoadBlueprintsFromDirectory(dir); err != nil {
 		return nil, err
 	}
@@ -130,6 +196,9 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		return nil, err
 	}
+	for k, v := range c.Env {
+		os.Setenv(k, v)
+	}
 	var runs []map[string]interface{}
 	var engine *octopus.OctopusLiveEngine
 	var mu sync.Mutex
@@ -150,9 +219,28 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 			runs = append(runs, map[string]interface{}{"diagram": diagram(engine, c.Workflow)})
 			continue
 		}
+		if run.Request != nil {
+			// No HTTP host here.
+			runs = append(runs, map[string]interface{}{"unsupported": "request"})
+			continue
+		}
+		tally := func() (map[string]int, []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			snapshot := map[string]int{}
+			for k, v := range calls {
+				snapshot[k] = v
+			}
+			return snapshot, append([]string{}, sequence...)
+		}
 		input := map[string]interface{}{}
 		for k, v := range run.Input {
 			input[k] = v
+		}
+		jobID, _ := input["job_id"].(string)
+		var before []interface{}
+		for _, a := range run.Before {
+			before = append(before, act(engine, a, jobID, tally))
 		}
 		var events <-chan models.LiveEvent
 		if run.Events {
@@ -184,14 +272,20 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		if st != nil && st.JobID != "" {
 			res["stored"] = storedState(engine, st.JobID, run.WaitAsync)
 		}
-		mu.Lock()
-		snapshot := map[string]int{}
-		for k, v := range calls {
-			snapshot[k] = v
+		res["calls"], res["sequence"] = tally()
+		if st != nil && st.JobID != "" {
+			jobID = st.JobID
 		}
-		res["sequence"] = append([]string{}, sequence...)
-		mu.Unlock()
-		res["calls"] = snapshot
+		if run.Before != nil {
+			res["before"] = before
+		}
+		if run.Then != nil {
+			then := []interface{}{}
+			for _, a := range run.Then {
+				then = append(then, act(engine, a, jobID, tally))
+			}
+			res["then"] = then
+		}
 		runs = append(runs, res)
 	}
 	return runs, nil

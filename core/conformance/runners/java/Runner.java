@@ -91,6 +91,14 @@ public class Runner {
                 continue;
             }
 
+            if (run.get("request") != null) {
+                // Requests and actions (D24) aren't wired into this runner yet.
+                ObjectNode r = MAPPER.createObjectNode();
+                r.put("unsupported", "request");
+                runs.add(r);
+                continue;
+            }
+
             Map<String, Object> input = new HashMap<>();
             if (run.get("input") instanceof Map) {
                 input.putAll((Map<String, Object>) run.get("input"));
