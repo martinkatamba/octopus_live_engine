@@ -3,8 +3,6 @@
   "pending": {
     "until": "D24",
     "engines": [
-      "core",
-      "rust",
       "go",
       "python",
       "dotnet-core",

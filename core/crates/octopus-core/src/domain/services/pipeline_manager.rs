@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::crypto::{new_job_id, now_utc};
+use crate::crypto::{format_rfc3339_nano, new_job_id, now_utc};
 use crate::domain::models::{
     step_retry_policy, to_int, APIEndpointConfig, CompensationRecord, EngineOptions,
-    ExecutionState, ExecutionStatus, LiveEvent, MiddlewareExceptionConfig, RetryPolicy,
-    StepExecutionTrace, Suspension, WorkflowBlueprint, WorkflowStep, SETTLE_ACTIVITY,
+    ExecutionState, ExecutionStatus, LiveEvent, MiddlewareExceptionConfig, RetryPolicy, SignalWait,
+    StepExecutionTrace, Suspension, WebhookDelivery, WebhookOutcome, WorkflowBlueprint,
+    WorkflowStep, SETTLE_ACTIVITY,
 };
 use crate::domain::ports::{
     IActivityExecutor, IAsyncActivityDispatcher, IBlueprintRepository, IStateStore,
@@ -16,7 +17,7 @@ use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::idempotency_manager::IdempotencyManager;
 use crate::domain::services::masking_service::{copy_map_recursive, mask_payload};
 use crate::domain::services::middleware::OctopusMiddlewareError;
-use crate::domain::services::routes::{answer_code, route_success_code};
+use crate::domain::services::routes::{answer_code, route_success_code, SIGNAL_PATHS};
 use crate::domain::services::saga_manager::{
     compensation_dispatch_id, compensation_error, compensation_trace_id, SagaAction, SagaManager,
     COMPENSATED,
@@ -32,6 +33,77 @@ struct AsyncOutcome {
     result: ValueMap,
     err: Option<String>,
     at: String,
+}
+
+/// A webhook's signal that came before its job reached the wait (D24).
+struct EarlySignal {
+    event: String,
+    data: ValueMap,
+    by: ValueMap,
+    expires: Instant,
+}
+
+/// Webhook signals kept for a wait not reached yet, and the waits already
+/// taken (so a second delivery answers `already_received`), each until its
+/// retention ends: the wait's `timeout_seconds`, else an hour (a taken wait
+/// at least an hour). Keyed by [`book_key`]. In memory: a restart forgets
+/// them.
+#[derive(Default)]
+struct WebhookBook {
+    early: HashMap<String, EarlySignal>,
+    received: HashMap<String, Instant>,
+}
+
+impl WebhookBook {
+    fn prune(&mut self) {
+        let now = Instant::now();
+        self.early.retain(|key, e| {
+            let keep = e.expires > now;
+            if !keep {
+                eprintln!(
+                    "octopus: dropped an early webhook signal ({}) that no job reached in time",
+                    key.replace('\u{1f}', " / ")
+                );
+            }
+            keep
+        });
+        self.received.retain(|_, until| *until > now);
+    }
+}
+
+/// How long a taken webhook wait is remembered at least (an hour), so a
+/// late duplicate on the shared URL answers `already_received` instead of
+/// being kept for a later job with the same correlation value.
+const TAKEN_FOR: u64 = 3600;
+
+/// A wait's key in the [`WebhookBook`]: by its job (`job:<id>`) or by its
+/// correlation value (`corr:<value>`).
+fn book_key(workflow: &str, wait: &str, kind: &str, value: &str) -> String {
+    format!("{}\u{1f}{}\u{1f}{}:{}", workflow, wait, kind, value)
+}
+
+/// The keys a suspended webhook wait is known by.
+fn wait_keys(s: &Suspension) -> Vec<String> {
+    let mut keys = vec![book_key(&s.workflow_name, &s.wait.name, "job", &s.job_id)];
+    if !s.correlation.is_empty() {
+        keys.push(book_key(
+            &s.workflow_name,
+            &s.wait.name,
+            "corr",
+            &s.correlation,
+        ));
+    }
+    keys
+}
+
+/// A correlation value as text: a string as it is, a number as written.
+pub fn correlation_text(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+        Some(Value::Int(i)) => Some(i.to_string()),
+        Some(Value::Float(f)) => Some(Value::Float(*f).to_display_string()),
+        _ => None,
+    }
 }
 
 pub struct MemorySuspensions {
@@ -81,6 +153,9 @@ pub struct PipelineManager {
     idempotency_manager: IdempotencyManager,
     options: RwLock<EngineOptions>,
     suspensions: RwLock<Arc<dyn ISuspensionStore>>,
+    /// Held while a wait is taken or saved, so a webhook signal and the job
+    /// reaching its wait can't miss each other.
+    webhooks: Mutex<WebhookBook>,
     timers: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     save_mu: Mutex<()>,
     outcomes_mu: RwLock<(HashMap<String, AsyncOutcome>, Vec<String>)>,
@@ -113,6 +188,7 @@ impl PipelineManager {
             idempotency_manager: IdempotencyManager::new(10000, Duration::from_secs(3600)),
             options: RwLock::new(EngineOptions::default()),
             suspensions: RwLock::new(Arc::new(MemorySuspensions::new())),
+            webhooks: Mutex::new(WebhookBook::default()),
             timers: Mutex::new(HashMap::new()),
             save_mu: Mutex::new(()),
             outcomes_mu: RwLock::new((HashMap::new(), Vec::new())),
@@ -183,11 +259,27 @@ impl PipelineManager {
             state.current_index = step_index;
             state.current_step_id = step.id.clone();
 
-            // Pause until a signal arrives (or the step's timeout passes).
-            let sig = step.signal_name();
-            if !sig.is_empty() {
+            // Pause until a signal arrives (or the step's timeout passes),
+            // unless a webhook's signal came first (D24).
+            if let Some(wait) = step.signal_wait() {
+                let mut book = self.webhooks.lock().unwrap();
+                if let Some(early) = self.take_early(&mut book, bp, &state, &step, &wait) {
+                    drop(book);
+                    self.receive_signal(
+                        &mut state,
+                        &step.id,
+                        &early.event,
+                        early.data,
+                        early.by,
+                        false,
+                    );
+                    step_index += 1;
+                    continue;
+                }
                 let rest = steps[step_index + 1..].to_vec();
-                return self.suspend(bp, state, &step, rest, saga_actions, idem_key);
+                let out = self.suspend(bp, state, &step, wait, rest, saga_actions, idem_key);
+                drop(book);
+                return out;
             }
 
             // Pre-execution delay
@@ -1330,16 +1422,110 @@ impl PipelineManager {
         }
     }
 
+    /// The early signal kept for this wait, if one came (D24): by the job,
+    /// or by its correlation value. Called with the book held.
+    fn take_early(
+        &self,
+        book: &mut WebhookBook,
+        bp: &WorkflowBlueprint,
+        state: &ExecutionState,
+        step: &WorkflowStep,
+        wait: &SignalWait,
+    ) -> Option<EarlySignal> {
+        if !wait.is_webhook() {
+            return None;
+        }
+        book.prune();
+        let mut keys = vec![book_key(
+            &bp.workflow_name,
+            &wait.name,
+            "job",
+            &state.job_id,
+        )];
+        if let Some(value) = Self::correlation_of(state, wait) {
+            keys.push(book_key(&bp.workflow_name, &wait.name, "corr", &value));
+        }
+        let found = keys.iter().find_map(|k| book.early.remove(k))?;
+        let until = Instant::now()
+            + Duration::from_secs(TAKEN_FOR.max(SignalWait::retention_secs(step.timeout_seconds)));
+        for k in keys {
+            book.early.remove(&k);
+            book.received.insert(k, until);
+        }
+        Some(found)
+    }
+
+    /// The job's value for a webhook wait's `correlate.job_field`.
+    fn correlation_of(state: &ExecutionState, wait: &SignalWait) -> Option<String> {
+        let c = wait.correlate.as_ref()?;
+        correlation_text(state.data.get(&c.job_field))
+    }
+
+    /// Puts a signal in the job's data and its trace: what the steps after
+    /// the wait read.
+    fn receive_signal(
+        &self,
+        state: &mut ExecutionState,
+        step_id: &str,
+        name: &str,
+        data: ValueMap,
+        by: ValueMap,
+        timed_out: bool,
+    ) {
+        let now = now_utc();
+        state.data.insert(
+            "signal".to_string(),
+            Value::Object(vmap! {
+                "name" => name.to_string(),
+                "data" => Value::Object(data.clone()),
+                "by" => Value::Object(by.clone()),
+                "timed_out" => timed_out,
+                "received_at" => now.clone(),
+            }),
+        );
+        let status = if timed_out {
+            "SIGNAL_TIMED_OUT"
+        } else {
+            "SIGNAL_RECEIVED"
+        };
+        state.traces.push(StepExecutionTrace {
+            step_id: step_id.to_string(),
+            activity_name: String::new(),
+            status: status.to_string(),
+            is_async: false,
+            input_payload: vmap! {
+                "signal" => name.to_string(),
+                "data" => Value::Object(data),
+                "by" => Value::Object(by),
+            },
+            output_payload: ValueMap::new(),
+            error_message: String::new(),
+            attempts: 0,
+            started_at: now.clone(),
+            finished_at: now,
+            duration_ms: 0.0,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn suspend(
         &self,
         bp: &WorkflowBlueprint,
         mut state: ExecutionState,
         step: &WorkflowStep,
+        wait: SignalWait,
         rest: Vec<WorkflowStep>,
         saga: Vec<SagaAction>,
         idem_key: &str,
     ) -> (ExecutionState, Option<String>) {
         let now = now_utc();
+        let expires_at = (step.timeout_seconds > 0).then(|| {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                + Duration::from_secs(step.timeout_seconds as u64);
+            format_rfc3339_nano(at.as_secs(), at.subsec_nanos())
+        });
         state.status = ExecutionStatus::AwaitingSignal;
         state.traces.push(StepExecutionTrace {
             step_id: step.id.clone(),
@@ -1348,8 +1534,9 @@ impl PipelineManager {
             is_async: false,
             input_payload: ValueMap::new(),
             output_payload: vmap! {
-                "signal" => step.signal_name(),
+                "signal" => wait.name.clone(),
                 "timeout_seconds" => step.timeout_seconds as i64,
+                "expires_at" => expires_at.clone().map(Value::String).unwrap_or(Value::Null),
             },
             error_message: String::new(),
             attempts: 0,
@@ -1388,7 +1575,7 @@ impl PipelineManager {
             job_id: state.job_id.clone(),
             workflow_name: state.workflow_name.clone(),
             step_id: step.id.clone(),
-            signal: step.signal_name().to_string(),
+            signal: wait.name.clone(),
             route: state.route.clone(),
             method: state.method.clone(),
             idem_key: idem_key.to_string(),
@@ -1399,6 +1586,13 @@ impl PipelineManager {
             output_data: state.output_data.clone(),
             traces: state.traces.clone(),
             compensations,
+            correlation: if wait.is_webhook() {
+                Self::correlation_of(&state, &wait).unwrap_or_default()
+            } else {
+                String::new()
+            },
+            wait,
+            expires_at,
         };
 
         if let Err(e) = self.suspensions.read().unwrap().save(susp.clone()) {
@@ -1455,27 +1649,61 @@ impl PipelineManager {
         by: ValueMap,
         timed_out: bool,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
-        let susp = self
-            .suspensions
-            .read()
-            .unwrap()
-            .take(job_id)
-            .map_err(|_| (None, ERR_NO_SUSPENSION.to_string()))?;
+        let susp = {
+            let mut book = self.webhooks.lock().unwrap();
+            let susp = self
+                .suspensions
+                .read()
+                .unwrap()
+                .take(job_id)
+                .map_err(|_| (None, ERR_NO_SUSPENSION.to_string()))?;
+            if !name.is_empty() && name != susp.signal {
+                let _ = self.suspensions.read().unwrap().save(susp);
+                return Err((None, ERR_SIGNAL_MISMATCH.to_string()));
+            }
+            self.taken(&mut book, &susp);
+            susp
+        };
+        let event = susp.signal.clone();
+        self.resume_taken(susp, &event, data, by, timed_out)
+    }
 
-        if !name.is_empty() && name != susp.signal {
-            let _ = self.suspensions.read().unwrap().save(susp);
-            return Err((None, ERR_SIGNAL_MISMATCH.to_string()));
-        }
-
-        if let Some(flag) = self.timers.lock().unwrap().remove(job_id) {
+    /// A wait was taken (D24): its timer stops, and a webhook wait is
+    /// remembered, so a late or second delivery answers `already_received`.
+    /// Called with the book held.
+    fn taken(&self, book: &mut WebhookBook, susp: &Suspension) {
+        if let Some(flag) = self.timers.lock().unwrap().remove(&susp.job_id) {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        if susp.wait.is_webhook() {
+            let timeout = susp
+                .deadline
+                .map(|d| d.saturating_duration_since(Instant::now()).as_secs() as i32)
+                .unwrap_or(0);
+            let until = Instant::now()
+                + Duration::from_secs(TAKEN_FOR.max(SignalWait::retention_secs(timeout)));
+            for k in wait_keys(susp) {
+                book.received.insert(k, until);
+            }
+        }
+    }
 
+    /// Resumes a job whose wait was taken, with the signal `name` (the
+    /// wait's name, or a webhook's event).
+    fn resume_taken(
+        &self,
+        susp: Suspension,
+        name: &str,
+        data: ValueMap,
+        by: ValueMap,
+        timed_out: bool,
+    ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
+        let job_id = susp.job_id.clone();
+        let job_id = job_id.as_str();
         let bp = self
             .blueprint_repo
             .get_blueprint(&susp.workflow_name)
             .map_err(|e| (None, e))?;
-        let now = now_utc();
         let total_steps = susp.traces.len() + susp.steps.len();
         // The code the request that started the job was answered with (D29)
         // stays with it: it records what that client got.
@@ -1510,39 +1738,7 @@ impl PipelineManager {
             route_status_code: None,
         };
 
-        state.data.insert(
-            "signal".to_string(),
-            Value::Object(vmap! {
-                "name" => susp.signal.clone(),
-                "data" => Value::Object(data.clone()),
-                "by" => Value::Object(by.clone()),
-                "timed_out" => timed_out,
-                "received_at" => now.clone(),
-            }),
-        );
-
-        let status = if timed_out {
-            "SIGNAL_TIMED_OUT"
-        } else {
-            "SIGNAL_RECEIVED"
-        };
-        state.traces.push(StepExecutionTrace {
-            step_id: susp.step_id,
-            activity_name: String::new(),
-            status: status.to_string(),
-            is_async: false,
-            input_payload: vmap! {
-                "signal" => susp.signal,
-                "data" => Value::Object(data),
-                "by" => Value::Object(by),
-            },
-            output_payload: ValueMap::new(),
-            error_message: String::new(),
-            attempts: 0,
-            started_at: now.clone(),
-            finished_at: now,
-            duration_ms: 0.0,
-        });
+        self.receive_signal(&mut state, &susp.step_id, name, data, by, timed_out);
 
         let saga: Vec<SagaAction> = susp
             .compensations
@@ -1662,6 +1858,22 @@ impl PipelineManager {
 
         let mut data = payload;
         data.insert("job_id".to_string(), Value::String(job_id.clone()));
+        // The job's own webhook URLs (D24), for activities that hand a
+        // provider its callback URL.
+        let paths: ValueMap = bp
+            .all_steps()
+            .into_iter()
+            .filter_map(|s| s.signal_wait().filter(|w| w.is_webhook()))
+            .map(|w| {
+                let path = format!("{}/webhook/{}/{}", bp.api_prefix(), w.name, job_id);
+                (w.name, Value::String(path))
+            })
+            .collect();
+        if paths.is_empty() {
+            data.remove(SIGNAL_PATHS);
+        } else {
+            data.insert(SIGNAL_PATHS.to_string(), Value::Object(paths));
+        }
 
         let state = ExecutionState {
             job_id: job_id.clone(),
@@ -1818,6 +2030,92 @@ impl IWorkflowEngine for PipelineManager {
         by: ValueMap,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
         self.resume(job_id, name, data, by, false)
+    }
+
+    fn deliver_webhook(&self, d: WebhookDelivery) -> Result<WebhookOutcome, String> {
+        let key = match (&d.job_id, &d.correlation) {
+            (Some(id), _) => book_key(&d.workflow_name, &d.wait.name, "job", id),
+            (None, Some(v)) => book_key(&d.workflow_name, &d.wait.name, "corr", v),
+            (None, None) => {
+                return Err("a webhook signal needs its job's URL, or a correlate value".into())
+            }
+        };
+        // The job's own URL names a job of this workflow, or one not
+        // started yet.
+        let stored = match &d.job_id {
+            Some(id) => self.state_store.read().unwrap().get_state(id).ok(),
+            None => None,
+        };
+        if stored
+            .as_ref()
+            .is_some_and(|st| st.workflow_name != d.workflow_name)
+        {
+            return Err(format!(
+                "job {:?} doesn't belong to workflow {:?}",
+                d.job_id.unwrap_or_default(),
+                d.workflow_name
+            ));
+        }
+
+        let mut book = self.webhooks.lock().unwrap();
+        book.prune();
+        let store = Arc::clone(&*self.suspensions.read().unwrap());
+        let waiting = store.list()?.into_iter().find(|s| {
+            s.workflow_name == d.workflow_name
+                && s.wait.is_webhook()
+                && s.wait.name == d.wait.name
+                && match (&d.job_id, &d.correlation) {
+                    (Some(id), _) => &s.job_id == id,
+                    (None, Some(v)) => &s.correlation == v,
+                    (None, None) => false,
+                }
+        });
+        // Taking is atomic: of two deliveries, one gets the wait.
+        if let Some(susp) = waiting.and_then(|s| store.take(&s.job_id).ok()) {
+            self.taken(&mut book, &susp);
+            drop(book);
+            let job_id = susp.job_id.clone();
+            let by = vmap! { "source" => "webhook", "name" => d.wait.name.clone() };
+            let pm = self.clone_handle();
+            let (event, data) = (d.event, d.data);
+            crate::workers::spawn(move || {
+                let _ = pm.resume_taken(susp, &event, data, by, false);
+            });
+            return Ok(WebhookOutcome::Accepted { job_id });
+        }
+
+        if book.received.contains_key(&key) || book.early.contains_key(&key) {
+            return Ok(WebhookOutcome::AlreadyReceived);
+        }
+        // The job is past the wait (it ended, or the wait was signalled or
+        // timed out before this engine started remembering).
+        if let Some(st) = &stored {
+            let past = matches!(
+                st.status,
+                ExecutionStatus::Completed
+                    | ExecutionStatus::Failed
+                    | ExecutionStatus::RolledBack
+                    | ExecutionStatus::Cancelled
+            ) || st.traces.iter().any(|t| {
+                t.step_id == d.step_id
+                    && (t.status == "SIGNAL_RECEIVED" || t.status == "SIGNAL_TIMED_OUT")
+            });
+            if past {
+                return Ok(WebhookOutcome::AlreadyReceived);
+            }
+        }
+        // Early: kept until the job reaches the wait.
+        book.early.insert(
+            key,
+            EarlySignal {
+                event: d.event,
+                data: d.data,
+                by: vmap! { "source" => "webhook", "name" => d.wait.name.clone() },
+                expires: Instant::now()
+                    + Duration::from_secs(SignalWait::retention_secs(d.timeout_seconds)),
+            },
+        );
+        Ok(WebhookOutcome::Kept)
     }
 
     fn stream_events(

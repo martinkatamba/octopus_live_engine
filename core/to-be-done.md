@@ -559,8 +559,9 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         the core, Rust and Go.
         - The core, Rust and Go runners do `signal` and
           `advance_clock_s` (by sleeping: no engine has a clock to move).
-          No runner has an HTTP host, so `request` is unsupported
-          everywhere; the Python, .NET and Java runners record that for a
+          No runner had an HTTP host, so `request` was unsupported
+          everywhere (the core and Rust runners send them since D24 in the
+          core); the Python, .NET and Java runners record that for a
           run that starts with one. Each SDK wires its host into its runner
           when it implements D24.
         - Found: the core loads the long form of `await_signal` (a map)
@@ -587,6 +588,33 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         4. Java.
 
         Each lifts its stop-gap refusal.
+    - [x] The core and Rust (prepared 2026-12-20): the long form is read
+          and checked at load (`domain/models/signal.rs`); the paused
+          answer, the lookup, the signal and webhook routes are answered
+          in `routes.rs` (`run_execute`, `result_answer`, `signal_answer`,
+          `webhook_answer`, and `Engine::call_*` for hosts without a
+          router); the pipeline keeps early webhook signals and the waits
+          already taken (`deliver_webhook`). The Rust host mounts
+          `result/`, `signal/` and `webhook/` on them, and `/execute` now
+          answers through `run_execute`. The core and Rust runners send
+          `request`s, and both come off the pending lists of 042–049.
+          What was settled on the way is in decisions.md, "Implemented in
+          the core"; one addition to D24: the paused answer carries
+          `output` (asked 2026-12-20).
+          - Breaking, so majors: core 0.9.0, Rust 6.0.0. The paused answer
+            is `202` (was the route's code, `200`); a long form that loaded
+            in core 0.7 and was refused by 0.8 loads again; the signal route
+            needs the API key when the engine has one (was the tooling
+            rule) and a remote caller of a keyless engine gets `401` (was
+            `403`).
+          - .NET: its declared routes answer `202` for a paused job as soon
+            as it takes the core with D24 (`octopus_call_route`), but it has
+            no lookup, signal or webhook routes yet: add them to the C ABI
+            (`Engine::call_result`, `call_signal`, `call_webhook`) and the
+            SDK before its release takes this core.
+          - Still open: early signals and taken waits are in memory only;
+            the core has no persistent suspension store; auth middlewares
+            aren't skipped on webhook routes (documented: exclude them).
   - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"
@@ -614,7 +642,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
   - [x] `await_signal` / `human_step` with signals: 042–049, written
         2026-12-20, pending until each SDK ships D24;
   - [ ] declared `api:` routes (the runner contract has `request` since
-        2026-12-20; no runner has an HTTP host yet);
+        2026-12-20; the core and Rust runners send requests since D24 in
+        the core, but no case covers a declared route yet);
   - [ ] each middleware. The core's `RequestMeta` / `Decision` is the shape
         to add to the runner contract; the core runner can call
         `Engine::middleware_chain()` directly.

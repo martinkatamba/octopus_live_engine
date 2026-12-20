@@ -2,16 +2,15 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::mpsc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use crate::adapters::inbound::visualizer_html::render_visualizer_html;
 use crate::crypto::constant_time_eq;
-use crate::domain::models::{EngineOptions, ExecutionState, ExecutionStatus, WorkflowBlueprint};
+use crate::domain::models::{EngineOptions, WorkflowBlueprint};
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
-    apply_caller, apply_injections, choose_job_id, decide_tooling_access, failure_body,
-    job_list_item, public_data, public_traces, run_declared_route, DeclaredRoute, RouteMatcher,
-    RouteRequest, ToolingDecision, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
+    apply_caller, apply_injections, choose_job_id, decide_tooling_access, job_list_item,
+    result_answer, run_declared_route, run_execute, signal_answer, webhook_answer, Caller,
+    DeclaredRoute, RouteAnswer, RouteMatcher, RouteRequest, ToolingDecision,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
@@ -48,14 +47,7 @@ pub fn register_live_routes(
 }
 
 fn check_auth(c: &mut HttpContext, api_key: &str, opts: &EngineOptions) -> bool {
-    if api_key.is_empty() {
-        return true;
-    }
-    let mut req_key = c.get_header("X-API-Key");
-    if req_key.is_empty() && opts.allow_api_key_in_query {
-        req_key = c.query("api_key");
-    }
-    if !constant_time_eq(req_key.as_bytes(), api_key.as_bytes()) {
+    if !has_api_key(c, api_key, opts) {
         c.abort_with_status_json(
             401,
             Value::Object(vmap! {
@@ -80,14 +72,71 @@ fn job_id_candidates(c: &HttpContext, payload: &ValueMap) -> Vec<String> {
     candidates
 }
 
-fn extract_or_create_job_id(c: &HttpContext, payload: &ValueMap, opts: &EngineOptions) -> String {
-    choose_job_id(opts, &job_id_candidates(c, payload))
+/// The call as the core's route answers read it: the payload, the job ID
+/// candidates and what middleware stored on the request.
+fn route_request(c: &HttpContext, payload: ValueMap) -> RouteRequest {
+    RouteRequest {
+        job_id_candidates: job_id_candidates(c, &payload),
+        payload,
+        client_ip: c.client_ip(),
+        injections: c.get("workflow_injections").cloned(),
+        auth_claims: c.get("auth_claims").cloned(),
+        auth: c.get("auth").cloned(),
+        client_id: c.get("client_id").cloned(),
+        roles: c.get("roles").cloned(),
+        raw: c.query("raw") == "true" || c.query("raw") == "1",
+    }
 }
 
-fn extract_injections(c: &HttpContext, payload: &mut ValueMap) {
-    apply_injections(payload, c.get("workflow_injections"), c.get("auth_claims"));
-    // The caller auth middleware recorded (D30), as `_injected_*` only.
-    apply_caller(payload, c.get("auth"), c.get("client_id"), c.get("roles"));
+/// Whether the request carries the engine API key (always, without one).
+fn has_api_key(c: &HttpContext, api_key: &str, opts: &EngineOptions) -> bool {
+    if api_key.is_empty() {
+        return true;
+    }
+    let mut req_key = c.get_header("X-API-Key");
+    if req_key.is_empty() && opts.allow_api_key_in_query {
+        req_key = c.query("api_key");
+    }
+    constant_time_eq(req_key.as_bytes(), api_key.as_bytes())
+}
+
+/// Who calls a lookup or signal route (D24). The engine API key counts
+/// when the engine has one; without one, the request counts as the tooling
+/// routes would let it in (from this machine, or the tooling authorizer),
+/// as the signal route did before D24.
+fn caller(
+    c: &mut HttpContext,
+    api_key: &str,
+    opts: &EngineOptions,
+    authorizer: &Option<ToolingAuthorizer>,
+) -> Caller {
+    let trusted = if !api_key.is_empty() {
+        has_api_key(c, api_key, opts)
+    } else {
+        let is_loopback = c
+            .client_ip()
+            .parse::<IpAddr>()
+            .map(|ip| ip.is_loopback())
+            .unwrap_or(false);
+        match decide_tooling_access(&opts.tooling, authorizer.is_some(), false, is_loopback) {
+            ToolingDecision::Allow => true,
+            ToolingDecision::AskAuthorizer => authorizer.as_ref().is_some_and(|f| f(c)),
+            _ => false,
+        }
+    };
+    Caller::from_context(trusted, c.get("auth_claims"), c.get("roles"))
+}
+
+/// Writes a core answer; a 204 has no body.
+fn write_answer(c: &mut HttpContext, answer: RouteAnswer) {
+    for (k, v) in &answer.headers {
+        c.header(k, v);
+    }
+    if answer.status == 204 {
+        c.no_content(204);
+    } else {
+        c.json(answer.status, answer.body);
+    }
 }
 
 fn bind_json(c: &mut HttpContext) -> Option<ValueMap> {
@@ -129,16 +178,6 @@ fn bind_json(c: &mut HttpContext) -> Option<ValueMap> {
             None
         }
     }
-}
-
-fn fail_response(
-    c: &mut HttpContext,
-    state: Option<&ExecutionState>,
-    err: Option<&str>,
-    opts: &EngineOptions,
-) {
-    let (code, body) = failure_body(state, err, opts);
-    c.json(code, body);
 }
 
 pub fn register_live_routes_with_config(
@@ -610,7 +649,6 @@ pub fn register_live_routes_with_config(
         // Execute Sync (Standard RPC)
         {
             let wf_uc = Arc::clone(&workflow_use_case);
-            let w_name = wf_name.clone();
             let bp_obj = blueprint_obj.clone();
             let api_key = api_key.clone();
             let opts = opts.clone();
@@ -620,74 +658,27 @@ pub fn register_live_routes_with_config(
                     if !check_auth(c, &api_key, &opts) {
                         return;
                     }
-                    let Some(mut payload) = bind_json(c) else {
+                    let Some(payload) = bind_json(c) else {
                         return;
                     };
-                    let job_id = extract_or_create_job_id(c, &payload, &opts);
-                    payload.insert("job_id".to_string(), Value::String(job_id));
-                    let mut client_ip = c.client_ip();
-                    if client_ip.is_empty() {
-                        client_ip = "127.0.0.1".to_string();
-                    }
-                    payload.insert("client_host".to_string(), Value::String(client_ip.clone()));
-                    payload.insert("client_ip".to_string(), Value::String(client_ip));
-                    extract_injections(c, &mut payload);
-
-                    let start_t = Instant::now();
-                    let res = wf_uc.execute_sync(&w_name, payload);
-                    let duration_ms = start_t.elapsed().as_micros() as f64 / 1000.0;
-
-                    match res {
-                        Ok(state) => {
-                            c.header("X-Job-ID", &state.job_id);
-                            c.header("X-Execution-Status", state.status.as_str());
-                            c.header("X-Execution-Duration-Ms", &format!("{:.2}", duration_ms));
-
-                            if state.status == ExecutionStatus::Failed
-                                || state.status == ExecutionStatus::RolledBack
-                            {
-                                fail_response(c, Some(&state), state.error.as_deref(), &opts);
-                                return;
-                            }
-
-                            if c.query("raw") == "true" || c.query("raw") == "1" {
-                                let traces_val = public_traces(&bp_obj, &state.traces);
-                                c.json(
-                                    200,
-                                    Value::Object(vmap! {
-                                        "job_id" => state.job_id,
-                                        "workflow_name" => state.workflow_name,
-                                        "status" => state.status.as_str(),
-                                        "data" => Value::Object(public_data(&bp_obj, &state.data)),
-                                        "traces" => Value::Array(traces_val),
-                                    }),
-                                );
-                                return;
-                            }
-
-                            c.json(200, Value::Object(public_data(&bp_obj, &state.data)));
-                        }
-                        Err((state_opt, err_msg)) => {
-                            if let Some(ref state) = state_opt {
-                                c.header("X-Job-ID", &state.job_id);
-                                c.header("X-Execution-Status", state.status.as_str());
-                                c.header("X-Execution-Duration-Ms", &format!("{:.2}", duration_ms));
-                            }
-                            fail_response(c, state_opt.as_ref(), Some(&err_msg), &opts);
-                        }
-                    }
+                    let answer =
+                        run_execute(wf_uc.as_ref(), &bp_obj, &opts, route_request(c, payload));
+                    write_answer(c, answer);
                 },
             );
         }
 
-        // Signal: resume a workflow paused at an await_signal step
+        // D24: a person's signal resumes the job inside the request. A
+        // wait with `roles` takes it from a caller holding one; otherwise
+        // the engine API key is needed.
         {
             let wf_uc = Arc::clone(&workflow_use_case);
             let bp_obj = blueprint_obj.clone();
+            let api_key = api_key.clone();
             let opts = opts.clone();
-            router.post_with_mw(
+            let authorizer = authorizer.clone();
+            router.post(
                 &format!("{}/signal/:job_id", prefix),
-                tooling_mw.clone(),
                 move |c: &mut HttpContext| {
                     let Some(body) = bind_json(c) else {
                         return;
@@ -698,61 +689,62 @@ pub fn register_live_routes_with_config(
                             name = n.to_string();
                         }
                     }
-                    let by = match c.get("auth_claims") {
-                        Some(Value::Object(m)) => m.clone(),
-                        _ => ValueMap::new(),
-                    };
-                    let job_id = c.param("job_id");
-                    match wf_uc.signal(&job_id, &name, body, by) {
-                        Ok(state) => {
-                            if state.status == ExecutionStatus::Failed
-                                || state.status == ExecutionStatus::RolledBack
-                            {
-                                fail_response(c, Some(&state), state.error.as_deref(), &opts);
-                                return;
-                            }
-                            c.header("X-Job-ID", &state.job_id);
-                            c.header("X-Execution-Status", state.status.as_str());
-                            let out_map = state
-                                .output_data
-                                .as_ref()
-                                .map(|od| public_data(&bp_obj, od))
-                                .unwrap_or_default();
-                            c.json(
-                                200,
-                                Value::Object(vmap! {
-                                    "job_id" => state.job_id,
-                                    "status" => state.status.as_str(),
-                                    "output" => Value::Object(out_map),
-                                }),
-                            );
-                        }
-                        Err((state_opt, err_msg)) => {
-                            if err_msg == ERR_NO_SUSPENSION {
-                                c.json(
-                                    404,
-                                    Value::Object(vmap! {
-                                        "error" => "NoSuspension",
-                                        "detail" => err_msg,
-                                    }),
-                                );
-                                return;
-                            }
-                            if err_msg == ERR_SIGNAL_MISMATCH {
-                                c.json(
-                                    409,
-                                    Value::Object(vmap! {
-                                        "error" => "SignalMismatch",
-                                        "detail" => err_msg,
-                                    }),
-                                );
-                                return;
-                            }
-                            fail_response(c, state_opt.as_ref(), Some(&err_msg), &opts);
-                        }
+                    let who = caller(c, &api_key, &opts, &authorizer);
+                    if c.is_aborted() {
+                        return;
                     }
+                    let job_id = c.param("job_id");
+                    let answer =
+                        signal_answer(wf_uc.as_ref(), &bp_obj, &opts, &job_id, &name, body, &who);
+                    write_answer(c, answer);
                 },
             );
+        }
+
+        // D24: where a job is looked up: 202 while it waits, then its answer.
+        {
+            let wf_uc = Arc::clone(&workflow_use_case);
+            let bp_obj = blueprint_obj.clone();
+            let api_key = api_key.clone();
+            let opts = opts.clone();
+            let authorizer = authorizer.clone();
+            router.get(
+                &format!("{}/result/:job_id", prefix),
+                move |c: &mut HttpContext| {
+                    let who = caller(c, &api_key, &opts, &authorizer);
+                    if c.is_aborted() {
+                        return;
+                    }
+                    let job_id = c.param("job_id");
+                    let answer = result_answer(wf_uc.as_ref(), &bp_obj, &opts, &job_id, &who);
+                    write_answer(c, answer);
+                },
+            );
+        }
+
+        // D24: a webhook's signal, on the shared URL (found by `correlate`)
+        // or the job's own. No API key: the wait's `verify` checks the raw
+        // body.
+        for pattern in [
+            format!("{}/webhook/:name", prefix),
+            format!("{}/webhook/:name/:job_id", prefix),
+        ] {
+            let wf_uc = Arc::clone(&workflow_use_case);
+            let bp_obj = blueprint_obj.clone();
+            router.post(&pattern, move |c: &mut HttpContext| {
+                let name = c.param("name");
+                let job_id = c.param("job_id");
+                let job_id = (!job_id.is_empty()).then_some(job_id.as_str());
+                let answer = webhook_answer(
+                    wf_uc.as_ref(),
+                    &bp_obj,
+                    &name,
+                    job_id,
+                    &c.req_headers,
+                    &c.body,
+                );
+                write_answer(c, answer);
+            });
         }
 
         // Initiate Async (Standard RPC)
@@ -770,7 +762,7 @@ pub fn register_live_routes_with_config(
                     let Some(mut payload) = bind_json(c) else {
                         return;
                     };
-                    let job_id = extract_or_create_job_id(c, &payload, &opts);
+                    let job_id = choose_job_id(&opts, &job_id_candidates(c, &payload));
                     payload.insert("job_id".to_string(), Value::String(job_id));
                     let mut client_ip = c.client_ip();
                     if client_ip.is_empty() {
@@ -779,7 +771,18 @@ pub fn register_live_routes_with_config(
                     payload.insert("client_host".to_string(), Value::String(client_ip.clone()));
                     payload.insert("client_ip".to_string(), Value::String(client_ip));
                     // Middleware values win over the body, as on /execute.
-                    extract_injections(c, &mut payload);
+                    apply_injections(
+                        &mut payload,
+                        c.get("workflow_injections"),
+                        c.get("auth_claims"),
+                    );
+                    // The caller auth middleware recorded (D30), as `_injected_*` only.
+                    apply_caller(
+                        &mut payload,
+                        c.get("auth"),
+                        c.get("client_id"),
+                        c.get("roles"),
+                    );
                     // The job records where it came from, as a declared route's does.
                     let (route, method) = (c.path.clone(), c.method.clone());
                     match wf_uc.initiate_async_from(&w_name, &route, &method, payload) {
@@ -1027,27 +1030,14 @@ pub fn register_live_routes_with_config(
                         payload.insert(k.clone(), Value::String(v.clone()));
                     }
 
-                    let req = RouteRequest {
-                        job_id_candidates: job_id_candidates(c, &payload),
-                        payload,
-                        client_ip: c.client_ip(),
-                        injections: c.get("workflow_injections").cloned(),
-                        auth_claims: c.get("auth_claims").cloned(),
-                        auth: c.get("auth").cloned(),
-                        client_id: c.get("client_id").cloned(),
-                        roles: c.get("roles").cloned(),
-                        raw: c.query("raw") == "true" || c.query("raw") == "1",
-                    };
-                    let answer = run_declared_route(wf_uc.as_ref(), &bp_obj, &declared, &opts, req);
-                    for (k, v) in &answer.headers {
-                        c.header(k, v);
-                    }
-                    // A 204 (a settle step's `status_code`, D29) has no body.
-                    if answer.status == 204 {
-                        c.no_content(204);
-                    } else {
-                        c.json(answer.status, answer.body);
-                    }
+                    let answer = run_declared_route(
+                        wf_uc.as_ref(),
+                        &bp_obj,
+                        &declared,
+                        &opts,
+                        route_request(c, payload),
+                    );
+                    write_answer(c, answer);
                 }),
             );
         }

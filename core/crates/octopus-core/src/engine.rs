@@ -22,9 +22,9 @@ use crate::domain::ports::{
     ISuspensionStore, IVisualizerCompiler, IWorkflowEngine, IntoActivityFunc,
 };
 use crate::domain::services::{
-    build_auth_check, build_middleware, decide_tooling_access, declared_routes, run_declared_route,
-    DeclaredRoute, Middleware, PipelineManager, RouteAnswer, RouteRequest, ToolingDecision,
-    VisualizerService,
+    build_auth_check, build_middleware, decide_tooling_access, declared_routes, result_answer,
+    run_declared_route, run_execute, signal_answer, webhook_answer, Caller, DeclaredRoute,
+    Middleware, PipelineManager, RouteAnswer, RouteRequest, ToolingDecision, VisualizerService,
 };
 use crate::json::{Value, ValueMap};
 
@@ -442,6 +442,89 @@ impl Engine {
             &self.options,
             req,
         )
+    }
+
+    fn workflow_answer(&self, workflow: &str) -> Result<Arc<WorkflowBlueprint>, RouteAnswer> {
+        self.blueprint_repo
+            .get_blueprint(workflow)
+            .map_err(|_| RouteAnswer {
+                status: 404,
+                headers: Default::default(),
+                body: Value::Object(crate::vmap! {
+                    "error" => "WorkflowNotFound",
+                    "detail" => format!("no blueprint named '{}'", workflow),
+                }),
+            })
+    }
+
+    /// `POST <prefix>/execute`: runs the workflow and returns the answer to
+    /// send. The host checks the API key first.
+    pub fn call_execute(&self, workflow: &str, req: RouteRequest) -> RouteAnswer {
+        match self.workflow_answer(workflow) {
+            Ok(bp) => run_execute(self.pipeline_manager.as_ref(), &bp, &self.options, req),
+            Err(a) => a,
+        }
+    }
+
+    /// `GET <prefix>/result/<job_id>` (D24).
+    pub fn call_result(&self, workflow: &str, job_id: &str, caller: &Caller) -> RouteAnswer {
+        match self.workflow_answer(workflow) {
+            Ok(bp) => result_answer(
+                self.pipeline_manager.as_ref(),
+                &bp,
+                &self.options,
+                job_id,
+                caller,
+            ),
+            Err(a) => a,
+        }
+    }
+
+    /// `POST <prefix>/signal/<job_id>` (D24): a person's signal.
+    pub fn call_signal(
+        &self,
+        workflow: &str,
+        job_id: &str,
+        name: &str,
+        data: ValueMap,
+        caller: &Caller,
+    ) -> RouteAnswer {
+        match self.workflow_answer(workflow) {
+            Ok(bp) => signal_answer(
+                self.pipeline_manager.as_ref(),
+                &bp,
+                &self.options,
+                job_id,
+                name,
+                data,
+                caller,
+            ),
+            Err(a) => a,
+        }
+    }
+
+    /// `POST <prefix>/webhook/<name>[/<job_id>]` (D24): a webhook's
+    /// signal, with the request's headers and raw body. No API key: the
+    /// wait's `verify` checks it.
+    pub fn call_webhook(
+        &self,
+        workflow: &str,
+        name: &str,
+        job_id: Option<&str>,
+        headers: &BTreeMap<String, String>,
+        raw_body: &[u8],
+    ) -> RouteAnswer {
+        match self.workflow_answer(workflow) {
+            Ok(bp) => webhook_answer(
+                self.pipeline_manager.as_ref(),
+                &bp,
+                name,
+                job_id,
+                headers,
+                raw_body,
+            ),
+            Err(a) => a,
+        }
     }
 
     /// Access to the tooling routes, given whether the host has a tooling
@@ -2348,51 +2431,482 @@ api:
     }
 
     #[test]
-    fn the_long_form_of_await_signal_is_refused_until_d24() {
-        // Before, the core read only a name and skipped a map, so the job ran
-        // past the wait it was meant to stop at.
+    fn signal_waits_refuse_what_they_cannot_honour() {
+        // D24: refused at load, wherever the step is, as D2 refuses unknown
+        // keys; before the long form was read, the core skipped a map and
+        // the job ran past the wait.
         let load = |steps: &str| {
             let mut engine = Engine::new("");
             engine.register_blueprint_yaml(&format!(
                 "workflow_name: waits\nversion: \"1.0.0\"\nsteps:\n{steps}"
             ))
         };
-        let refused = [
-            // Top level, a webhook wait.
-            "  - id: wait_payment\n    await_signal:\n      name: payment_result\n      source: webhook\n  - id: ship\n    activity: Ship\n",
-            // The alias, as a map.
-            "  - id: wait\n    human_step: {name: manager_approval}\n",
-            // In a branch.
-            "  - id: decide\n    condition: {rule: \"amount > 100\"}\n    then_steps:\n      - id: wait\n        await_signal: {name: manager_approval, roles: [finance]}\n",
-            // A list is no name either.
-            "  - id: wait\n    await_signal: [manager_approval]\n",
-        ];
-        for steps in refused {
-            let err = load(steps).unwrap_err();
-            assert!(
-                err.contains("long form") && err.contains("D24"),
-                "{steps}: {err}"
-            );
+        let verify = "verify: {api_key: {header: X-Key, secret_env: WAIT_KEY}}";
+        for (steps, says) in [
+            (
+                "  - id: wait_payment\n    await_signal:\n      name: payment_result\n      source: webhook\n".to_string(),
+                "step \"wait_payment\": await_signal: a webhook wait needs verify",
+            ),
+            (
+                "  - id: wait\n    human_step: {name: manager_approval, sorce: human}\n".to_string(),
+                "step \"wait\": human_step: unknown key \"sorce\"",
+            ),
+            (
+                "  - id: decide\n    condition: {rule: \"amount > 100\"}\n    then_steps:\n      - id: wait\n        await_signal: {name: ok, events: [a]}\n".to_string(),
+                "events is only for a webhook wait",
+            ),
+            (
+                "  - id: wait\n    await_signal: [manager_approval]\n".to_string(),
+                "takes a signal name",
+            ),
+            (
+                format!("  - id: w1\n    await_signal: {{name: paid, source: webhook, {verify}}}\n  - id: w2\n    await_signal: {{name: paid, source: webhook, events: [x], {verify}}}\n"),
+                "another webhook wait is named \"paid\"",
+            ),
+            (
+                "  - id: wait\n    await_signal: {name: ok}\n    async: true\n".to_string(),
+                "can't be async",
+            ),
+        ] {
+            let err = load(&steps).unwrap_err();
+            assert!(err.contains(says), "{steps}: {err}");
         }
-        let err = load("  - id: wait\n    await_signal: {name: manager_approval}\n").unwrap_err();
-        assert!(
-            err.contains("step \"wait\": await_signal takes a signal name"),
-            "{err}"
-        );
 
         // On a declared route's steps too.
         let mut engine = Engine::new("");
         let err = engine
             .register_blueprint_yaml(
-                "workflow_name: routed\nversion: \"1.0.0\"\nsteps:\n  - id: a\n    activity: A\napi:\n  - route: /approve\n    method: POST\n    steps:\n      - id: wait\n        await_signal: {name: manager_approval}\n",
+                "workflow_name: routed\nversion: \"1.0.0\"\nsteps:\n  - id: a\n    activity: A\napi:\n  - route: /approve\n    method: POST\n    steps:\n      - id: wait\n        await_signal: {name: manager_approval, colour: red}\n",
             )
             .unwrap_err();
-        assert!(err.contains("long form"), "{err}");
+        assert!(err.contains("unknown key \"colour\""), "{err}");
 
-        // The short form, and an empty key, still load.
+        // These load: both forms, the alias, an empty key, and one webhook
+        // wait in two branches.
         load("  - id: wait\n    await_signal: manager_approval\n    timeout_seconds: 60\n")
             .unwrap();
         load("  - id: wait\n    human_step: manager_approval\n").unwrap();
         load("  - id: a\n    activity: A\n    await_signal:\n").unwrap();
+        load("  - id: wait\n    await_signal: {name: ok, roles: [finance], allow_self: true}\n")
+            .unwrap();
+        load(&format!("  - id: decide\n    condition: {{rule: \"amount > 100\"}}\n    then_steps:\n      - id: w1\n        await_signal: {{name: paid, source: webhook, {verify}}}\n    else_steps:\n      - id: w2\n        await_signal: {{name: paid, source: webhook, {verify}}}\n")).unwrap();
+    }
+
+    /// An engine with one waiting blueprint, whose activities count calls.
+    fn waiting_engine(api_key: &str, yaml: &str) -> (Engine, Arc<Mutex<Vec<String>>>) {
+        let mut engine = Engine::new(api_key);
+        engine.register_blueprint_yaml(yaml).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        for name in ["Before", "After"] {
+            let calls = Arc::clone(&calls);
+            engine.register_activity_func(
+                name,
+                Arc::new(move |input: &ValueMap| {
+                    calls.lock().unwrap().push(name.to_string());
+                    let mut out = ValueMap::new();
+                    out.insert(name.to_lowercase(), Value::Bool(true));
+                    if name == "Before" {
+                        out.insert(
+                            "saw_paths".into(),
+                            input.get("_signal_paths").cloned().unwrap_or(Value::Null),
+                        );
+                    }
+                    Ok(out)
+                }),
+            );
+        }
+        (engine, calls)
+    }
+
+    /// The value at a path of keys in job data.
+    fn path(map: &ValueMap, keys: &[&str]) -> Value {
+        let mut cur = map.get(keys[0]).cloned().unwrap_or(Value::Null);
+        for k in &keys[1..] {
+            cur = cur.get(k).cloned().unwrap_or(Value::Null);
+        }
+        cur
+    }
+
+    fn body_of(a: &RouteAnswer, key: &str) -> Value {
+        a.body.get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    fn key_caller() -> Caller {
+        Caller {
+            api_key_ok: true,
+            ..Default::default()
+        }
+    }
+
+    fn person(sub: &str, roles: &[&str]) -> Caller {
+        Caller::from_context(
+            false,
+            Some(&Value::Object(vmap! {
+                "sub" => sub,
+                "roles" => Value::Array(roles.iter().map(|r| Value::from(*r)).collect()),
+            })),
+            None,
+        )
+    }
+
+    /// The stored job once it no longer waits (up to 5 s).
+    fn settled(engine: &Engine, job_id: &str) -> ExecutionState {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let st = engine.get_execution_state(job_id).unwrap();
+            if st.status != ExecutionStatus::AwaitingSignal || Instant::now() > deadline {
+                return st;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    const PERSON: &str = r#"
+workflow_name: expenses
+version: "1.0.0"
+steps:
+  - id: request
+    activity: Before
+  - id: wait_approval
+    await_signal: manager_approval
+    timeout_seconds: 600
+  - id: pay
+    activity: After
+"#;
+
+    #[test]
+    fn a_paused_request_answers_202_with_where_to_look() {
+        let (engine, calls) = waiting_engine("k", PERSON);
+        let paused = engine.call_execute("expenses", RouteRequest::default());
+        assert_eq!(paused.status, 202);
+        let job_id = paused.headers["X-Job-ID"].clone();
+        let url = format!("/api/v1.0.0/expenses/result/{job_id}");
+        assert_eq!(paused.headers["Location"], url);
+        assert_eq!(paused.headers["X-Execution-Status"], "AWAITING_SIGNAL");
+        assert_eq!(body_of(&paused, "status_url").as_str(), Some(url.as_str()));
+        assert_eq!(
+            body_of(&paused, "waiting_for").as_str(),
+            Some("manager_approval")
+        );
+        assert!(body_of(&paused, "expires_at")
+            .as_str()
+            .is_some_and(|t| t.ends_with('Z')));
+        assert!(!paused.body.to_json_string().contains("/signal/"));
+
+        // The lookup: the API key, 202 while it waits.
+        assert_eq!(
+            engine
+                .call_result("expenses", &job_id, &Caller::default())
+                .status,
+            401
+        );
+        let waiting = engine.call_result("expenses", &job_id, &key_caller());
+        assert_eq!(waiting.status, 202);
+        assert_eq!(
+            body_of(&waiting, "waiting_for").as_str(),
+            Some("manager_approval")
+        );
+        assert_eq!(
+            engine
+                .call_result("expenses", "no-such-job", &key_caller())
+                .status,
+            404
+        );
+
+        // The signal resumes the job inside the request.
+        assert_eq!(
+            engine
+                .call_signal(
+                    "expenses",
+                    &job_id,
+                    "manager_approval",
+                    ValueMap::new(),
+                    &Caller::default()
+                )
+                .status,
+            401
+        );
+        let wrong =
+            engine.call_signal("expenses", &job_id, "other", ValueMap::new(), &key_caller());
+        assert_eq!(wrong.status, 409);
+        let done = engine.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            vmap! { "approved" => true },
+            &key_caller(),
+        );
+        assert_eq!(done.status, 200, "{}", done.body.to_json_string());
+        assert_eq!(body_of(&done, "status").as_str(), Some("COMPLETED"));
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+        let after = engine.call_result("expenses", &job_id, &key_caller());
+        assert_eq!(after.status, 200);
+        assert_eq!(body_of(&after, "after"), Value::Bool(true));
+        let again = engine.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            ValueMap::new(),
+            &key_caller(),
+        );
+        assert_eq!(again.status, 404);
+
+        // A declared route's request pauses the same way.
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                "workflow_name: routed\nversion: \"2\"\napi:\n  - route: /refunds\n    method: POST\n    status_code: 201\n    steps:\n      - id: wait\n        await_signal: refund_ok\n",
+            )
+            .unwrap();
+        let route = engine.declared_routes().remove(0);
+        let a = engine.call_route(&route, RouteRequest::default());
+        assert_eq!(a.status, 202);
+        assert!(a.headers["Location"].starts_with("/api/v2/routed/result/"));
+        assert_eq!(body_of(&a, "expires_at"), Value::Null);
+    }
+
+    #[test]
+    fn a_wait_with_roles_takes_its_signal_from_them_only() {
+        let yaml = PERSON.replace(
+            "await_signal: manager_approval",
+            "await_signal: {name: manager_approval, roles: [finance]}",
+        );
+        let (engine, _) = waiting_engine("k", &yaml);
+        let started = engine.call_execute(
+            "expenses",
+            RouteRequest {
+                auth_claims: Some(Value::Object(vmap! { "sub" => "alice" })),
+                ..Default::default()
+            },
+        );
+        let job_id = started.headers["X-Job-ID"].clone();
+        let send = |c: &Caller| {
+            engine
+                .call_signal("expenses", &job_id, "manager_approval", ValueMap::new(), c)
+                .status
+        };
+        // The API key alone, or a caller without the role: refused.
+        assert_eq!(send(&key_caller()), 403);
+        assert_eq!(send(&person("bob", &["sales"])), 403);
+        // Whoever started it, even with the role: self-approval.
+        assert_eq!(send(&person("alice", &["finance"])), 403);
+        // The starter and a role holder may look it up; a stranger may not.
+        assert_eq!(
+            engine
+                .call_result("expenses", &job_id, &person("alice", &[]))
+                .status,
+            202
+        );
+        assert_eq!(
+            engine
+                .call_result("expenses", &job_id, &person("carol", &["finance"]))
+                .status,
+            202
+        );
+        assert_eq!(
+            engine
+                .call_result("expenses", &job_id, &person("dan", &[]))
+                .status,
+            403
+        );
+        assert_eq!(send(&person("carol", &["finance"])), 200);
+        let st = engine.get_execution_state(&job_id).unwrap();
+        assert_eq!(
+            path(&st.data, &["signal", "by", "sub"]).as_str(),
+            Some("carol"),
+            "by is the caller's verified claims"
+        );
+
+        // allow_self lets the starter send it.
+        let yaml = PERSON.replace(
+            "await_signal: manager_approval",
+            "await_signal: {name: manager_approval, roles: [finance], allow_self: true}",
+        );
+        let (engine, _) = waiting_engine("k", &yaml);
+        let started = engine.call_execute(
+            "expenses",
+            RouteRequest {
+                auth_claims: Some(Value::Object(vmap! { "sub" => "alice" })),
+                ..Default::default()
+            },
+        );
+        let job_id = started.headers["X-Job-ID"].clone();
+        let a = engine.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            ValueMap::new(),
+            &person("alice", &["finance"]),
+        );
+        assert_eq!(a.status, 200);
+    }
+
+    fn webhook_yaml(wait: &str) -> String {
+        format!(
+            "workflow_name: orders\nversion: \"1.0.0\"\nsteps:\n  - id: place\n    activity: Before\n  - id: wait_payment\n    await_signal: {wait}\n    timeout_seconds: 60\n  - id: ship\n    activity: After\n"
+        )
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_webhook_on_the_shared_url_finds_its_job_by_correlation() {
+        std::env::set_var("OCTOPUS_TEST_WEBHOOK_KEY_1", "wk");
+        let (engine, calls) = waiting_engine(
+            "k",
+            &webhook_yaml("{name: payment, source: webhook, events: [paid, failed], event_field: type, correlate: {body: data.order, job_field: order_id}, verify: {api_key: {header: X-Webhook-Key, secret_env: OCTOPUS_TEST_WEBHOOK_KEY_1}}}"),
+        );
+        let st = engine
+            .execute_sync("orders", vmap! { "order_id" => "o-1" })
+            .unwrap();
+        assert_eq!(st.status, ExecutionStatus::AwaitingSignal);
+        // The job's own URL was in the data the activity saw.
+        assert_eq!(
+            path(&st.data, &["saw_paths", "payment"]).as_str(),
+            Some(format!("/api/v1.0.0/orders/webhook/payment/{}", st.job_id).as_str())
+        );
+        let hook = |key: &str, body: &str| {
+            engine.call_webhook(
+                "orders",
+                "payment",
+                None,
+                &headers(&[("x-webhook-key", key)]),
+                body.as_bytes(),
+            )
+        };
+        let paid = r#"{"type": "paid", "data": {"order": "o-1"}}"#;
+        assert_eq!(hook("nope", paid).status, 401);
+        let ignored = hook("wk", r#"{"type": "refunded", "data": {"order": "o-1"}}"#);
+        assert_eq!(
+            (ignored.status, body_of(&ignored, "ignored")),
+            (200, Value::Bool(true))
+        );
+        assert_eq!(hook("wk", r#"{"type": "paid"}"#).status, 400);
+        let accepted = hook("wk", paid);
+        assert_eq!(accepted.status, 202);
+        assert_eq!(
+            body_of(&accepted, "job_id").as_str(),
+            Some(st.job_id.as_str())
+        );
+        let done = settled(&engine, &st.job_id);
+        assert_eq!(done.status, ExecutionStatus::Completed);
+        assert_eq!(path(&done.data, &["signal", "name"]).as_str(), Some("paid"));
+        assert_eq!(
+            path(&done.data, &["signal", "by", "source"]).as_str(),
+            Some("webhook")
+        );
+        assert_eq!(
+            path(&done.data, &["signal", "data", "data", "order"]).as_str(),
+            Some("o-1")
+        );
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+        let second = hook("wk", paid);
+        assert_eq!(
+            (second.status, body_of(&second, "status").as_str()),
+            (200, Some("already_received"))
+        );
+        // The paths stay out of the answer.
+        let answer = engine.call_result("orders", &st.job_id, &key_caller());
+        assert!(!answer.body.to_json_string().contains("_signal_paths"));
+    }
+
+    #[test]
+    fn a_signed_webhook_on_the_jobs_own_url_resumes_it_once() {
+        std::env::set_var("OCTOPUS_TEST_WEBHOOK_SECRET_2", "s3cret");
+        let (engine, calls) = waiting_engine(
+            "k",
+            &webhook_yaml("{name: carrier, source: webhook, verify: {hmac_sha256: {header: X-Signature, secret_env: OCTOPUS_TEST_WEBHOOK_SECRET_2}}}"),
+        );
+        let st = engine.execute_sync("orders", ValueMap::new()).unwrap();
+        let body = br#"{"status":"delivered"}"#;
+        let good: String = crate::crypto::hmac_sha256(b"s3cret", body)
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect();
+        let hook = |sig: &str| {
+            engine.call_webhook(
+                "orders",
+                "carrier",
+                Some(&st.job_id),
+                &headers(&[("X-Signature", sig)]),
+                body,
+            )
+        };
+        assert_eq!(hook(&"0".repeat(64)).status, 401);
+        assert_eq!(
+            engine.get_execution_state(&st.job_id).unwrap().status,
+            ExecutionStatus::AwaitingSignal
+        );
+        assert_eq!(hook(&good).status, 202);
+        assert_eq!(
+            settled(&engine, &st.job_id).status,
+            ExecutionStatus::Completed
+        );
+        assert_eq!(
+            body_of(&hook(&format!("sha256={good}")), "status").as_str(),
+            Some("already_received")
+        );
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+        // Without correlate, the shared URL can't find a job.
+        let shared = engine.call_webhook(
+            "orders",
+            "carrier",
+            None,
+            &headers(&[("X-Signature", &good)]),
+            body,
+        );
+        assert_eq!(shared.status, 404);
+        // An unknown wait name.
+        assert_eq!(
+            engine
+                .call_webhook("orders", "nope", None, &BTreeMap::new(), b"{}")
+                .status,
+            404
+        );
+    }
+
+    #[test]
+    fn a_webhook_before_the_wait_is_kept_until_the_job_gets_there() {
+        std::env::set_var("OCTOPUS_TEST_WEBHOOK_KEY_3", "wk");
+        let (engine, calls) = waiting_engine(
+            "k",
+            &webhook_yaml("{name: check, source: webhook, events: [passed], event_field: event, correlate: {body: ref, job_field: applicant}, verify: {api_key: {header: X-Key, secret_env: OCTOPUS_TEST_WEBHOOK_KEY_3}}}"),
+        );
+        let early = engine.call_webhook(
+            "orders",
+            "check",
+            None,
+            &headers(&[("X-Key", "wk")]),
+            br#"{"event": "passed", "ref": "a-7"}"#,
+        );
+        assert_eq!(early.status, 202);
+        // A repeat of the kept one.
+        let repeat = engine.call_webhook(
+            "orders",
+            "check",
+            None,
+            &headers(&[("X-Key", "wk")]),
+            br#"{"event": "passed", "ref": "a-7"}"#,
+        );
+        assert_eq!(
+            body_of(&repeat, "status").as_str(),
+            Some("already_received")
+        );
+        let st = engine
+            .execute_sync("orders", vmap! { "applicant" => "a-7" })
+            .unwrap();
+        assert_eq!(st.status, ExecutionStatus::Completed);
+        assert_eq!(path(&st.data, &["signal", "name"]).as_str(), Some("passed"));
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+        // Another applicant waits.
+        let other = engine
+            .execute_sync("orders", vmap! { "applicant" => "a-8" })
+            .unwrap();
+        assert_eq!(other.status, ExecutionStatus::AwaitingSignal);
     }
 }

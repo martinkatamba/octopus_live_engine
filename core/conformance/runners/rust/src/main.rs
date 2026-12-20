@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use octopus_live_engine::json::parse;
-use octopus_live_engine::{OctopusLiveEngine, Value, ValueMap};
+use octopus_live_engine::{HttpRequest, OctopusLiveEngine, Router, Value, ValueMap};
 
 /// Call counts per activity, and every call's activity name in order.
 type Calls = Arc<Mutex<(BTreeMap<String, i64>, Vec<String>)>>;
@@ -124,9 +124,143 @@ fn settled_state(engine: &OctopusLiveEngine, job_id: &str) -> Value {
     }
 }
 
+/// `{job_id}` replaced in every string of a request.
+fn with_job_id(v: &Value, job_id: &str) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{job_id}", job_id)),
+        Value::Array(items) => Value::Array(items.iter().map(|i| with_job_id(i, job_id)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| (k.clone(), with_job_id(v, job_id)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{:02X}", b),
+        })
+        .collect()
+}
+
+/// Sends a case's `request` to the engine's HTTP host, in process, and
+/// returns `{"status", "headers", "body"}`.
+fn send(router: &Router, request: &Value, job_id: &str) -> Value {
+    let request = with_job_id(request, job_id);
+    let s = |k: &str| {
+        request
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let map = |k: &str| {
+        request
+            .get(k)
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let query: Vec<String> = map("query")
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                percent_encode(k),
+                percent_encode(&v.to_display_string())
+            )
+        })
+        .collect();
+    let mut url = s("path");
+    if !query.is_empty() {
+        url = format!("{}?{}", url, query.join("&"));
+    }
+    let mut req =
+        HttpRequest::new(&s("method").to_uppercase(), &url).with_remote_addr("127.0.0.1:1");
+    for (k, v) in map("headers") {
+        req = req.with_header(&k, &v.to_display_string());
+    }
+    let has_type = map("headers")
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("Content-Type"));
+    if let Some(raw) = request.get("raw_body").and_then(|v| v.as_str()) {
+        req = req.with_body(raw.as_bytes().to_vec());
+    } else if let Some(body) = request.get("body") {
+        if !has_type {
+            req = req.with_header("Content-Type", "application/json");
+        }
+        req = req.with_body(body.to_json_string().into_bytes());
+    }
+    let resp = router.serve_http(req);
+    let body = if resp.body.is_empty() {
+        Value::Null
+    } else {
+        resp.json()
+            .unwrap_or_else(|_| Value::String(resp.body_string()))
+    };
+    obj(vec![
+        ("status", Value::Int(resp.code as i64)),
+        (
+            "headers",
+            Value::Object(
+                resp.headers
+                    .iter()
+                    .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                    .collect(),
+            ),
+        ),
+        ("body", body),
+    ])
+}
+
+/// The job an answer names in `X-Job-ID`.
+fn answered_job(http: &Value) -> String {
+    http.get("headers")
+        .and_then(|h| h.as_object())
+        .and_then(|h| h.iter().find(|(k, _)| k.eq_ignore_ascii_case("X-Job-ID")))
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// One `before` or `then` action on the run's job (README: "Signals, time
-/// and HTTP"). There is no HTTP host here, so a `request` is unsupported.
-fn act(engine: &OctopusLiveEngine, action: &Value, job_id: &str, calls: &Calls) -> Value {
+/// and HTTP").
+fn act(
+    engine: &OctopusLiveEngine,
+    router: &Router,
+    action: &Value,
+    job_id: &str,
+    calls: &Calls,
+) -> Value {
+    if let Some(request) = action.get("request") {
+        let http = send(router, request, job_id);
+        let settle = action
+            .get("settle")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let stored = if job_id.is_empty() {
+            Value::Null
+        } else if settle {
+            settled_state(engine, job_id)
+        } else {
+            stored_state(engine, job_id, false)
+        };
+        let (counts, sequence) = tally(calls);
+        return obj(vec![
+            ("http", http),
+            ("state", Value::Null),
+            ("stored", stored),
+            ("error", Value::Null),
+            ("calls", counts),
+            ("sequence", sequence),
+        ]);
+    }
     let (state, stored, error) = if let Some(sig) = action.get("signal") {
         let map = |k: &str| {
             sig.get(k)
@@ -149,12 +283,7 @@ fn act(engine: &OctopusLiveEngine, action: &Value, job_id: &str, calls: &Calls) 
         let stored = settled_state(engine, job_id);
         (stored.clone(), stored, Value::Null)
     } else {
-        let what = if action.get("request").is_some() {
-            "request"
-        } else {
-            "this action"
-        };
-        return obj(vec![("unsupported", Value::String(what.into()))]);
+        return obj(vec![("unsupported", Value::String("this action".into()))]);
     };
     let (counts, sequence) = tally(calls);
     obj(vec![
@@ -169,6 +298,7 @@ fn act(engine: &OctopusLiveEngine, action: &Value, job_id: &str, calls: &Calls) 
 /// A run's `before` or `then` actions, in order.
 fn act_all(
     engine: &OctopusLiveEngine,
+    router: &Router,
     run: &Value,
     key: &str,
     job_id: &str,
@@ -178,7 +308,7 @@ fn act_all(
     Some(Value::Array(
         actions
             .iter()
-            .map(|a| act(engine, a, job_id, calls))
+            .map(|a| act(engine, router, a, job_id, calls))
             .collect(),
     ))
 }
@@ -248,6 +378,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
                 }
             }
         }
+        let router = engine.as_mut().unwrap().get_router();
         let engine = engine.as_ref().unwrap();
         if run
             .get("diagram")
@@ -257,9 +388,29 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             runs.push(obj(vec![("diagram", diagram(engine, &workflow))]));
             continue;
         }
-        if run.get("request").is_some() {
-            // No HTTP host here.
-            runs.push(obj(vec![("unsupported", Value::String("request".into()))]));
+        if let Some(request) = run.get("request") {
+            // The job starts through the HTTP host, as a client would start it.
+            let before = act_all(engine, &router, &run, "before", "", &calls);
+            let http = send(&router, request, "");
+            let job = answered_job(&http);
+            let stored = if job.is_empty() {
+                Value::Null
+            } else {
+                stored_state(engine, &job, false)
+            };
+            let (counts, sequence) = tally(&calls);
+            let then = act_all(engine, &router, &run, "then", &job, &calls);
+            let mut entry = vec![
+                ("http", http),
+                ("state", Value::Null),
+                ("stored", stored),
+                ("error", Value::Null),
+                ("calls", counts),
+                ("sequence", sequence),
+            ];
+            entry.extend(before.map(|b| ("before", b)));
+            entry.extend(then.map(|t| ("then", t)));
+            runs.push(obj(entry));
             continue;
         }
         let input = run
@@ -272,7 +423,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        let before = act_all(engine, &run, "before", &job_id, &calls);
+        let before = act_all(engine, &router, &run, "before", &job_id, &calls);
         let events = run
             .get("events")
             .and_then(|v| v.as_bool())
@@ -308,7 +459,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             })
             .unwrap_or(Value::Null);
         let state = state.map(|s| s.to_value()).unwrap_or(Value::Null);
-        let then = act_all(engine, &run, "then", &run_job, &calls);
+        let then = act_all(engine, &router, &run, "then", &run_job, &calls);
         let mut entry = vec![
             ("events", events),
             ("state", state),

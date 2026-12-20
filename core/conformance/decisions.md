@@ -779,12 +779,49 @@ The runner contract has what they need (README, "Signals, time and
 HTTP"): `before` and `then` actions on a run (`signal`, `advance_clock_s`,
 `request`), a run that starts with a `request`, `{job_id}` in requests and
 expectations, the `http_*` expectations, and `api_key` and `env` on a
-case. The core, Rust and Go runners do `signal` and `advance_clock_s`; no
-runner has an HTTP host yet, so `request` is unsupported everywhere.
+case. The core, Rust and Go runners do `signal` and `advance_clock_s`. The
+core and Rust runners do `request` (since the core implemented D24,
+2026-12-20); the others record it as unsupported.
 
 Not in the contract yet: a verified caller a runner can present, for a
 wait's `roles` and `allow_self` (each SDK's own tests cover them), and
 D5's route rule.
+
+### Implemented in the core (2026-12-20)
+
+The core implements D24, so Rust has it through its host; .NET will once it
+has signal and webhook routes. The core and Rust pass 042–049. Settled
+while implementing it:
+
+- **The paused answer carries `output`** (decided 2026-12-20): what the
+  route returned before the wait, when it returned something, so a route
+  can prompt its client ("check your phone") and then wait. The other five
+  keys are as above. `/execute` and the lookup give the job's output the
+  same way.
+- **A job looked up while it runs** (after a webhook resumed it, or
+  started by `/initiate`) answers `202` like a paused one, with
+  `waiting_for` and `expires_at` null.
+- **Without an engine API key**, the signal and lookup routes let in what
+  the tooling routes would (this machine, or the tooling authorizer), as
+  the signal route did before. A request that isn't let in gets `401`.
+- **Webhook answers** besides those above: `404` for a wait name the
+  blueprint doesn't have, for a shared URL when the wait has no
+  `correlate`, and for a job of another workflow; `400` for a body that
+  isn't a JSON object, or a shared-URL body without the `correlate` value.
+  A second early delivery for the same job or value answers
+  `already_received`.
+- **`_signal_paths`** is set on every job of a blueprint with a webhook
+  wait, and is left out of every answer, like the injected fields.
+- **Early signals and the record of taken waits** are kept in memory (for
+  the wait's `timeout_seconds`, else an hour; a taken wait at least an
+  hour, so a late duplicate isn't kept for a later job), whatever the stores: a
+  restart forgets them, as it forgets paused jobs with the in-memory
+  suspension store (the only one the core has).
+- **Auth middlewares** run on the webhook routes like any other route; a
+  blueprint excludes them for providers that can't send its token
+  (`excludes: ["/api/v1/orders/webhook/*"]`).
+- **Two webhook waits with one name** are refused at load unless they are
+  the same wait (in two branches, say): the URL names the wait.
 
 ### Settled questions (2026-12-14)
 

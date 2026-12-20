@@ -1,10 +1,13 @@
-//! Runs the conformance cases on the octopus-core `Engine` (no HTTP host) and
-//! prints the results as JSON.
+//! Runs the conformance cases on the octopus-core `Engine` and prints the
+//! results as JSON. The core has no HTTP host: a case's `request` goes to the
+//! engine's route answers (`call_execute`, `call_result`, `call_signal`,
+//! `call_webhook`, `call_route`), which every host builds on.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use octopus_core::domain::services::{Caller, RouteAnswer, RouteRequest};
 use octopus_core::json::parse;
 use octopus_core::{Engine, Value, ValueMap};
 
@@ -125,9 +128,191 @@ fn settled_state(engine: &Engine, job_id: &str) -> Value {
     }
 }
 
+/// `{job_id}` replaced in every string of a request.
+fn with_job_id(v: &Value, job_id: &str) -> Value {
+    match v {
+        Value::String(s) => Value::String(s.replace("{job_id}", job_id)),
+        Value::Array(items) => Value::Array(items.iter().map(|i| with_job_id(i, job_id)).collect()),
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| (k.clone(), with_job_id(v, job_id)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn not_found() -> RouteAnswer {
+    RouteAnswer {
+        status: 404,
+        headers: Default::default(),
+        body: obj(vec![("error", Value::String("no such route".into()))]),
+    }
+}
+
+/// Sends a case's `request` to the engine's route answers, as a host would
+/// route it, and returns `{"status", "headers", "body"}`.
+fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
+    let request = with_job_id(request, job_id);
+    let s = |k: &str| {
+        request
+            .get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let method = s("method").to_uppercase();
+    let path = s("path");
+    let map = |k: &str| {
+        request
+            .get(k)
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let headers: BTreeMap<String, String> = map("headers")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_display_string()))
+        .collect();
+    let query: BTreeMap<String, String> = map("query")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_display_string()))
+        .collect();
+    let raw: Vec<u8> = match request.get("raw_body").and_then(|v| v.as_str()) {
+        Some(r) => r.as_bytes().to_vec(),
+        None => request
+            .get("body")
+            .map(|b| b.to_json_string().into_bytes())
+            .unwrap_or_default(),
+    };
+    let body = request
+        .get("body")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
+    let api_key_ok = engine.api_key_allows(
+        &header("X-API-Key"),
+        query.get("api_key").map(String::as_str).unwrap_or(""),
+    );
+    let unauthorized = || RouteAnswer {
+        status: 401,
+        headers: Default::default(),
+        body: obj(vec![(
+            "error",
+            Value::String("Unauthorized API Key".into()),
+        )]),
+    };
+
+    let mut answer = not_found();
+    for bp in engine.list_blueprints() {
+        let wf = bp.workflow_name.clone();
+        let Some(rest) = path.strip_prefix(&format!("{}/", bp.api_prefix())) else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split('/').collect();
+        let caller = Caller {
+            api_key_ok,
+            ..Default::default()
+        };
+        answer = match (method.as_str(), parts.as_slice()) {
+            ("POST", ["execute"]) if !api_key_ok => unauthorized(),
+            ("POST", ["execute"]) => {
+                let mut candidates = vec![header("X-Job-ID")];
+                candidates.extend(
+                    body.get("job_id")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                );
+                engine.call_execute(
+                    &wf,
+                    RouteRequest {
+                        payload: body.clone(),
+                        job_id_candidates: candidates,
+                        raw: matches!(query.get("raw").map(String::as_str), Some("1" | "true")),
+                        ..Default::default()
+                    },
+                )
+            }
+            ("GET", ["result", id]) => engine.call_result(&wf, id, &caller),
+            ("POST", ["signal", id]) => {
+                let name = query
+                    .get("signal")
+                    .cloned()
+                    .or_else(|| {
+                        body.get("signal")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                engine.call_signal(&wf, id, &name, body.clone(), &caller)
+            }
+            ("POST", ["webhook", name]) => engine.call_webhook(&wf, name, None, &headers, &raw),
+            ("POST", ["webhook", name, id]) => {
+                engine.call_webhook(&wf, name, Some(id), &headers, &raw)
+            }
+            _ => not_found(),
+        };
+        break;
+    }
+    obj(vec![
+        ("status", Value::Int(answer.status as i64)),
+        (
+            "headers",
+            Value::Object(
+                answer
+                    .headers
+                    .into_iter()
+                    .map(|(k, v)| (k, Value::String(v)))
+                    .collect(),
+            ),
+        ),
+        ("body", answer.body),
+    ])
+}
+
+/// The job an answer names in `X-Job-ID`.
+fn answered_job(http: &Value) -> String {
+    http.get("headers")
+        .and_then(|h| h.as_object())
+        .and_then(|h| h.iter().find(|(k, _)| k.eq_ignore_ascii_case("X-Job-ID")))
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// One `before` or `then` action on the run's job (README: "Signals, time
-/// and HTTP"). There is no HTTP host here, so a `request` is unsupported.
+/// and HTTP").
 fn act(engine: &Engine, action: &Value, job_id: &str, calls: &Calls) -> Value {
+    if let Some(request) = action.get("request") {
+        let http = send(engine, request, job_id);
+        let settle = action
+            .get("settle")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let stored = if job_id.is_empty() {
+            Value::Null
+        } else if settle {
+            settled_state(engine, job_id)
+        } else {
+            stored_state(engine, job_id, false)
+        };
+        let (counts, sequence) = tally(calls);
+        return obj(vec![
+            ("http", http),
+            ("state", Value::Null),
+            ("stored", stored),
+            ("error", Value::Null),
+            ("calls", counts),
+            ("sequence", sequence),
+        ]);
+    }
     let (state, stored, error) = if let Some(sig) = action.get("signal") {
         let map = |k: &str| {
             sig.get(k)
@@ -150,12 +335,7 @@ fn act(engine: &Engine, action: &Value, job_id: &str, calls: &Calls) -> Value {
         let stored = settled_state(engine, job_id);
         (stored.clone(), stored, Value::Null)
     } else {
-        let what = if action.get("request").is_some() {
-            "request"
-        } else {
-            "this action"
-        };
-        return obj(vec![("unsupported", Value::String(what.into()))]);
+        return obj(vec![("unsupported", Value::String("this action".into()))]);
     };
     let (counts, sequence) = tally(calls);
     obj(vec![
@@ -252,9 +432,29 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             runs.push(obj(vec![("diagram", diagram(engine, &workflow))]));
             continue;
         }
-        if run.get("request").is_some() {
-            // No HTTP host here.
-            runs.push(obj(vec![("unsupported", Value::String("request".into()))]));
+        if let Some(request) = run.get("request") {
+            // The job starts through the routes, as a client would start it.
+            let before = act_all(engine, &run, "before", "", &calls);
+            let http = send(engine, request, "");
+            let job = answered_job(&http);
+            let stored = if job.is_empty() {
+                Value::Null
+            } else {
+                stored_state(engine, &job, false)
+            };
+            let (counts, sequence) = tally(&calls);
+            let then = act_all(engine, &run, "then", &job, &calls);
+            let mut entry = vec![
+                ("http", http),
+                ("state", Value::Null),
+                ("stored", stored),
+                ("error", Value::Null),
+                ("calls", counts),
+                ("sequence", sequence),
+            ];
+            entry.extend(before.map(|b| ("before", b)));
+            entry.extend(then.map(|t| ("then", t)));
+            runs.push(obj(entry));
             continue;
         }
         let input = run
