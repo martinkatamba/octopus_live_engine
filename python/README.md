@@ -374,6 +374,14 @@ name failed in `step_check_name`:
 *Jobs* lists recent jobs, with their status and duration, and `/docs` has the
 API docs.
 
+*PNG*, *SVG* and *PDF* in the graph's toolbar export the picture as it is on
+the canvas: in the orientation you switched to, with the steps where you
+dragged them, and the whole graph whatever the zoom. A header names the
+workflow and, for a job, its ID, state, HTTP code and when it ran. *PDF* opens
+the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
+under the picture, then (with the core engine) the compensations that ran. No
+inputs, outputs or claims go into any of them.
+
 ### Without HTTP
 
 `execute_sync` runs a workflow's top-level `steps` in the request, and

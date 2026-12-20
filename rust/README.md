@@ -40,6 +40,14 @@ visualizer, start from the hello-world example:
 
 ![A job's path through the hello_world route, in the visualizer](https://raw.githubusercontent.com/martinkatamba/octopus_live_engine/main/examples/rust/hello_world/screenshots/02_vip_job.png)
 
+*PNG*, *SVG* and *PDF* in the graph's toolbar export the picture as it is on
+the canvas: in the orientation you switched to, with the steps where you
+dragged them, and the whole graph whatever the zoom. A header names the
+workflow and, for a job, its ID, state, HTTP code and when it ran. *PDF* opens
+the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
+under the picture, then the compensations that ran. No inputs, outputs or
+claims go into any of them.
+
 ## Upgrading to 5.0.0
 
 5.0.0 runs on `octopus-live-core` 0.8.0. What can break (decision D31):

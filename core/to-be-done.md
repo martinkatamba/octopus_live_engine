@@ -2476,3 +2476,58 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
          ```
          If the proxy times out, retry after a few minutes.
+- [x] Export the visualizer's picture as PNG, SVG or PDF (planned 2026-12-19,
+      asked for on the visualizer): the blueprint, and a job's executed
+      path when one is open, so it can go into a ticket, a review or a
+      document. In the core's page first
+      (`core/crates/octopus-core/src/visualizer_template.html`, which the
+      core-backed SDKs serve), then Go's and Java's copies
+      (`go/pkg/adapters/inbound/visualizer_html.go`,
+      `java/src/main/resources/visualizer.html`).
+      - Three exports: PNG, SVG and PDF (settled 2026-12-20).
+        - PNG and SVG with `@antv/x6-plugin-export`, loaded from the CDN
+          as `@antv/x6` 2.18.1 is, so the page stays one file.
+        - PDF through the browser's print dialog, with a print stylesheet:
+          the picture fitted to the page and the side panels hidden. No
+          PDF library.
+      - The picture is the canvas as the user has arranged it (settled
+        2026-12-20): the orientation they switched to and the steps
+        where they dragged them, not a fresh layout. The whole graph is
+        exported, so zooming in or panning doesn't cut steps off.
+      - A header on the picture: workflow and version, and for a job its
+        ID, state, HTTP code and when it ran.
+      - The PDF lists each step's timings under the picture, for a job
+        (settled 2026-12-20): step, state and `duration_ms`, in the order
+        the steps ran, then the compensations that ran and theirs. A
+        blueprint's PDF has no list, as nothing ran.
+      - No job data in the picture or the list: no inputs, outputs or
+        claims, only names, states, timings and the end's code. The
+        inspector's panel isn't exported.
+      - Tests: `examples/python/visualizer_export` (an order whose card can
+        be declined) and its Robot suite, which CI runs on both Python
+        engines, so on the core's page and Python's own: each export for a
+        blueprint and for a job that rolled back, a switched orientation and
+        a dragged step, and no payload in the picture or the sheet. The
+        `job` block has a unit test in the core, Go, Java and Python.
+      - Built 2026-12-20, in all four pages: the core's, Python's own
+        engine's (`workflow_visualizer.py`, which the plan missed), Go's and
+        Java's.
+        - The timings come from a `job` block the diagram now carries when a
+          job is open: `job_id`, `status`, `status_code` (D29's, null before
+          the job is answered), `started_at`, `finished_at`, `duration_ms`
+          and `timings` (each trace's `step_id`, `status`, `started_at`,
+          `duration_ms` and `attempts`, in the order recorded). No
+          payloads, errors or claims. Added in the core, Go, Java and
+          Python's own engine; an addition, so `CONTRACT_VERSION` stays 1.
+        - Only the core records a trace for a compensation
+          (`<step>.compensation`), so only the core-backed SDKs list the
+          compensations' timings.
+        - X6's export plugin (`@antv/x6-plugin-export` 2.1.6) clones and
+          styles the SVG; the page drops the zoom from the clone, frames the
+          whole graph, adds the background and the header, and draws the
+          PNG at twice the size (less for a huge graph). The PDF's picture
+          has no header of its own: the sheet's title above it is the
+          header.
+        - Ships in each SDK's next minor.
+      - Not now: an export the server renders (a route returning PNG, for
+        CI or docs). It needs a headless browser in every SDK.

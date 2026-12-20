@@ -8,6 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@antv/x6@2.18.1/dist/index.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@antv/x6-plugin-export@2.1.6/dist/index.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
     <style>
         :root {
@@ -863,6 +864,84 @@
             color: #fff;
             border-color: rgba(99, 102, 241, 0.6);
         }
+
+        /* Exports: the PDF is the print of this sheet, not of the page. */
+        #exportPrintSheet {
+            display: none;
+        }
+
+        @media print {
+            @page {
+                margin: 12mm;
+            }
+
+            html, body {
+                height: auto !important;
+                overflow: visible !important;
+                display: block !important;
+                background: #ffffff !important;
+                color: #0f172a !important;
+            }
+
+            body > *:not(#exportPrintSheet) {
+                display: none !important;
+            }
+
+            #exportPrintSheet {
+                display: block !important;
+                font-family: 'Inter', Helvetica, Arial, sans-serif;
+                color: #0f172a;
+            }
+
+            #exportPrintSheet h1 {
+                font-size: 16pt;
+                margin: 0 0 4pt;
+            }
+
+            #exportPrintSheet .export-sub {
+                font-family: 'Fira Code', Menlo, monospace;
+                font-size: 9pt;
+                color: #475569;
+                margin: 0 0 10pt;
+            }
+
+            #exportPrintSheet .export-picture {
+                display: block;
+                max-width: 100%;
+                max-height: calc(100vh - 30mm);
+                margin: 0 auto 12pt;
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+
+            #exportPrintSheet h2 {
+                font-size: 12pt;
+                margin: 8pt 0 4pt;
+                break-after: avoid;
+            }
+
+            #exportPrintSheet table {
+                border-collapse: collapse;
+                width: 100%;
+                font-size: 9pt;
+            }
+
+            #exportPrintSheet th,
+            #exportPrintSheet td {
+                border-bottom: 1px solid #cbd5e1;
+                padding: 3pt 6pt;
+                text-align: left;
+            }
+
+            #exportPrintSheet .num {
+                text-align: right;
+                font-variant-numeric: tabular-nums;
+            }
+
+            #exportPrintSheet tr {
+                break-inside: avoid;
+            }
+        }
     </style>
 </head>
 <body>
@@ -1138,6 +1217,9 @@
             <button class="tool-btn" onclick="graph.zoom(-0.15)">🔍 Zoom Out</button>
             <button class="tool-btn" onclick="graph.zoomToFit({ padding: 40 })">⤢ Fit Screen</button>
             <button class="tool-btn" onclick="toggleLayout()">⇄ Switch Orientation</button>
+            <button class="tool-btn" id="exportPngBtn" onclick="octopusExport.download('png')" title="Download the picture as PNG">⬇ PNG</button>
+            <button class="tool-btn" id="exportSvgBtn" onclick="octopusExport.download('svg')" title="Download the picture as SVG">⬇ SVG</button>
+            <button class="tool-btn" id="exportPdfBtn" onclick="octopusExport.download('pdf')" title="Print the picture (with each step's timings, for a job) to save it as PDF">🖨 PDF</button>
         </div>
     </div>
 
@@ -2793,6 +2875,248 @@
         } else {
             initApp();
         }
+    </script>
+    <script>
+        // Export the picture: PNG, SVG, or PDF through the browser's print
+        // dialog. It's the canvas as the user arranged it (the orientation,
+        // the steps where they dragged them), the whole graph whatever the
+        // zoom, under a header naming the workflow and, for a job, its ID,
+        // state, HTTP code and when it ran. A job's PDF lists each step's
+        // timing under the picture. No inputs, outputs or claims: only what
+        // the graph shows.
+        (function () {
+            const NS = 'http://www.w3.org/2000/svg';
+            const BG = '#0f172a';
+            const PAD = 32;
+            const HEADER_H = 64;
+            const REASONS = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
+
+            function diagram() {
+                return (typeof currentGraphData !== 'undefined' && currentGraphData) || {};
+            }
+            function jobOf(d) {
+                return d.job && d.job.job_id ? d.job : null;
+            }
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+            function when(iso) {
+                if (!iso) return '';
+                const d = new Date(iso);
+                return isNaN(d.getTime()) ? String(iso) : d.toLocaleString();
+            }
+            function ms(v) {
+                const n = Number(v);
+                return v != null && Number.isFinite(n) ? (Math.round(n * 100) / 100) + ' ms' : '';
+            }
+            function isCompensation(t) {
+                return String(t.step_id).endsWith('.compensation');
+            }
+            // The code the job was answered with; 0 before it's answered.
+            function httpCode(job) {
+                const code = Number(job.status_code || 0);
+                if (code > 0) return code;
+                return String(job.status || '').toUpperCase() === 'COMPLETED' ? 200 : 0;
+            }
+
+            function headerLines() {
+                const d = diagram();
+                let ver = d.version ? String(d.version) : '';
+                if (ver && !ver.startsWith('v')) ver = 'v' + ver;
+                const route = d.selected_route && d.selected_route !== 'default'
+                    ? (d.selected_method ? d.selected_method + ' ' : '') + d.selected_route : '';
+                const first = [d.workflow_name || 'Workflow', ver, route].filter(Boolean).join('  ·  ');
+                const job = jobOf(d);
+                if (!job) return [first, 'Blueprint'];
+                const code = httpCode(job);
+                const second = [
+                    'Job ' + job.job_id,
+                    String(job.status || '').toUpperCase(),
+                    code ? 'HTTP ' + code + (REASONS[code] ? ' ' + REASONS[code] : '') : 'HTTP —',
+                    when(job.started_at),
+                    ms(job.duration_ms),
+                ].filter(Boolean).join('  ·  ');
+                return [first, second];
+            }
+
+            function fileBase() {
+                const d = diagram();
+                const job = jobOf(d);
+                return [d.workflow_name || 'workflow', d.version || '', job ? job.job_id : 'blueprint']
+                    .filter(Boolean).join('-').replace(/[^A-Za-z0-9._-]+/g, '_');
+            }
+
+            function svgEl(name, attrs, text) {
+                const e = document.createElementNS(NS, name);
+                Object.keys(attrs).forEach(k => e.setAttribute(k, attrs[k]));
+                if (text != null) e.textContent = text;
+                return e;
+            }
+
+            function ensurePlugin() {
+                if (graph.getPlugin && graph.getPlugin('export')) return;
+                if (typeof X6PluginExport === 'undefined') throw new Error('the export plugin did not load');
+                graph.use(new X6PluginExport.Export());
+            }
+
+            // The picture as SVG text, with its size: the whole graph, in its
+            // own coordinates (so the zoom and pan don't matter), on the
+            // page's background, under the header (unless the PDF's sheet
+            // already shows it).
+            function picture(opts) {
+                const withHeader = !(opts && opts.header === false);
+                return new Promise((resolve, reject) => {
+                    try {
+                        ensurePlugin();
+                        if (!graph.getCells().length) throw new Error('there is no graph to export yet');
+                        const area = graph.getContentArea();
+                        const lines = headerLines();
+                        const headerH = withHeader ? HEADER_H : 0;
+                        const textW = withHeader ? Math.max(lines[0].length * 10, lines[1].length * 7.5) + PAD * 2 : 0;
+                        const w = Math.ceil(Math.max(area.width + PAD * 2, textW));
+                        const h = Math.ceil(area.height + PAD * 2 + headerH);
+                        const x = area.x - PAD - (w - area.width - PAD * 2) / 2;
+                        const y = area.y - PAD - headerH;
+                        graph.toSVG(svg => resolve({ svg: svg, width: w, height: h }), {
+                            viewBox: { x: area.x, y: area.y, width: area.width, height: area.height },
+                            copyStyles: true,
+                            serializeImages: true,
+                            beforeSerialize: function (root) {
+                                // The zoom and pan sit on the viewport: the picture is in
+                                // the graph's own coordinates.
+                                const viewport = root.querySelector('.x6-graph-svg-viewport');
+                                if (viewport) viewport.removeAttribute('transform');
+                                root.setAttribute('viewBox', [x, y, w, h].join(' '));
+                                root.setAttribute('width', w);
+                                root.setAttribute('height', h);
+                                root.insertBefore(svgEl('rect', { x: x, y: y, width: w, height: h, fill: BG }), root.firstChild);
+                                if (!withHeader) return;
+                                const head = svgEl('g', { 'class': 'octopus-export-header' });
+                                head.appendChild(svgEl('text', { x: x + PAD, y: y + PAD + 4, fill: '#f8fafc', 'font-size': 16, 'font-weight': 700, 'font-family': 'Inter, Helvetica, Arial, sans-serif' }, lines[0]));
+                                head.appendChild(svgEl('text', { x: x + PAD, y: y + PAD + 28, fill: '#94a3b8', 'font-size': 12, 'font-family': 'Fira Code, Menlo, monospace' }, lines[1]));
+                                root.appendChild(head);
+                            },
+                        });
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+            }
+
+            function svgBlob(pic) {
+                return new Blob(['<?xml version="1.0" encoding="UTF-8"?>' + pic.svg], { type: 'image/svg+xml' });
+            }
+
+            // Twice the size for a sharp picture, less for a huge graph (a
+            // canvas has a size limit).
+            function pngBlob(pic) {
+                return new Promise((resolve, reject) => {
+                    const ratio = Math.max(0.25, Math.min(2, Math.sqrt(16e6 / (pic.width * pic.height))));
+                    const img = new Image();
+                    img.onload = () => {
+                        try {
+                            const c = document.createElement('canvas');
+                            c.width = Math.round(pic.width * ratio);
+                            c.height = Math.round(pic.height * ratio);
+                            const ctx = c.getContext('2d');
+                            ctx.fillStyle = BG;
+                            ctx.fillRect(0, 0, c.width, c.height);
+                            ctx.drawImage(img, 0, 0, c.width, c.height);
+                            c.toBlob(b => b ? resolve(b) : reject(new Error('the picture could not be drawn')), 'image/png');
+                        } catch (e) {
+                            reject(e);
+                        }
+                    };
+                    img.onerror = () => reject(new Error('the picture could not be drawn'));
+                    img.src = URL.createObjectURL(svgBlob(pic));
+                });
+            }
+
+            function save(blob, fileName) {
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+            }
+
+            // The steps in the order they ran, then the compensations that ran.
+            function timingRows(job) {
+                const all = (job.timings || []).filter(t => t && t.step_id);
+                return all.filter(t => !isCompensation(t)).concat(all.filter(isCompensation));
+            }
+
+            function timingsHtml(job) {
+                const rows = timingRows(job);
+                if (!rows.length) return '<h2>Step timings</h2><p>No step ran.</p>';
+                return '<h2>Step timings</h2><table class="export-timings"><thead><tr>' +
+                    '<th>#</th><th>Step</th><th>State</th><th>Started</th><th class="num">Duration</th><th class="num">Attempts</th>' +
+                    '</tr></thead><tbody>' + rows.map((t, i) => {
+                        const name = isCompensation(t)
+                            ? '↩ ' + t.step_id.slice(0, -'.compensation'.length) + ' (compensation)' : t.step_id;
+                        return '<tr><td>' + (i + 1) + '</td><td>' + esc(name) + '</td><td>' + esc(t.status) + '</td><td>' +
+                            esc(when(t.started_at)) + '</td><td class="num">' + esc(ms(t.duration_ms)) + '</td><td class="num">' +
+                            esc(t.attempts || '') + '</td></tr>';
+                    }).join('') + '</tbody></table>';
+            }
+
+            // The sheet the print stylesheet shows instead of the page.
+            function printSheet(pic) {
+                let sheet = document.getElementById('exportPrintSheet');
+                if (!sheet) {
+                    sheet = document.createElement('div');
+                    sheet.id = 'exportPrintSheet';
+                    document.body.appendChild(sheet);
+                }
+                const lines = headerLines();
+                const job = jobOf(diagram());
+                const url = URL.createObjectURL(svgBlob(pic));
+                sheet.innerHTML = '<h1>' + esc(lines[0]) + '</h1><p class="export-sub">' + esc(lines[1]) + '</p>' +
+                    '<img class="export-picture" alt="The workflow" src="' + url + '">' + (job ? timingsHtml(job) : '');
+                const img = sheet.querySelector('img');
+                return new Promise(resolve => {
+                    if (img.complete) resolve(sheet);
+                    else img.onload = img.onerror = () => resolve(sheet);
+                }).then(s => {
+                    const title = document.title;
+                    document.title = fileBase();
+                    window.addEventListener('afterprint', function done() {
+                        window.removeEventListener('afterprint', done);
+                        document.title = title;
+                        URL.revokeObjectURL(url);
+                    });
+                    return s;
+                });
+            }
+
+            async function download(kind) {
+                try {
+                    const pic = await picture({ header: kind !== 'pdf' });
+                    if (kind === 'svg') api.save(svgBlob(pic), fileBase() + '.svg');
+                    else if (kind === 'png') api.save(await pngBlob(pic), fileBase() + '.png');
+                    else if (kind === 'pdf') {
+                        await printSheet(pic);
+                        api.print();
+                    }
+                } catch (e) {
+                    if (typeof showToast === 'function') showToast('Export failed: ' + e.message, '⚠️', '#ef4444');
+                    else console.error('Export failed:', e);
+                }
+            }
+
+            const api = {
+                download: download,
+                picture: picture,
+                png: async () => pngBlob(await picture()),
+                printSheet: async () => printSheet(await picture({ header: false })),
+                save: save,
+                print: () => window.print(),
+            };
+            window.octopusExport = api;
+        })();
     </script>
 </body>
 </html>

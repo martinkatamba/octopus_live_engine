@@ -1703,8 +1703,45 @@ func (v *VisualizerService) CompileX6Diagram(
 	if selectedMethod != "" {
 		result["selected_method"] = selectedMethod
 	}
+	if state != nil {
+		result["job"] = jobSummary(state)
+	}
 
 	return result, nil
+}
+
+// jobSummary is the open job, for the visualizer's exports: when it ran,
+// the code it was answered with (nil before it's answered) and each
+// trace's timing, in the order they were recorded (a compensation's is
+// "<step>.compensation"). No payloads, errors or claims.
+func jobSummary(st *models.ExecutionState) map[string]interface{} {
+	timings := make([]map[string]interface{}, 0, len(st.Traces))
+	for _, t := range st.Traces {
+		timings = append(timings, map[string]interface{}{
+			"step_id":     t.StepID,
+			"status":      t.Status,
+			"started_at":  t.StartedAt,
+			"duration_ms": t.DurationMs,
+			"attempts":    t.Attempts,
+		})
+	}
+	var code interface{}
+	if st.StatusCode != nil {
+		code = *st.StatusCode
+	}
+	var finished interface{}
+	if st.FinishedAt != nil {
+		finished = *st.FinishedAt
+	}
+	return map[string]interface{}{
+		"job_id":      st.JobID,
+		"status":      string(st.Status),
+		"status_code": code,
+		"started_at":  st.StartedAt,
+		"finished_at": finished,
+		"duration_ms": st.DurationMs,
+		"timings":     timings,
+	}
 }
 
 func collectStepExceptions(steps []models.WorkflowStep, excConfigs *[]excConfigItem) {
