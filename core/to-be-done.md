@@ -568,6 +568,15 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           Go refuses the long form at parse ("cannot unmarshal !!map into
           string"), so it passes 048 and 049 for the wrong reason; it stays
           pending on them.
+  - [x] Core stop-gap for the long form (prepared 2026-12-20): the core
+        refuses `await_signal` or `human_step` given as anything but a name
+        (a map, a list) when the blueprint loads, wherever the step is
+        (branches and route steps too), naming D24. The short form still
+        waits. Ships with core 0.8.0, so .NET 6.0.0 and Rust 5.0.0, which
+        are majors already. `the_long_form_of_await_signal_is_refused_until_d24`
+        covers it. The core and Rust now refuse 045–049 at load; like Go,
+        they stay pending on 048 and 049, which D24 must refuse for their
+        own reasons.
         - Still to add: a verified caller a runner can present (`roles`,
           `allow_self`), and D5's route rule.
   - [ ] Implement D24, in this order:
@@ -2457,8 +2466,11 @@ through the Python SDK.
       - `octopus-live-core` and `octopus-live-ffi` 0.8.0, and the Python
         binding `octopus-core` 0.8.0: D31 (roles on keys, `OCTOPUS_API_KEYS`
         with roles, the lookup activity and `cache_seconds`, the roles
-        header rule, `roles` in the audit and `_injected_roles`). The C
-        contract stays version 1: `octopus_call_route` reads an optional
+        header rule, `roles` in the audit and `_injected_roles`), and the
+        refusal of `await_signal`'s long form (in the crates and the C
+        library only: the PyPI binding 0.8.0 was built before it, and
+        Python refuses `await_signal` itself). The C contract stays
+        version 1: `octopus_call_route` reads an optional
         `roles`. For the core crate's own users, the API key parser returns
         an `ApiKeys` struct, and `RouteRequest` gains `roles`.
       - Rust SDK `octopus_live_engine` 5.0.0, on core 0.8.0.

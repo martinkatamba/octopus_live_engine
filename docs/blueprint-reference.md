@@ -452,7 +452,7 @@ of attempts.
 |---|---|---|
 | `async` | bool | Run the activity in the background; the job doesn't wait for it. In hybrid mode it goes to Temporal. The stored job records `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error (D7). Alias: `is_async`. |
 | `input` | list | The only data fields (plus `job_id`) a background step gets, as they are. Without it, the step gets all the data except [masked](#masking) fields, and a masked field deeper in the data is masked (D25). On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
-| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. Waits in the core, Go and Rust; refused by Python and Java from 3.0.0; .NET pauses but can't send the signal yet (D24). |
+| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. Only the name for now: D24's long form (a map with `name`, `source`, `roles`, webhooks) is refused at load until it is implemented (the core refuses it from 0.8.0; Go can't parse it). Waits in the core, Go and Rust; refused by Python and Java from 3.0.0; .NET pauses but can't send the signal yet (D24). |
 | `timeout_seconds` | number | On an `await_signal` step: how long to wait. When it passes, the job resumes with `signal.timed_out: true`. |
 
 ### Sagas: compensation and pivot
@@ -1145,6 +1145,7 @@ ignored:
 | `allowed_initiator_roles` (top) | An auth middleware, such as `RoleAuthorizationMiddleware`. |
 | `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
 | `await_signal` together with `async` (step) | One or the other. |
+| `await_signal` or `human_step` (step) given as a map or a list: D24's long form, not implemented yet (from core 0.8.0; before, the core skipped the wait) | The signal's name: `await_signal: manager_approval`. |
 | `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
