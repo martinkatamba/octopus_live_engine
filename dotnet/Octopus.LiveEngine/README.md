@@ -131,6 +131,41 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 7.0.0
+
+Not released yet. 7.0.0 carries the core's next library, which implements decision D24, waiting
+for a signal (see the blueprint reference's
+[Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
+What can break:
+
+- **A request that reaches an `await_signal` step answers `202 Accepted`**, on `/execute` and
+  on declared routes (it answered the route's code, `200`, with the data so far). The answer has
+  `Location` and `{job_id, status, waiting_for, expires_at, status_url}`, plus `output` when the
+  route returned something before the wait. Look the job up at `status_url`
+  (`GET .../result/{job_id}`).
+- **The long form of `await_signal`** (a map) loads again, and is checked: an unknown key, a
+  webhook wait without `verify`, or a key of the other kind of wait is refused.
+
+What's new:
+
+- **`POST .../signal/{job_id}`**: a person's signal (`?signal=` or the body's `signal`; the body
+  is its data). The job resumes inside the request. It needs the engine API key, or one of the
+  wait's `roles` when it has them (a middleware registered in code records them in
+  `context.Items["roles"]`); without an engine key, a caller from another machine gets `401`
+  unless `EngineOptions.ToolingAuthorizer` lets it in. Self-approval is refused unless
+  `allow_self`.
+- **Webhook signals**: `source: webhook` with `verify` (`hmac_sha256` or `api_key`), `events`,
+  `event_field` and `correlate`, on `POST .../webhook/{name}` and `.../webhook/{name}/{job_id}`.
+  The secret is read from the process environment (`secret_env`) on each request; on Linux and
+  macOS, `Environment.SetEnvironmentVariable` doesn't reach the core, so set it before the
+  process starts. Early deliveries are kept until the job reaches the wait; duplicates answer
+  `already_received`. A blueprint's auth middleware also runs on these routes: exclude them
+  (`excludes: ["/api/v1.0.0/<workflow>/webhook/*"]`) for a provider that can't send your token.
+- **`GET .../result/{job_id}`**: `202` while the job waits, then what its request would have
+  answered.
+- **`engine.SignalAsync(jobId, name, data, by)`** sends a signal from code (no HTTP, no access
+  check) and returns the job's state once it has run on.
+
 ## Upgrading to 6.0.0
 
 6.0.0 carries core 0.8.0's library. What can break (decision D31):

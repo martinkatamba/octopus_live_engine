@@ -188,6 +188,46 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
         return await Task.Run(() => Core.InitiateAsync(workflowName, input, route, method), CancellationToken.None);
     }
 
+    /// <summary>
+    /// Sends a job waiting on <c>await_signal</c> its signal and resumes it, as code would
+    /// (no HTTP, no access check; D24). <paramref name="by"/> records who sent it.
+    /// </summary>
+    public Task<ExecutionState> SignalAsync(
+        string jobId, string name, Dictionary<string, object>? data = null,
+        Dictionary<string, object>? by = null, CancellationToken cancellationToken = default)
+    {
+        SyncAll();
+        return Task.Run(() => Core.Signal(jobId, name, data, by), CancellationToken.None);
+    }
+
+    // --- Waiting for a signal (D24): the routes' answers, built by the core ---
+
+    /// <summary>A paused job's answer, with what the route returned before the wait; null for an unknown job.</summary>
+    internal Task<CoreAnswer?> PausedAnswerAsync(WorkflowBlueprint bp, string jobId, Dictionary<string, object>? output)
+    {
+        SyncBlueprint(bp);
+        var json = output is { Count: > 0 } ? CoreJson.Write(output) : null;
+        return Task.Run(() => Core.PausedAnswer(bp.WorkflowName, jobId, json), CancellationToken.None);
+    }
+
+    internal Task<CoreAnswer> ResultAsync(WorkflowBlueprint bp, string jobId, string callerJson)
+    {
+        SyncBlueprint(bp);
+        return Task.Run(() => Core.Result(bp.WorkflowName, jobId, callerJson), CancellationToken.None);
+    }
+
+    internal Task<CoreAnswer> SignalRouteAsync(WorkflowBlueprint bp, string jobId, string? name, string dataJson, string callerJson)
+    {
+        SyncBlueprint(bp);
+        return Task.Run(() => Core.SignalRoute(bp.WorkflowName, jobId, name, dataJson, callerJson), CancellationToken.None);
+    }
+
+    internal Task<CoreAnswer> WebhookAsync(WorkflowBlueprint bp, string name, string? jobId, string headersJson, byte[] body)
+    {
+        SyncBlueprint(bp);
+        return Task.Run(() => Core.Webhook(bp.WorkflowName, name, jobId, headersJson, body), CancellationToken.None);
+    }
+
     public Task<ExecutionState?> GetExecutionStateAsync(string jobId, CancellationToken cancellationToken = default) =>
         Task.Run(() => Core.GetState(jobId), CancellationToken.None);
 

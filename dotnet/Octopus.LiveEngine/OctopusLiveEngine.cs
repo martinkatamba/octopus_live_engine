@@ -273,6 +273,26 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// Sends a job waiting on <c>await_signal</c> the signal <paramref name="name"/> and
+    /// resumes it, as code would: no HTTP and no access check (D24). The job's data gets
+    /// <c>signal: {name, data, by}</c>. Returns the job's state once it has run on to its
+    /// next wait or its end. A job that isn't waiting, or waits for another signal, throws
+    /// an <see cref="OctopusWorkflowException"/>; a failed resume throws as
+    /// <see cref="ExecuteSyncAsync"/> does.
+    /// </summary>
+    public Task<ExecutionState> SignalAsync(
+        string jobId,
+        string name,
+        Dictionary<string, object>? data = null,
+        Dictionary<string, object>? by = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        _started = true;
+        return _core.SignalAsync(jobId, name, data, by, cancellationToken);
+    }
+
+    /// <summary>
     /// The visualizer's graph of a workflow, as <c>GET .../diagram/x6</c> answers it; null
     /// when the core has no such workflow. With no job, route or method named, it draws
     /// the first declared route that has steps.

@@ -5,7 +5,6 @@
     "engines": [
       "go",
       "python",
-      "dotnet-core",
       "java"
     ]
   },

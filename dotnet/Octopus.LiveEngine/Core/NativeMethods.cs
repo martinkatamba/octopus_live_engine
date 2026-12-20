@@ -146,6 +146,31 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string? route, string? method, string? inputJson, uint flags, out OctopusBuf output);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_signal(
+        IntPtr engine, string jobId, string name, string? dataJson, string? byJson, uint flags, out OctopusBuf output);
+
+    /// <summary>A paused job's answer (D24). Not in libraries before core 0.9.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_paused_answer(
+        IntPtr engine, string workflow, string jobId, string? outputJson, out OctopusBuf output);
+
+    /// <summary><c>GET .../result/{job_id}</c> (D24). Not in libraries before core 0.9.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_call_result(
+        IntPtr engine, string workflow, string jobId, string? callerJson, out OctopusBuf output);
+
+    /// <summary><c>POST .../signal/{job_id}</c> (D24). Not in libraries before core 0.9.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_call_signal(
+        IntPtr engine, string workflow, string jobId, string? name, string? dataJson, string? callerJson, out OctopusBuf output);
+
+    /// <summary><c>POST .../webhook/{name}[/{job_id}]</c> with the raw body (D24). Not in libraries before core 0.9.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_call_webhook(
+        IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
+        byte* body, nuint bodyLen, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_save_state(IntPtr engine, string stateJson);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

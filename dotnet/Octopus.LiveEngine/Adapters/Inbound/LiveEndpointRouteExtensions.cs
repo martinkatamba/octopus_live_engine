@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Octopus.LiveEngine.Core;
 using Octopus.LiveEngine.Domain.Models;
 using Octopus.LiveEngine.Domain.Ports;
 using Octopus.LiveEngine.Domain.Services;
@@ -86,9 +87,75 @@ public static class LiveEndpointRouteExtensions
         // Keys only trusted middleware sets; a client can't send them.
         static bool IsInjectedKey(string k) => k.StartsWith("_injected_", StringComparison.Ordinal) || k == "_auth_claims";
 
-        // Job data as clients may see it: without what middleware injected (the core's public_data).
+        // Job data as clients may see it: without what middleware injected, or a job's
+        // webhook URLs (D24), as the core's public_data.
         static Dictionary<string, object> PublicData(Dictionary<string, object> data) =>
-            data.Where(kv => !IsInjectedKey(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            data.Where(kv => !IsInjectedKey(kv.Key) && kv.Key != "_signal_paths").ToDictionary(kv => kv.Key, kv => kv.Value);
+
+        // Who calls a lookup or signal route (D24), for the core: whether the request is
+        // let in on the engine's key (it carries the key; or the engine has none and the
+        // tooling rule lets the caller in), and what auth middleware recorded.
+        string CallerJson(HttpContext ctx)
+        {
+            bool trusted;
+            if (!corePipeline.Core.ApiKeyAllows(null, null))
+            {
+                trusted = CheckAuth(ctx);
+            }
+            else
+            {
+                var hasAuthorizer = options.ToolingAuthorizer != null;
+                var (decision, _) = corePipeline.Core.ToolingDecision(hasAuthorizer, AccessRules.IsLoopback(corePipeline.ClientIp(ctx)));
+                trusted = decision == "allow" || (decision == "ask_authorizer" && options.ToolingAuthorizer!(ctx));
+            }
+            var caller = new Dictionary<string, object> { ["api_key_ok"] = trusted };
+            if (ctx.Items.TryGetValue("auth_claims", out var claims) && claims != null) caller["auth_claims"] = claims;
+            if (ctx.Items.TryGetValue("roles", out var roles) && roles != null) caller["roles"] = roles;
+            return CoreJson.Write(caller);
+        }
+
+        // An answer the core built: its headers, status and body (none for a 204).
+        static IResult CoreResult(HttpContext ctx, CoreAnswer answer)
+        {
+            foreach (var (k, v) in answer.Headers) ctx.Response.Headers[k] = v;
+            return answer.Status == StatusCodes.Status204NoContent || answer.BodyJson == null
+                ? Results.StatusCode(answer.Status)
+                : Results.Content(answer.BodyJson, "application/json", statusCode: answer.Status);
+        }
+
+        // A request's JSON object body as text ("{}" when empty), or the 400 that refuses it.
+        static async Task<(string? Json, IResult? Refused)> ReadObjectBody(HttpContext ctx)
+        {
+            using var reader = new StreamReader(ctx.Request.Body);
+            var text = await reader.ReadToEndAsync();
+            if (string.IsNullOrWhiteSpace(text)) return ("{}", null);
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object) return (text, null);
+                if (doc.RootElement.ValueKind == JsonValueKind.Null) return ("{}", null);
+            }
+            catch (JsonException)
+            {
+            }
+            return (null, Results.Json(new
+            {
+                error = "MalformedJsonException",
+                detail = "Malformed JSON syntax in request body.",
+                status_code = 400,
+            }, statusCode: StatusCodes.Status400BadRequest));
+        }
+
+        // The signal a request names: ?signal=, else the body's "signal".
+        static string? SignalName(HttpContext ctx, string bodyJson)
+        {
+            var name = ctx.Request.Query["signal"].FirstOrDefault();
+            if (!string.IsNullOrEmpty(name)) return name;
+            using var doc = JsonDocument.Parse(bodyJson);
+            return doc.RootElement.TryGetProperty("signal", out var s) && s.ValueKind == JsonValueKind.String
+                ? s.GetString()
+                : null;
+        }
 
         // The steps' traces as clients may see them, for ?raw=1: each step's input and
         // output without what middleware injected. Copies: the job's own traces are kept.
@@ -599,6 +666,13 @@ public static class LiveEndpointRouteExtensions
                     ctx.Response.Headers["X-Execution-Status"] = state.Status.ToString();
                     ctx.Response.Headers["X-Execution-Duration-Ms"] = sw.Elapsed.TotalMilliseconds.ToString("F2");
 
+                    // Waiting for a signal (D24): 202, and where to look it up.
+                    if (state.Status == ExecutionStatus.AWAITING_SIGNAL
+                        && await corePipeline.PausedAnswerAsync(bp, state.JobId, state.OutputData == null ? null : PublicData(state.OutputData)) is { } paused)
+                    {
+                        return CoreResult(ctx, paused);
+                    }
+
                     if (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
                     {
                         return Results.Ok(new
@@ -703,6 +777,57 @@ public static class LiveEndpointRouteExtensions
                     workflow_name = state.WorkflowName
                 }, statusCode: StatusCodes.Status202Accepted);
             }).WithTags(wfName);
+
+            // D24: a person's signal resumes the job inside the request. A wait with `roles`
+            // takes it from a caller holding one; otherwise the engine API key is needed.
+            endpoints.MapPost($"{prefix}/signal/{{job_id}}", async (HttpContext ctx, string job_id) =>
+            {
+                if (pipeline != null)
+                {
+                    var canContinue = await pipeline.ExecutePipelineAsync(ctx);
+                    if (!canContinue) return Results.Empty;
+                }
+
+                var (data, refused) = await ReadObjectBody(ctx);
+                if (refused != null) return refused;
+                var answer = await corePipeline.SignalRouteAsync(bp, job_id, SignalName(ctx, data!), data!, CallerJson(ctx));
+                return CoreResult(ctx, answer);
+            }).WithTags(wfName);
+
+            // D24: where a job is looked up: 202 while it waits, then its answer.
+            endpoints.MapGet($"{prefix}/result/{{job_id}}", async (HttpContext ctx, string job_id) =>
+            {
+                if (pipeline != null)
+                {
+                    var canContinue = await pipeline.ExecutePipelineAsync(ctx);
+                    if (!canContinue) return Results.Empty;
+                }
+
+                var answer = await corePipeline.ResultAsync(bp, job_id, CallerJson(ctx));
+                return CoreResult(ctx, answer);
+            }).WithTags(wfName);
+
+            // D24: a webhook's signal, on the shared URL (found by `correlate`) or the job's
+            // own. No API key: the wait's `verify` checks the raw body.
+            Func<HttpContext, string, string?, Task<IResult>> webhook = async (ctx, name, jobId) =>
+            {
+                if (pipeline != null)
+                {
+                    var canContinue = await pipeline.ExecutePipelineAsync(ctx);
+                    if (!canContinue) return Results.Empty;
+                }
+
+                using var body = new MemoryStream();
+                await ctx.Request.Body.CopyToAsync(body, ctx.RequestAborted);
+                var headers = new Dictionary<string, object>();
+                foreach (var (k, v) in ctx.Request.Headers) headers[k] = v.ToString();
+                var answer = await corePipeline.WebhookAsync(bp, name, jobId, CoreJson.Write(headers), body.ToArray());
+                return CoreResult(ctx, answer);
+            };
+            endpoints.MapPost($"{prefix}/webhook/{{name}}", (HttpContext ctx, string name) => webhook(ctx, name, null))
+                .WithTags(wfName);
+            endpoints.MapPost($"{prefix}/webhook/{{name}}/{{job_id}}", (HttpContext ctx, string name, string job_id) => webhook(ctx, name, job_id))
+                .WithTags(wfName);
 
             // Status
             endpoints.MapGet($"{prefix}/status/{{job_id}}", async (HttpContext ctx, string job_id) =>
@@ -1047,6 +1172,18 @@ public static class LiveEndpointRouteExtensions
                     ctx.Response.Headers["X-Job-ID"] = state.JobId;
                     ctx.Response.Headers["X-Execution-Status"] = state.Status.ToString();
                     ctx.Response.Headers["X-Execution-Duration-Ms"] = sw.Elapsed.TotalMilliseconds.ToString("F2");
+
+                    // Waiting for a signal (D24): 202, and where to look it up, with the real
+                    // output so far (D5).
+                    if (state.Status == ExecutionStatus.AWAITING_SIGNAL
+                        && await corePipeline.PausedAnswerAsync(bp, state.JobId, state.RouteOutput) is { } paused)
+                    {
+                        if (pipeline != null)
+                        {
+                            await pipeline.ProcessPostAsync(ctx, CoreJson.ParseObject(paused.BodyJson ?? "{}"), paused.Status, sw.Elapsed.TotalMilliseconds, state);
+                        }
+                        return CoreResult(ctx, paused);
+                    }
 
                     // The real output; the stored job is masked (decision D5).
                     var outData = state.RouteOutput ?? PublicData(state.OutputData ?? state.Data);
