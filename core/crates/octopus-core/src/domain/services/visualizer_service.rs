@@ -2317,7 +2317,14 @@ fn push_job_failed_end(st: &ExecutionState, nodes: &mut Vec<Value>, edges: &mut 
     } else {
         message.to_string()
     };
-    let head = match (st.error_code, &st.status) {
+    // The code the job failed with: its exception's, else the HTTP code it
+    // was answered with. A host sends 0 for an exception without an HTTP
+    // status, so 0 is no code.
+    let code = st
+        .error_code
+        .filter(|&c| c > 0)
+        .or(st.status_code.filter(|&c| c >= 400));
+    let head = match (code, &st.status) {
         (Some(code), _) => format!("🛑 {}", code),
         (None, ExecutionStatus::RolledBack) => "↩️ ROLLED BACK".to_string(),
         (None, ExecutionStatus::Cancelled) => "⏹ CANCELLED".to_string(),
@@ -2343,7 +2350,7 @@ fn push_job_failed_end(st: &ExecutionState, nodes: &mut Vec<Value>, edges: &mut 
         "executed" => true,
         "error" => message,
     };
-    if let Some(code) = st.error_code {
+    if let Some(code) = code {
         data.insert("status_code".to_string(), Value::Int(code as i64));
     }
     nodes.push(Value::Object(vmap! {
@@ -2676,5 +2683,55 @@ mod tests {
         // A blueprint has no job.
         let bare = compile_diagram(&blueprint(), None, None, None, None).unwrap();
         assert!(bare.get("job").is_none());
+    }
+
+    #[test]
+    fn a_failed_end_never_shows_code_0() {
+        // A host sends code 0 for an exception without an HTTP status.
+        let failed = |status_code: Option<i32>| {
+            let st = ExecutionState {
+                job_id: "job-1".to_string(),
+                status: ExecutionStatus::RolledBack,
+                error: Some("The card was declined".to_string()),
+                error_code: Some(0),
+                error_type: Some("ValueError".to_string()),
+                status_code,
+                ..Default::default()
+            };
+            let graph =
+                compile_diagram(&blueprint(), Some("job-1"), Some(&st), None, None).unwrap();
+            graph
+                .get("nodes")
+                .and_then(|v| v.as_array())
+                .unwrap()
+                .iter()
+                .find(|n| n.get("id").and_then(|v| v.as_str()) == Some("node__end_job_failed"))
+                .and_then(|n| n.as_object())
+                .unwrap()
+                .clone()
+        };
+        let label = |end: &ValueMap| {
+            end.get("label")
+                .and_then(|v| v.as_str())
+                .unwrap()
+                .to_string()
+        };
+        let code = |end: &ValueMap| end.get("data")?.get("status_code")?.as_i64();
+
+        // Answered over HTTP: the end shows the code the request got.
+        let answered = failed(Some(500));
+        assert_eq!(label(&answered), "🛑 500 · The card was declined");
+        assert_eq!(code(&answered), Some(500));
+
+        // Started from code: no HTTP code, so the end shows what happened.
+        let from_code = failed(None);
+        assert_eq!(label(&from_code), "↩️ ROLLED BACK · The card was declined");
+        assert_eq!(code(&from_code), None);
+
+        // An async job's 202 is not the failure's code.
+        assert_eq!(
+            label(&failed(Some(202))),
+            "↩️ ROLLED BACK · The card was declined"
+        );
     }
 }
