@@ -2346,4 +2346,53 @@ api:
         assert_eq!(body["_injected_auth"], Value::Null);
         assert_eq!(body["_injected_roles"], Value::Null);
     }
+
+    #[test]
+    fn the_long_form_of_await_signal_is_refused_until_d24() {
+        // Before, the core read only a name and skipped a map, so the job ran
+        // past the wait it was meant to stop at.
+        let load = |steps: &str| {
+            let mut engine = Engine::new("");
+            engine.register_blueprint_yaml(&format!(
+                "workflow_name: waits\nversion: \"1.0.0\"\nsteps:\n{steps}"
+            ))
+        };
+        let refused = [
+            // Top level, a webhook wait.
+            "  - id: wait_payment\n    await_signal:\n      name: payment_result\n      source: webhook\n  - id: ship\n    activity: Ship\n",
+            // The alias, as a map.
+            "  - id: wait\n    human_step: {name: manager_approval}\n",
+            // In a branch.
+            "  - id: decide\n    condition: {rule: \"amount > 100\"}\n    then_steps:\n      - id: wait\n        await_signal: {name: manager_approval, roles: [finance]}\n",
+            // A list is no name either.
+            "  - id: wait\n    await_signal: [manager_approval]\n",
+        ];
+        for steps in refused {
+            let err = load(steps).unwrap_err();
+            assert!(
+                err.contains("long form") && err.contains("D24"),
+                "{steps}: {err}"
+            );
+        }
+        let err = load("  - id: wait\n    await_signal: {name: manager_approval}\n").unwrap_err();
+        assert!(
+            err.contains("step \"wait\": await_signal takes a signal name"),
+            "{err}"
+        );
+
+        // On a declared route's steps too.
+        let mut engine = Engine::new("");
+        let err = engine
+            .register_blueprint_yaml(
+                "workflow_name: routed\nversion: \"1.0.0\"\nsteps:\n  - id: a\n    activity: A\napi:\n  - route: /approve\n    method: POST\n    steps:\n      - id: wait\n        await_signal: {name: manager_approval}\n",
+            )
+            .unwrap_err();
+        assert!(err.contains("long form"), "{err}");
+
+        // The short form, and an empty key, still load.
+        load("  - id: wait\n    await_signal: manager_approval\n    timeout_seconds: 60\n")
+            .unwrap();
+        load("  - id: wait\n    human_step: manager_approval\n").unwrap();
+        load("  - id: a\n    activity: A\n    await_signal:\n").unwrap();
+    }
 }

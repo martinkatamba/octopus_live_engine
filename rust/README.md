@@ -66,7 +66,10 @@ claims go into any of them.
   - an `api_keys` entry with a field other than `key` and `roles`;
   - `cache_seconds` that isn't a whole number, 0 or more;
   - for an API key middleware without keys of its own, a bad `OCTOPUS_API_KEYS` (the message never
-    shows a key).
+    shows a key);
+  - `await_signal` or `human_step` given as a map or a list, D24's long form, which isn't implemented
+    yet. Before, the job ran past the wait without stopping. Give the signal's name: `await_signal:
+    manager_approval`.
 
 What's new:
 

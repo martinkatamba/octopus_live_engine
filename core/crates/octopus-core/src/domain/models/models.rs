@@ -349,6 +349,10 @@ pub struct WorkflowStep {
     pub branching_step: String,
     pub human_step: String,
     pub await_signal: String,
+    /// `await_signal` or `human_step` when the blueprint gave it as
+    /// something other than a signal name (D24's long form, a map), which
+    /// `validate` refuses until D24 is implemented.
+    pub signal_long_form: String,
     pub description: String,
     pub timeout_seconds: i32,
     pub delay_seconds: f64,
@@ -434,6 +438,14 @@ impl WorkflowStep {
             branching_step: get_str(map, "branching_step"),
             human_step: get_str(map, "human_step"),
             await_signal: get_str(map, "await_signal"),
+            signal_long_form: ["await_signal", "human_step"]
+                .into_iter()
+                .find(|k| {
+                    map.get(*k)
+                        .is_some_and(|v| v.as_str().is_none() && !matches!(v, Value::Null))
+                })
+                .unwrap_or_default()
+                .to_string(),
             description: get_str(map, "description"),
             timeout_seconds: get_i64(map, "timeout_seconds").unwrap_or(0) as i32,
             delay_seconds: get_f64(map, "delay_seconds").unwrap_or(0.0),
@@ -953,6 +965,14 @@ impl WorkflowBlueprint {
                             wf_name, st.id
                         ));
                     }
+                }
+                // D24's long form (a map) isn't implemented: refused, so the
+                // job can't run past a wait it was meant to stop at.
+                if !st.signal_long_form.is_empty() {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: {} takes a signal name here ({}: manager_approval); its long form (name, source, roles, webhooks) is not supported yet (D24)",
+                        wf_name, st.id, st.signal_long_form, st.signal_long_form
+                    ));
                 }
                 if !st.signal_name().is_empty() && (st.r#async || st.is_async) {
                     return Err(format!(
