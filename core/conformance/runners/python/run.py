@@ -101,6 +101,10 @@ async def run_case(case_dir):
         if run.get("diagram"):
             runs.append({"diagram": diagram(engine, case["workflow"])})
             continue
+        if "request" in run:
+            # Requests and actions (D24) aren't wired into this runner yet.
+            runs.append({"unsupported": "request"})
+            continue
         events, listener = None, None
         if run.get("events"):
             events = []

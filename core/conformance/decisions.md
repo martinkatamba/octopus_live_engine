@@ -33,7 +33,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D21 | A step with an activity (or loop), a condition and branches runs its own work first when the condition holds, then the `then` branch, then the next step; the branch sees the work's output. When the condition is false the work is skipped (D1) and the `else` branch runs. Decided 2026-11-01. | 038 | — |
 | D22 | A loop with `collect: <field>` puts each item's outcome in that data field when the loop ends: `{"total", "succeeded": [{"index", "item", "output"}], "failed": [{"index", "item", "error"}]}`, in item order, the lists empty rather than missing. `total` counts the items run; `error` is the item's message as in its `_error`. Without `continue_on_error`, the field is written before the step fails, with the failed item in `failed`. `<step_id>_results` and the trace are unchanged. Decided 2026-12-11. | 039, 040 | — |
 | D23 | Loops are checked at load, and a loop can run a body of steps per item. Refused at load: a `loop` or `for_each` with neither `activity` nor `steps`; one with both; and a loop step whose `condition`/`conditions`, or any step in its `then_steps`/`else_steps`, names the item variable (`item_variable`, default `item`), `_item` or `_index`, which are never in scope there. `loop.steps` runs once per item with the item in scope; see [D23 in detail](#d23-loop-checks-and-loop-bodies). An SDK that ships the checks takes a major version. Decided 2026-12-14. | planned | all |
-| D24 | **Decided 2026-12-14** (proposed 2026-12-12). A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–048 (planned) | all |
+| D24 | **Decided 2026-12-14** (proposed 2026-12-12). A step with `await_signal` pauses the job until a signal arrives, from a person (`source: human`) or another system (`source: webhook`). The request that reached the wait answers `202` with the job's reference and a lookup URL; the signal resumes the job. A webhook signal is verified by signature, finds its job from the body, may carry one of several event names, is answered at once, and is safe to deliver twice or early. An SDK that doesn't implement D24 refuses `await_signal` and `human_step` at load. See [D24 in detail](#d24-waiting-for-a-signal). | 042–049 (pending) | all |
 | D25 | A background step (`async: true`) with `input` gets only those fields, plus `job_id`, as they are: listing a masked field is the opt-in. Without `input` it gets all the data except the fields masked anywhere in the blueprint (also as `_injected_<field>`), and a masked field deeper in the data is masked, as in a stored job. Decided 2026-12-13. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
 | D26 | A job started by `POST /initiate` records the request's path as its `route`, its `method` and the client, as a declared route's job does, from the first save to the last. A job started from code (`initiate_async` with no route) records none. Decided 2026-12-13. | — (needs the HTTP-level runner contract; each SDK's own tests cover it) | — |
 | D27 | What trusted middleware sets wins over the request, on `/execute`, `/initiate` and declared routes. Before injecting, the engine drops every `_injected_*` key and `_auth_claims` the client sent; then each injected value is set under its own name and as `_injected_<key>`, and the verified claims as `_auth_claims`. `client_ip` and `client_host` are the address the host derives (D11): a client can't set them. Answers (the `/execute` body, `?raw=1`, and a declared route that falls back to the job data) leave out `_injected_*` and `_auth_claims`. Decided 2026-12-14. | — (the runner can't see what an activity gets; each SDK's own tests cover it) | — |
@@ -759,25 +759,32 @@ The steps after the wait read `signal`:
       - {id: step_cancel, activity: CancelOrder}   # failed, or timed out
 ```
 
-### Cases (planned)
+### Cases
+
+Written 2026-12-20, `pending` for each engine until it ships D24 (see the
+suite's README, "Pending cases").
 
 | Case | What it covers |
 |---|---|
 | 042 | A person: pause, lookup while waiting, signal, lookup after. |
-| 043 | Wrong name; a second signal after the wait is over. |
-| 044 | Timeout resumes with `timed_out`. |
-| 045 | Webhook on the shared URL: correlation, an event in `events`, an ignored event. |
-| 046 | Webhook delivered twice. |
+| 043 | Wrong name; a second signal after the wait is over (over HTTP, and through the engine's own API). |
+| 044 | Timeout resumes with `timed_out`. Gated for the core, Rust and Go, which pass it already. |
+| 045 | Webhook on the shared URL: correlation, an event in `events`, an ignored event, a wrong key. |
+| 046 | Signed webhook on the job's own URL, delivered twice; a bad signature. |
 | 047 | Webhook delivered before the job reaches the wait. |
-| 048 | Refused at load: webhook without `verify`, an unknown key. |
+| 048 | Refused at load: a webhook wait without `verify`. |
+| 049 | Refused at load: an unknown key in `await_signal`. |
 
-The runner contract needs:
+The runner contract has what they need (README, "Signals, time and
+HTTP"): `before` and `then` actions on a run (`signal`, `advance_clock_s`,
+`request`), a run that starts with a `request`, `{job_id}` in requests and
+expectations, the `http_*` expectations, and `api_key` and `env` on a
+case. The core, Rust and Go runners do `signal` and `advance_clock_s`; no
+runner has an HTTP host yet, so `request` is unsupported everywhere.
 
-- a `signal` action in a run, and a clock it can move for timeouts;
-- an HTTP contract for the `202`, the lookup, `roles`, `verify` and the
-  `200`/`202`/`401` answers (also wanted for D5's route rule).
-
-Until then, each SDK's own tests cover the HTTP parts.
+Not in the contract yet: a verified caller a runner can present, for a
+wait's `roles` and `allow_self` (each SDK's own tests cover them), and
+D5's route rule.
 
 ### Settled questions (2026-12-14)
 

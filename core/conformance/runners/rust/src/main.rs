@@ -96,12 +96,100 @@ fn stored_state(engine: &OctopusLiveEngine, job_id: &str, wait_async: bool) -> V
     }
 }
 
+/// Call counts per activity and every call in order, as JSON.
+fn tally(calls: &Calls) -> (Value, Value) {
+    let c = calls.lock().unwrap();
+    let counts: ValueMap =
+        c.0.iter()
+            .map(|(k, v)| (k.clone(), Value::Int(*v)))
+            .collect();
+    (
+        Value::Object(counts),
+        Value::Array(c.1.iter().cloned().map(Value::String).collect()),
+    )
+}
+
+/// The stored job once it is no longer AWAITING_SIGNAL (up to 5 s).
+fn settled_state(engine: &OctopusLiveEngine, job_id: &str) -> Value {
+    let deadline = std::time::Instant::now() + ASYNC_WAIT;
+    loop {
+        let st = engine.get_execution_state(job_id).ok();
+        let waiting = st
+            .as_ref()
+            .is_some_and(|s| s.status.as_str() == "AWAITING_SIGNAL");
+        if !waiting || std::time::Instant::now() > deadline {
+            return st.map(|s| s.to_value()).unwrap_or(Value::Null);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// One `before` or `then` action on the run's job (README: "Signals, time
+/// and HTTP"). There is no HTTP host here, so a `request` is unsupported.
+fn act(engine: &OctopusLiveEngine, action: &Value, job_id: &str, calls: &Calls) -> Value {
+    let (state, stored, error) = if let Some(sig) = action.get("signal") {
+        let map = |k: &str| {
+            sig.get(k)
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default()
+        };
+        let name = sig.get("name").and_then(|v| v.as_str()).unwrap_or_default();
+        let (state, error) = match engine.signal(job_id, name, map("data"), map("by")) {
+            Ok(st) => (st.to_value(), Value::Null),
+            Err((st, e)) => (
+                st.map(|s| s.to_value()).unwrap_or(Value::Null),
+                Value::String(e),
+            ),
+        };
+        (state, stored_state(engine, job_id, false), error)
+    } else if let Some(secs) = action.get("advance_clock_s").and_then(|v| v.as_f64()) {
+        // The engine's clock can't be moved: let the time pass.
+        std::thread::sleep(std::time::Duration::from_secs_f64(secs.max(0.0)));
+        let stored = settled_state(engine, job_id);
+        (stored.clone(), stored, Value::Null)
+    } else {
+        let what = if action.get("request").is_some() {
+            "request"
+        } else {
+            "this action"
+        };
+        return obj(vec![("unsupported", Value::String(what.into()))]);
+    };
+    let (counts, sequence) = tally(calls);
+    obj(vec![
+        ("state", state),
+        ("stored", stored),
+        ("error", error),
+        ("calls", counts),
+        ("sequence", sequence),
+    ])
+}
+
+/// A run's `before` or `then` actions, in order.
+fn act_all(
+    engine: &OctopusLiveEngine,
+    run: &Value,
+    key: &str,
+    job_id: &str,
+    calls: &Calls,
+) -> Option<Value> {
+    let actions = run.get(key)?.as_array()?.clone();
+    Some(Value::Array(
+        actions
+            .iter()
+            .map(|a| act(engine, a, job_id, calls))
+            .collect(),
+    ))
+}
+
 fn new_engine(
     dir: &Path,
     activities: &ValueMap,
     calls: &Calls,
+    api_key: &str,
 ) -> Result<OctopusLiveEngine, String> {
-    let mut engine = OctopusLiveEngine::new("");
+    let mut engine = OctopusLiveEngine::new(api_key);
     engine.load_blueprint_file(&dir.join("blueprint.yaml").to_string_lossy())?;
     for (name, script) in activities {
         let script = script.as_array().cloned().unwrap_or_default();
@@ -127,6 +215,19 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
         .get("shared_engine")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let api_key = case
+        .get("api_key")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    for (k, v) in case
+        .get("env")
+        .and_then(|v| v.as_object())
+        .into_iter()
+        .flatten()
+    {
+        std::env::set_var(k, v.as_str().unwrap_or_default());
+    }
     let mut runs = Vec::new();
     let mut calls: Calls = Arc::default();
     let mut engine: Option<OctopusLiveEngine> = None;
@@ -138,7 +239,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
     {
         if engine.is_none() || !shared {
             calls = Arc::default();
-            match new_engine(dir, &activities, &calls) {
+            match new_engine(dir, &activities, &calls, &api_key) {
                 Ok(e) => engine = Some(e),
                 Err(e) => {
                     runs.push(obj(vec![("load_error", Value::String(e))]));
@@ -156,6 +257,11 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             runs.push(obj(vec![("diagram", diagram(engine, &workflow))]));
             continue;
         }
+        if run.get("request").is_some() {
+            // No HTTP host here.
+            runs.push(obj(vec![("unsupported", Value::String("request".into()))]));
+            continue;
+        }
         let input = run
             .get("input")
             .and_then(|v| v.as_object())
@@ -166,6 +272,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
+        let before = act_all(engine, &run, "before", &job_id, &calls);
         let events = run
             .get("events")
             .and_then(|v| v.as_bool())
@@ -184,18 +291,12 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             Some(st) if !st.job_id.is_empty() => stored_state(engine, &st.job_id, wait_async),
             _ => Value::Null,
         };
-        let state = state.map(|s| s.to_value()).unwrap_or(Value::Null);
-        let (counts, sequence) = {
-            let c = calls.lock().unwrap();
-            let counts: ValueMap =
-                c.0.iter()
-                    .map(|(k, v)| (k.clone(), Value::Int(*v)))
-                    .collect();
-            (
-                counts,
-                c.1.iter().cloned().map(Value::String).collect::<Vec<_>>(),
-            )
+
+        let run_job = match &state {
+            Some(st) if !st.job_id.is_empty() => st.job_id.clone(),
+            _ => job_id.clone(),
         };
+        let (counts, sequence) = tally(&calls);
         let events = events
             .map(|(rx, unsubscribe)| {
                 let got: Vec<Value> = rx
@@ -206,14 +307,19 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
                 Value::Array(got)
             })
             .unwrap_or(Value::Null);
-        runs.push(obj(vec![
+        let state = state.map(|s| s.to_value()).unwrap_or(Value::Null);
+        let then = act_all(engine, &run, "then", &run_job, &calls);
+        let mut entry = vec![
             ("events", events),
             ("state", state),
             ("stored", stored),
             ("error", error),
-            ("calls", Value::Object(counts)),
-            ("sequence", Value::Array(sequence)),
-        ]));
+            ("calls", counts),
+            ("sequence", sequence),
+        ];
+        entry.extend(before.map(|b| ("before", b)));
+        entry.extend(then.map(|t| ("then", t)));
+        runs.push(obj(entry));
     }
     Ok(runs)
 }

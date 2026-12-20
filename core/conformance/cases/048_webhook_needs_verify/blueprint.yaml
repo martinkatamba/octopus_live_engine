@@ -1,0 +1,9 @@
+workflow_name: conf_webhook_needs_verify
+version: "1.0.0"
+steps:
+  - id: step_wait_payment
+    await_signal:
+      name: payment_result
+      source: webhook
+  - id: step_ship
+    activity: ShipOrder

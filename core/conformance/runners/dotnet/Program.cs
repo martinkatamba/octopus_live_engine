@@ -90,6 +90,13 @@ static class Runner
                 continue;
             }
 
+            if (run["request"] is not null)
+            {
+                // Requests and actions (D24) aren't wired into this runner yet.
+                runs.Add(new JsonObject { ["unsupported"] = "request" });
+                continue;
+            }
+
             var input = Plain.Object(run["input"]?.AsObject());
             JsonArray? events = null;
             Task? listener = null;

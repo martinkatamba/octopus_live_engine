@@ -1,0 +1,9 @@
+workflow_name: conf_signal_unknown_key
+version: "1.0.0"
+steps:
+  - id: step_wait_approval
+    await_signal:
+      name: manager_approval
+      sorce: human
+  - id: step_pay
+    activity: PayExpense

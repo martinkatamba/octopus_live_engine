@@ -1,0 +1,9 @@
+workflow_name: conf_signal_person
+version: "1.0.0"
+steps:
+  - id: step_request
+    activity: RequestExpense
+  - id: step_wait_approval
+    await_signal: manager_approval
+  - id: step_pay
+    activity: PayExpense

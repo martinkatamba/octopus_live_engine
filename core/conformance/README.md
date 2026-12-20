@@ -105,8 +105,78 @@ for the workflow's graph with no job, route or method named.
 | `diagram_nodes` | (a `diagram` run) the graph has nodes with these IDs |
 | `diagram_nodes_absent` | (a `diagram` run) the graph has no nodes with these IDs |
 | `stored` | the same keys, checked against the stored state instead of the state execute returned |
+| `http_status`, `http_headers`, `http_headers_match`, `http_body`, `http_body_absent` | (a `request`) see [Signals, time and HTTP](#signals-time-and-http-d24) |
 
 In `traces`, an object value such as `input_payload` is compared as a subset.
+
+## Signals, time and HTTP (D24)
+
+A paused job is checked by what happens to it next, so a run can list
+actions to take after its execute (`then`), and before it (`before`). Each
+action has its own `expect`, with the same keys as a run's. They run in
+order, on the run's engine, and act on the run's job.
+
+```json
+{"input": {"amount": 120},
+ "expect": {"status": "AWAITING_SIGNAL"},
+ "then": [
+   {"signal": {"name": "manager_approval", "data": {"approved": true}},
+    "expect": {"status": "COMPLETED", "data": {"signal": {"name": "manager_approval"}}}},
+   {"request": {"method": "GET", "path": "/api/v1.0.0/conf_x/result/{job_id}",
+                "headers": {"X-API-Key": "conf-key"}},
+    "expect": {"http_status": 200}}
+ ]}
+```
+
+**Actions.**
+
+- `signal`: `{"name", "data", "by"}` sends the job a signal through the
+  engine's own API, as code would (no HTTP). `data` and `by` default to
+  `{}`.
+- `advance_clock_s`: lets this many seconds pass, for a wait's
+  `timeout_seconds`. A runner moves the engine's clock if it has one that
+  can move, and otherwise sleeps (so cases keep it under 2). It then reads
+  the job once it is no longer `AWAITING_SIGNAL`, waiting up to 5 s.
+- `request`: `{"method", "path", "headers", "query", "body"}` or
+  `"raw_body"` instead of `body`, sent to the engine's HTTP host. The host
+  runs in the runner's process; a socket is optional. `raw_body` is sent
+  byte for byte, which a signed webhook needs (`verify.hmac_sha256` signs
+  the raw body, and each language serializes JSON its own way). With
+  `"settle": true` on the action, the runner then reads the job once it is
+  no longer `AWAITING_SIGNAL` (up to 5 s), for a signal that resumes the
+  job in the background.
+
+A run can also start with a `request` instead of `input`: the job then
+starts through the HTTP host, as a client would start it.
+
+**`{job_id}`.** In a request's `path`, `headers`, `query` and body, and in
+any expected string, `{job_id}` stands for the run's job: the `job_id` its
+`input` names, else the one the engine made (the state's `job_id`, or the
+answer's `X-Job-ID`). An action in `before` needs the job ID from `input`.
+
+**Case keys.** `api_key` is the engine API key, for routes that need it.
+`env` lists environment variables the runner sets before the engine loads,
+for `verify.secret_env` (the values are test secrets, nothing real).
+
+**Expectations** for a `request`, besides the usual keys (`stored` reads
+the job back as usual):
+
+| Key | Passes when |
+|---|---|
+| `http_status` | the answer's status code equals it |
+| `http_headers` | each listed header (name in any case) has this value |
+| `http_headers_match` | each listed header matches this regular expression in full |
+| `http_body` | every listed key is in the answer's JSON body with that value (a subset, as `data`) |
+| `http_body_absent` | none of these keys are in the answer's body |
+
+`text_absent` also looks in the answer's body.
+
+A runner whose engine or host can't do an action yet records
+`{"unsupported": "<action>"}` for it, which fails like any mismatch; so
+does an action missing from its `before` or `then` list.
+Who calls a route with verified claims (a wait's `roles`, `allow_self`)
+needs a test caller the runners can present; until the contract has one,
+each SDK's own tests cover it.
 
 ## Runner contract
 
@@ -130,6 +200,12 @@ each activity, and `sequence` lists every call in order. `events` lists a
 run's `{"event", "data"}` when the run asked for them. If the blueprint fails
 to load, the entry is `{"load_error": "..."}` instead, and a `diagram` run's
 entry is `{"diagram": {"nodes": [node IDs]}}`.
+
+A run with `before` or `then` adds a list of the same name, one entry per
+action, each like a run's entry: `state`, `stored`, `error`, `calls` and
+`sequence` (counted from the engine's start, so they grow), plus `http`
+for a request: `{"status", "headers", "body"}`. For `advance_clock_s`, and
+for a run that started with a `request`, `state` is the stored job.
 
 A runner for another language only needs to produce this output.
 
@@ -155,6 +231,21 @@ Once the behaviour is decided:
 3. Document the behaviour.
 
 From then on, a mismatch is a ❌.
+
+## Pending cases
+
+A decided behaviour that some engines don't implement yet has `pending`:
+
+```json
+"pending": {"until": "D24", "engines": ["go", "rust", "python", "dotnet-core", "java", "core"]}
+```
+
+For an engine in `engines`, a mismatch shows as ⏳ and doesn't count as a
+failure; an engine not in the list is gated as usual. The engines are named
+as their runners name them. An SDK that ships the behaviour takes itself
+off the list in the same change, and the last one deletes `pending`. The
+report lists an engine that already passes a case it is pending on, so it
+can come off.
 
 ## Adding a case
 

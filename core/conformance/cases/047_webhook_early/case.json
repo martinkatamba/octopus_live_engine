@@ -1,0 +1,87 @@
+{
+  "description": "A webhook that arrives before its job reaches the wait is kept (202) and delivered when the job gets there: the wait ends at once and the run completes with that signal. (D24, early signals.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "core",
+      "rust",
+      "go",
+      "python",
+      "dotnet-core",
+      "java"
+    ]
+  },
+  "workflow": "conf_webhook_early",
+  "env": {
+    "CONF_CHECK_KEY": "conf-check-key"
+  },
+  "activities": {
+    "Prepare": [
+      {
+        "return": {
+          "prepared": true
+        }
+      }
+    ],
+    "OpenAccount": [
+      {
+        "return": {
+          "opened": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "before": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_early/webhook/identity_check",
+            "headers": {
+              "X-Webhook-Key": "conf-check-key"
+            },
+            "body": {
+              "event": "check.passed",
+              "reference": "app-047"
+            }
+          },
+          "expect": {
+            "http_status": 202,
+            "calls": {
+              "OpenAccount": 0
+            }
+          }
+        }
+      ],
+      "input": {
+        "applicant_id": "app-047"
+      },
+      "expect": {
+        "status": "COMPLETED",
+        "calls": {
+          "Prepare": 1,
+          "OpenAccount": 1
+        },
+        "data": {
+          "opened": true,
+          "signal": {
+            "name": "check.passed",
+            "data": {
+              "event": "check.passed",
+              "reference": "app-047"
+            },
+            "by": {
+              "source": "webhook",
+              "name": "identity_check"
+            },
+            "timed_out": false
+          }
+        },
+        "stored": {
+          "status": "COMPLETED"
+        }
+      }
+    }
+  ]
+}

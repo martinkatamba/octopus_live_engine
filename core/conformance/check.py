@@ -7,7 +7,9 @@ Usage: check.py RESULT.json [RESULT.json ...] [--report report.md] [--strict]
 A result file is what a runner prints (see README.md). Exits 1 with --strict
 when any case fails, otherwise 0: in phase 0 failures are findings, not errors.
 An engine named with --report-only is in the report, but its failures don't
-count for --strict (an engine that is still being made to conform).
+count for --strict (an engine that is still being made to conform). Nor
+do an engine's failures on a case that lists it as `pending` (a decided
+behaviour it doesn't implement yet).
 """
 
 import json
@@ -43,8 +45,63 @@ def subset(expected, actual, path, problems):
             problems.append(f"{where}: got {json.dumps(actual[key])}, want {json.dumps(want)}")
 
 
-def check_run(expect, observed):
+def with_job_id(value, job_id):
+    """`value` with every `{job_id}` in its strings replaced."""
+    if isinstance(value, str):
+        return value.replace("{job_id}", job_id) if job_id else value
+    if isinstance(value, dict):
+        return {k: with_job_id(v, job_id) for k, v in value.items()}
+    if isinstance(value, list):
+        return [with_job_id(v, job_id) for v in value]
+    return value
+
+
+def job_id_of(run, observed):
+    """The run's job: the one its input names, else the one the engine made."""
+    named = (run.get("input") or {}).get("job_id")
+    if named:
+        return named
+    for key in ("state", "stored"):
+        if isinstance(observed.get(key), dict) and observed[key].get("job_id"):
+            return observed[key]["job_id"]
+    headers = {k.lower(): v for k, v in ((observed.get("http") or {}).get("headers") or {}).items()}
+    return headers.get("x-job-id") or ""
+
+
+def check_http(expect, http, job_id, problems):
+    """The `http_*` expectations against a request's answer."""
+    if not any(k.startswith("http_") for k in expect):
+        return
+    if http is None:
+        problems.append("http: the runner recorded no answer")
+        return
+    headers = {k.lower(): v for k, v in (http.get("headers") or {}).items()}
+    body = http.get("body")
+    if "http_status" in expect and http.get("status") != expect["http_status"]:
+        problems.append(f"http status: got {http.get('status')}, want {expect['http_status']}"
+                        + (f" (body: {json.dumps(body)[:200]})" if body else ""))
+    for name, want in with_job_id(expect.get("http_headers", {}), job_id).items():
+        if headers.get(name.lower()) != want:
+            problems.append(f"http header {name}: got {json.dumps(headers.get(name.lower()))}, want {json.dumps(want)}")
+    for name, pattern in expect.get("http_headers_match", {}).items():
+        pattern = pattern.replace("{job_id}", re.escape(job_id))
+        if not re.fullmatch(pattern, str(headers.get(name.lower()))):
+            problems.append(f"http header {name}: got {json.dumps(headers.get(name.lower()))}, want it to match {pattern!r}")
+    if "http_body" in expect:
+        if isinstance(body, dict):
+            subset(with_job_id(expect["http_body"], job_id), body, "http body", problems)
+        else:
+            problems.append(f"http body: got {json.dumps(body)}, want an object")
+    for key in expect.get("http_body_absent", []):
+        if isinstance(body, dict) and key in body:
+            problems.append(f"http body.{key}: present ({json.dumps(body[key])}), want absent")
+
+
+def check_run(expect, observed, job_id=""):
     problems = []
+    if observed.get("unsupported"):
+        return [f"the runner can't do {observed['unsupported']!r} yet"]
+    expect = with_job_id(expect, job_id)
     if expect.get("load_fails"):
         return [] if observed.get("load_error") else ["blueprint loaded, want it refused"]
     if observed.get("load_error"):
@@ -108,16 +165,32 @@ def check_run(expect, observed):
         texts = [error, state.get("error") or ""] + [t.get("error_message") or "" for t in state.get("traces") or []]
         if not any(expect["error_contains"] in t for t in texts):
             problems.append(f"error: none of {json.dumps([t for t in texts if t])} contains {expect['error_contains']!r}")
+    check_http(expect, observed.get("http"), job_id, problems)
+    http_body = json.dumps((observed.get("http") or {}).get("body"))
     for text in expect.get("text_absent", []):
-        if text in json.dumps(state):
-            problems.append(f"{text!r} appears in the state, want it nowhere")
+        if text in json.dumps(state) or text in http_body:
+            problems.append(f"{text!r} appears in the state or the answer, want it nowhere")
     if "stored" in expect:
         stored = observed.get("stored")
         if stored is None:
             problems.append("stored: the job was not found in the state store")
         else:
             inner = {"state": stored, "calls": observed.get("calls"), "sequence": observed.get("sequence"), "error": None}
-            problems += [f"stored: {p}" for p in check_run(expect["stored"], inner)]
+            problems += [f"stored: {p}" for p in check_run(expect["stored"], inner, job_id)]
+    return problems
+
+
+def check_case_run(run, observed):
+    """A run's expectations, then those of its `before` and `then` actions."""
+    job_id = job_id_of(run, observed)
+    problems = check_run(run["expect"], observed, job_id)
+    if observed.get("load_error") or observed.get("unsupported"):
+        return problems
+    for key in ("before", "then"):
+        got = observed.get(key) or []
+        for i, action in enumerate(run.get(key, [])):
+            obs = got[i] if i < len(got) else {"unsupported": f"{key} actions"}
+            problems += [f"{key}[{i}]: {p}" for p in check_run(action.get("expect", {}), obs, job_id)]
     return problems
 
 
@@ -152,11 +225,16 @@ def main(argv):
             problems = []
             for i, run in enumerate(case["runs"]):
                 obs = observed_runs[i] if i < len(observed_runs) else {"load_error": "run missing from results"}
-                problems += [f"run {i + 1}: {p}" for p in check_run(run["expect"], obs)]
+                problems += [f"run {i + 1}: {p}" for p in check_case_run(run, obs)]
             matrix.setdefault(name, {})[r["engine"]] = problems
 
     # Cases with `decision_needed` test undocumented behaviour: a mismatch there
     # is a divergence to settle (⚠️), not a failure (❌).
+    # A case that is `pending` for an engine is decided but not implemented
+    # there yet: a mismatch is ⏳, not a failure, for that engine only.
+    def pending_for(name, engine):
+        return engine in (cases[name].get("pending") or {}).get("engines", [])
+
     decided = [n for n in cases if "decision_needed" not in cases[n]]
     lines = ["| Case | " + " | ".join(engines) + " |", "|---|" + "---|" * len(engines)]
     failed = 0
@@ -165,15 +243,20 @@ def main(argv):
         for e in engines:
             p = matrix[name][e]
             open_question = "decision_needed" in cases[name]
-            cells.append("not run" if p is None else ("✅" if not p else ("⚠️" if open_question else "❌")))
-            failed += bool(p) and not open_question and e not in report_only
+            waiting = pending_for(name, e)
+            cells.append("not run" if p is None else ("✅" if not p else ("⚠️" if open_question else ("⏳" if waiting else "❌"))))
+            failed += bool(p) and not open_question and not waiting and e not in report_only
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     totals = []
     for e in engines:
-        passed = sum(1 for n in decided if matrix[n][e] == [])
-        totals.append(f"{e}: {passed}/{len(decided)}")
-    lines += ["", "Passed (documented behaviour): " + ", ".join(totals),
+        gated = [n for n in decided if not pending_for(n, e)]
+        passed = sum(1 for n in gated if matrix[n][e] == [])
+        totals.append(f"{e}: {passed}/{len(gated)}")
+    n_pending = sum(1 for n in cases if cases[n].get("pending"))
+    lines += ["", "Passed (documented behaviour, not pending): " + ", ".join(totals),
               f"⚠️ = undocumented behaviour the engines disagree on ({len(cases) - len(decided)} cases need a decision)."]
+    if n_pending:
+        lines.append(f"⏳ = decided, not implemented by that engine yet ({n_pending} pending cases).")
     gated_out = [e for e in engines if e in report_only]
     if gated_out:
         lines.append("Reported, not gated (--report-only): " + ", ".join(gated_out) + ".")
@@ -181,7 +264,7 @@ def main(argv):
     details = []
     for name in decided:
         for e in engines:
-            if matrix[name][e]:
+            if matrix[name][e] and not pending_for(name, e):
                 details.append(f"### {name} — {e}\n" + "\n".join(f"- {p}" for p in matrix[name][e]))
     if details:
         lines += ["## Failures", ""] + details + [""]
@@ -192,7 +275,23 @@ def main(argv):
             questions.append(f"### {name}\n{cases[name]['decision_needed']}\n\n"
                              + (f"Not matching the case as written: {', '.join(diverging)}." if diverging else "All engines match the case as written."))
     if questions:
-        lines += ["## Needs a decision", ""] + questions
+        lines += ["## Needs a decision", ""] + questions + [""]
+    waiting = []
+    for name in cases:
+        pending = cases[name].get("pending")
+        if not pending:
+            continue
+        listed = [e for e in engines if pending_for(name, e)]
+        ready = [e for e in listed if matrix[name][e] == []]
+        text = f"### {name}\nPending until {pending.get('until', '?')} for: {', '.join(listed) or 'none of these engines'}."
+        if ready:
+            text += f" Already passing, so they can come off the list: {', '.join(ready)}."
+        first = next((e for e in listed if matrix[name][e]), None)
+        if first:
+            text += f"\n\nFirst mismatch ({first}): {matrix[name][first][0]}"
+        waiting.append(text)
+    if waiting:
+        lines += ["## Pending", ""] + waiting
 
     text = "\n".join(lines) + "\n"
     print(text)
