@@ -42,4 +42,14 @@ mod tests {
         let odd = render_visualizer_html_for("d", "/api", "C#'</div><script>");
         assert!(odd.contains("C#divscript Activity Implementation"));
     }
+
+    #[test]
+    fn the_page_offers_the_three_exports() {
+        let page = render_visualizer_html("d", "/api");
+        for button in ["exportPngBtn", "exportSvgBtn", "exportPdfBtn"] {
+            assert!(page.contains(&format!("id=\"{}\"", button)), "{}", button);
+        }
+        assert!(page.contains("x6-plugin-export@2.1.6"));
+        assert!(page.contains("@media print"));
+    }
 }

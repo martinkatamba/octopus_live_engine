@@ -225,4 +225,32 @@ class VisualizerHtmlRenderer:
         diagram["routes"] = routes_list
         diagram["selected_route"] = selected_route
         diagram["selected_method"] = selected_method
+        if state:
+            diagram["job"] = job_summary(state)
         return diagram
+
+
+def job_summary(state: ExecutionState) -> Dict[str, Any]:
+    """The open job, for the visualizer's exports: when it ran, the code it
+    was answered with (None before it's answered) and each trace's timing, in
+    the order they were recorded (a compensation's is ``<step>.compensation``).
+    No payloads, errors or claims."""
+    status = state.status.value if hasattr(state.status, "value") else str(state.status)
+    return {
+        "job_id": state.job_id,
+        "status": status,
+        "status_code": state.status_code,
+        "started_at": state.started_at,
+        "finished_at": state.finished_at,
+        "duration_ms": state.duration_ms,
+        "timings": [
+            {
+                "step_id": t.step_id,
+                "status": t.status,
+                "started_at": t.started_at,
+                "duration_ms": t.duration_ms,
+                "attempts": t.attempts,
+            }
+            for t in state.traces
+        ],
+    }

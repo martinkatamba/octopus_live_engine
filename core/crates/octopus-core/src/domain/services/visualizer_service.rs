@@ -2252,8 +2252,40 @@ pub fn compile_diagram(
             Value::String(selected_method),
         );
     }
+    if let Some(st) = state {
+        result.insert("job".to_string(), job_summary(st));
+    }
 
     Ok(result)
+}
+
+/// The open job, for the visualizer's exports: when it ran, the code it was
+/// answered with (null before it's answered) and each trace's timing, in
+/// the order they were recorded (a compensation's is `<step>.compensation`).
+/// No payloads, errors or claims.
+fn job_summary(st: &ExecutionState) -> Value {
+    let timings: Vec<Value> = st
+        .traces
+        .iter()
+        .map(|t| {
+            Value::Object(vmap! {
+                "step_id" => t.step_id.clone(),
+                "status" => t.status.clone(),
+                "started_at" => t.started_at.clone(),
+                "duration_ms" => t.duration_ms,
+                "attempts" => t.attempts as i64,
+            })
+        })
+        .collect();
+    Value::Object(vmap! {
+        "job_id" => st.job_id.clone(),
+        "status" => st.status.as_str(),
+        "status_code" => st.status_code.map(|c| Value::Int(c as i64)).unwrap_or(Value::Null),
+        "started_at" => st.started_at.clone(),
+        "finished_at" => st.finished_at.clone().map(Value::String).unwrap_or(Value::Null),
+        "duration_ms" => st.duration_ms,
+        "timings" => Value::Array(timings),
+    })
 }
 
 /// The end a failed, rolled back or cancelled job reached: "🛑 402 · The
@@ -2589,5 +2621,60 @@ mod tests {
         };
         assert_eq!(is_output("node__a"), Some(false));
         assert_eq!(is_output("node__b"), Some(true));
+    }
+
+    #[test]
+    fn an_open_job_brings_its_timings_and_code_without_payloads() {
+        use crate::domain::models::StepExecutionTrace;
+        let trace = |id: &str, status: &str, ms: f64| StepExecutionTrace {
+            step_id: id.to_string(),
+            status: status.to_string(),
+            started_at: "2026-12-20T10:00:00Z".to_string(),
+            duration_ms: ms,
+            attempts: 1,
+            input_payload: vmap! { "card" => "4111" },
+            error_message: "declined".to_string(),
+            ..Default::default()
+        };
+        let st = ExecutionState {
+            job_id: "job-1".to_string(),
+            status: ExecutionStatus::RolledBack,
+            started_at: "2026-12-20T10:00:00Z".to_string(),
+            duration_ms: 12.5,
+            status_code: Some(402),
+            traces: vec![
+                trace("a", "COMPLETED", 4.0),
+                trace("b", "FAILED", 7.5),
+                trace("a.compensation", "COMPENSATED", 1.0),
+            ],
+            ..Default::default()
+        };
+        let graph = compile_diagram(&blueprint(), Some("job-1"), Some(&st), None, None).unwrap();
+        let job = graph.get("job").and_then(|v| v.as_object()).unwrap();
+        assert_eq!(
+            job.get("status").and_then(|v| v.as_str()),
+            Some("ROLLED_BACK")
+        );
+        assert_eq!(job.get("status_code").and_then(|v| v.as_i64()), Some(402));
+        assert_eq!(job.get("duration_ms").and_then(|v| v.as_f64()), Some(12.5));
+        let timings = job.get("timings").and_then(|v| v.as_array()).unwrap();
+        let ids: Vec<&str> = timings
+            .iter()
+            .map(|t| t.get("step_id").and_then(|v| v.as_str()).unwrap())
+            .collect();
+        assert_eq!(ids, ["a", "b", "a.compensation"]);
+        assert_eq!(
+            timings[1].get("duration_ms").and_then(|v| v.as_f64()),
+            Some(7.5)
+        );
+        // Only timings: no payloads or errors.
+        let keys: Vec<&String> = timings[1].as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 5, "keys: {:?}", keys);
+        assert!(timings[1].get("input_payload").is_none());
+        assert!(timings[1].get("error_message").is_none());
+
+        // A blueprint has no job.
+        let bare = compile_diagram(&blueprint(), None, None, None, None).unwrap();
+        assert!(bare.get("job").is_none());
     }
 }

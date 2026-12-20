@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -133,5 +134,70 @@ func TestDiagramDoesNotMatchStepsByActivityName(t *testing.T) {
 	}
 	if !executed["go_to_order"] || executed["show_included_order"] {
 		t.Fatalf("executed: %v", executed)
+	}
+}
+
+// An open job brings what the visualizer's exports need: when it ran, its
+// code and each trace's timing in the order recorded; no payloads or
+// errors. (Go records no trace for a compensation, so it has no timing.)
+// A blueprint has no job.
+func TestDiagramBringsTheJobsTimingsForExports(t *testing.T) {
+	ctx := context.Background()
+	e := pkg.NewOctopusLiveEngine("")
+	e.RegisterActivity("Reserve", func(context.Context, map[string]interface{}) (map[string]interface{}, error) {
+		return map[string]interface{}{"card": "4111"}, nil
+	})
+	e.RegisterActivity("Release", func(context.Context, map[string]interface{}) (map[string]interface{}, error) {
+		return map[string]interface{}{}, nil
+	})
+	e.RegisterActivity("Charge", func(context.Context, map[string]interface{}) (map[string]interface{}, error) {
+		return nil, errors.New("declined")
+	})
+	if err := e.RegisterBlueprint(&models.WorkflowBlueprint{WorkflowName: "pay", Version: "1.0.0", Steps: []models.WorkflowStep{
+		{ID: "reserve", Activity: "Reserve", Compensation: "Release"},
+		{ID: "charge", Activity: "Charge"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := e.ExecuteSync(ctx, "pay", map[string]interface{}{})
+	if st == nil || st.Status != models.StatusRolledBack {
+		t.Fatalf("want a rolled back job, got %+v", st)
+	}
+	jobID := st.JobID
+	d, err := e.VisualizerService.CompileX6Diagram(ctx, "pay", &jobID, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, ok := d["job"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("no job in the diagram: %v", d["job"])
+	}
+	if job["job_id"] != jobID || job["status"] != "ROLLED_BACK" || job["started_at"] == "" {
+		t.Fatalf("job: %v", job)
+	}
+	var ids []string
+	for _, tm := range job["timings"].([]map[string]interface{}) {
+		ids = append(ids, tm["step_id"].(string))
+		if len(tm) != 5 {
+			t.Fatalf("a timing has more than timings: %v", tm)
+		}
+		if _, ok := tm["duration_ms"].(float64); !ok {
+			t.Fatalf("no duration: %v", tm)
+		}
+	}
+	if strings.Join(ids, ",") != "reserve,charge" {
+		t.Fatalf("timings in the wrong order: %v", ids)
+	}
+	b, _ := json.Marshal(job)
+	if strings.Contains(string(b), "4111") || strings.Contains(string(b), "declined") {
+		t.Fatalf("the job brings payloads or errors: %s", b)
+	}
+
+	bare, err := e.VisualizerService.CompileX6Diagram(ctx, "pay", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := bare["job"]; ok {
+		t.Fatal("a blueprint has a job")
 	}
 }

@@ -1,0 +1,24 @@
+workflow_name: order_export_service
+version: "1.0.0"
+mode: sync
+compensation_mode: sync
+namespace: "io.octopus.examples"
+description: "An order whose card can be declined: the visualizer's export suite exports its blueprint and a job that rolled back"
+
+api:
+  - route: /api/v1/orders
+    method: POST
+    status_code: 201
+    summary: "Place an order"
+    tags: ["Orders"]
+    steps:
+      - id: reserve_stock
+        activity: ReserveStock
+        compensation: ReleaseStock
+
+      - id: charge_card
+        activity: ChargeCard
+
+      - id: confirm_order
+        activity: ConfirmOrder
+        is_output: true

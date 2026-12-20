@@ -1109,8 +1109,41 @@ public class VisualizerService implements IVisualizerUseCase {
         if (selectedMethod != null) {
             result.put("selected_method", selectedMethod);
         }
+        if (state != null) {
+            result.put("job", jobSummary(state));
+        }
 
         return result;
+    }
+
+    /**
+     * The open job, for the visualizer's exports: when it ran, the code it was
+     * answered with (null before it's answered) and each trace's timing, in the
+     * order they were recorded (a compensation's is {@code <step>.compensation}).
+     * No payloads, errors or claims.
+     */
+    static Map<String, Object> jobSummary(ExecutionState st) {
+        List<Map<String, Object>> timings = new ArrayList<>();
+        if (st.getTraces() != null) {
+            for (StepExecutionTrace t : st.getTraces()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("step_id", t.getStepId());
+                m.put("status", t.getStatus());
+                m.put("started_at", t.getStartedAt());
+                m.put("duration_ms", t.getDurationMs());
+                m.put("attempts", t.getAttempts());
+                timings.add(m);
+            }
+        }
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("job_id", st.getJobId());
+        job.put("status", st.getStatus() != null ? st.getStatus().name() : null);
+        job.put("status_code", st.getStatusCode());
+        job.put("started_at", st.getStartedAt());
+        job.put("finished_at", st.getFinishedAt());
+        job.put("duration_ms", st.getDurationMs());
+        job.put("timings", timings);
+        return job;
     }
 
     private void collectStepExceptions(List<WorkflowStep> steps, List<ExcConfigItem> excConfigs) {
