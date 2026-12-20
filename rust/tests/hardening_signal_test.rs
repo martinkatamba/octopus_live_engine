@@ -169,12 +169,19 @@ impl PayFlow {
                 .with_header("Content-Type", "application/json")
                 .with_body("{}"),
         );
-        assert_eq!(w.code, 200);
+        // Paused (D24): 202, with what the route returned before the wait.
+        assert_eq!(w.code, 202);
         assert_eq!(w.header("X-Execution-Status"), "AWAITING_SIGNAL");
         let out = w.json().unwrap();
         assert_eq!(
-            out.get("message").and_then(|v| v.as_str()),
+            out.get("output")
+                .and_then(|o| o.get("message"))
+                .and_then(|v| v.as_str()),
             Some("check your phone")
+        );
+        assert_eq!(
+            out.get("waiting_for").and_then(|v| v.as_str()),
+            Some("payment_result")
         );
         w.header("X-Job-ID")
     }
@@ -278,7 +285,8 @@ fn test_signal_http_route() {
             .with_header("Content-Type", "application/json")
             .with_body(r#"{"signal":"payment_result","status":"successful"}"#),
     );
-    assert_eq!(w_remote.code, 403);
+    // No API key: only this machine may send it (D24 keeps the rule).
+    assert_eq!(w_remote.code, 401);
 
     let w_local = f.router.serve_http(
         HttpRequest::new("POST", &path)

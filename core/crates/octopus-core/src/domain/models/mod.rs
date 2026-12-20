@@ -3,7 +3,9 @@
 pub mod models;
 pub mod options;
 pub mod retry;
+pub mod signal;
 
 pub use models::*;
 pub use options::*;
 pub use retry::*;
+pub use signal::*;

@@ -1,4 +1,5 @@
 use crate::crypto::now_utc;
+use crate::domain::models::signal::SignalWait;
 use crate::json::{Value, ValueMap};
 use crate::yaml::parse_yaml;
 use std::collections::{BTreeMap, HashSet};
@@ -349,10 +350,12 @@ pub struct WorkflowStep {
     pub branching_step: String,
     pub human_step: String,
     pub await_signal: String,
-    /// `await_signal` or `human_step` when the blueprint gave it as
-    /// something other than a signal name (D24's long form, a map), which
-    /// `validate` refuses until D24 is implemented.
-    pub signal_long_form: String,
+    /// The wait's long form (D24), when `await_signal` or `human_step` is a
+    /// map; `signal_wait()` gives the wait whichever form it has.
+    pub signal_long_form: Option<SignalWait>,
+    /// Why the long form can't be read (an unknown key, a webhook without
+    /// `verify`, ...), which `validate` refuses; empty when it can.
+    pub signal_form_error: String,
     pub description: String,
     pub timeout_seconds: i32,
     pub delay_seconds: f64,
@@ -425,9 +428,24 @@ impl WorkflowStep {
     pub fn signal_name(&self) -> String {
         if !self.await_signal.is_empty() {
             self.await_signal.clone()
-        } else {
+        } else if !self.human_step.is_empty() {
             self.human_step.clone()
+        } else {
+            self.signal_long_form
+                .as_ref()
+                .map(|w| w.name.clone())
+                .unwrap_or_default()
         }
+    }
+
+    /// The step's wait (D24): the long form, or a person's signal for the
+    /// short form; `None` for a step that doesn't wait.
+    pub fn signal_wait(&self) -> Option<SignalWait> {
+        if let Some(ref w) = self.signal_long_form {
+            return Some(w.clone());
+        }
+        let name = self.signal_name();
+        (!name.is_empty()).then(|| SignalWait::named(&name))
     }
 
     pub fn from_value(v: &Value) -> Option<Self> {
@@ -438,14 +456,8 @@ impl WorkflowStep {
             branching_step: get_str(map, "branching_step"),
             human_step: get_str(map, "human_step"),
             await_signal: get_str(map, "await_signal"),
-            signal_long_form: ["await_signal", "human_step"]
-                .into_iter()
-                .find(|k| {
-                    map.get(*k)
-                        .is_some_and(|v| v.as_str().is_none() && !matches!(v, Value::Null))
-                })
-                .unwrap_or_default()
-                .to_string(),
+            signal_long_form: None,
+            signal_form_error: String::new(),
             description: get_str(map, "description"),
             timeout_seconds: get_i64(map, "timeout_seconds").unwrap_or(0) as i32,
             delay_seconds: get_f64(map, "delay_seconds").unwrap_or(0.0),
@@ -496,6 +508,19 @@ impl WorkflowStep {
         step.mask_fields = to_string_vec(map.get("mask_fields"));
         step.input = to_string_vec(map.get("input"));
         step.masking = map.get("masking").and_then(MaskingConfig::from_value);
+        // D24's long form: anything but a name (or nothing) under either key.
+        for key in ["await_signal", "human_step"] {
+            match map.get(key) {
+                None | Some(Value::Null) | Some(Value::String(_)) => {}
+                Some(v) => {
+                    match SignalWait::parse(v) {
+                        Ok(w) => step.signal_long_form = Some(w),
+                        Err(e) => step.signal_form_error = format!("{}: {}", key, e),
+                    }
+                    break;
+                }
+            }
+        }
         Some(step)
     }
 }
@@ -966,12 +991,12 @@ impl WorkflowBlueprint {
                         ));
                     }
                 }
-                // D24's long form (a map) isn't implemented: refused, so the
-                // job can't run past a wait it was meant to stop at.
-                if !st.signal_long_form.is_empty() {
+                // D24: a long form the engine can't honour is refused, so
+                // a job can't run past a wait it was meant to stop at.
+                if !st.signal_form_error.is_empty() {
                     return Err(format!(
-                        "blueprint {:?} step {:?}: {} takes a signal name here ({}: manager_approval); its long form (name, source, roles, webhooks) is not supported yet (D24)",
-                        wf_name, st.id, st.signal_long_form, st.signal_long_form
+                        "blueprint {:?} step {:?}: {}",
+                        wf_name, st.id, st.signal_form_error
                     ));
                 }
                 if !st.signal_name().is_empty() && (st.r#async || st.is_async) {
@@ -1038,7 +1063,64 @@ impl WorkflowBlueprint {
         for ep in &self.api {
             check(&self.workflow_name, &ep.steps)?;
         }
+
+        // D24: a webhook's URL names its wait, so two waits with one name
+        // must be the same wait (the same wait in two branches is fine).
+        let mut webhooks: BTreeMap<String, SignalWait> = BTreeMap::new();
+        for st in self.all_steps() {
+            let Some(w) = st.signal_wait().filter(|w| w.is_webhook()) else {
+                continue;
+            };
+            match webhooks.get(&w.name) {
+                Some(seen) if *seen != w => {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: another webhook wait is named {:?}; its URL (webhook/{}) must name one wait",
+                        self.workflow_name, st.id, w.name, w.name
+                    ));
+                }
+                _ => {
+                    webhooks.insert(w.name.clone(), w);
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// Every step, branches and declared routes' steps included, depth first.
+    pub fn all_steps(&self) -> Vec<&WorkflowStep> {
+        fn walk<'a>(steps: &'a [WorkflowStep], out: &mut Vec<&'a WorkflowStep>) {
+            for st in steps {
+                out.push(st);
+                walk(&st.then_steps, out);
+                walk(&st.else_steps, out);
+                walk(&st.then, out);
+                walk(&st.r#else, out);
+                if let Some(ref c) = st.condition {
+                    walk(&c.then_steps, out);
+                    walk(&c.else_steps, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.steps, &mut out);
+        for ep in &self.api {
+            walk(&ep.steps, &mut out);
+        }
+        out
+    }
+
+    /// The step with this ID, wherever it is.
+    pub fn find_step(&self, id: &str) -> Option<&WorkflowStep> {
+        self.all_steps().into_iter().find(|s| s.id == id)
+    }
+
+    /// The step that waits for the webhook with this name (D24): its URL
+    /// checks that step's wait.
+    pub fn webhook_step(&self, name: &str) -> Option<&WorkflowStep> {
+        self.all_steps().into_iter().find(|s| {
+            s.signal_wait()
+                .is_some_and(|w| w.is_webhook() && w.name == name)
+        })
     }
 }
 
@@ -1353,6 +1435,13 @@ pub struct Suspension {
     pub output_data: Option<ValueMap>,
     pub traces: Vec<StepExecutionTrace>,
     pub compensations: Vec<CompensationRecord>,
+    /// The wait (D24), for the signal and webhook routes' checks.
+    pub wait: SignalWait,
+    /// For a webhook wait with `correlate`, the job's `job_field` value
+    /// when it paused, which the shared URL matches; otherwise empty.
+    pub correlation: String,
+    /// When the wait times out (RFC 3339, UTC), for the paused answer.
+    pub expires_at: Option<String>,
 }
 
 pub fn now_utc_str() -> String {

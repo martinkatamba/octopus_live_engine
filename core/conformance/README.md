@@ -31,7 +31,7 @@ cases/NNN_name/case.json        activity scripts, inputs and expectations
 runners/{go,rust,python}/       one small program per engine
 runners/dotnet/                 the .NET SDK, on the core
 runners/java/                   the Java SDK, on its own engine
-runners/core/                   the core directly, with no HTTP host
+runners/core/                   the core directly; requests go to the engine's route answers
 check.py                        compares the runners' output with the cases
 run.sh                          runs everything
 ```
@@ -148,6 +148,11 @@ order, on the run's engine, and act on the run's job.
 
 A run can also start with a `request` instead of `input`: the job then
 starts through the HTTP host, as a client would start it.
+
+The core has no HTTP host: its runner sends a request to the engine's route
+answers (`Engine::call_execute`, `call_result`, `call_signal`,
+`call_webhook`), which the hosts build on, checking the API key as a host
+would. The Rust runner sends it through the SDK's router, in process.
 
 **`{job_id}`.** In a request's `path`, `headers`, `query` and body, and in
 any expected string, `{job_id}` stands for the run's job: the `job_id` its

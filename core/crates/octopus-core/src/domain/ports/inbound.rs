@@ -44,6 +44,17 @@ pub trait IWorkflowEngine: Send + Sync {
         by: ValueMap,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)>;
 
+    /// Delivers a webhook's signal the route has verified (D24): takes the
+    /// wait of the job it names or correlates to, and resumes the job in the
+    /// background; keeps it for a job that hasn't reached the wait yet.
+    fn deliver_webhook(
+        &self,
+        delivery: crate::domain::models::WebhookDelivery,
+    ) -> Result<crate::domain::models::WebhookOutcome, String> {
+        let _ = delivery;
+        Err("this engine doesn't take webhook signals".to_string())
+    }
+
     fn stream_events(
         &self,
         job_id: &str,

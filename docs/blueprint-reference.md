@@ -26,6 +26,7 @@ older blueprints; write the main name.
   - [Loops](#loops)
   - [Timeouts, delays and retries](#timeouts-delays-and-retries)
   - [Background steps and signals](#background-steps-and-signals)
+  - [Waiting for a signal](#waiting-for-a-signal)
   - [Sagas: compensation and pivot](#sagas-compensation-and-pivot)
   - [Ending early and jumping](#ending-early-and-jumping)
 - [Conditions](#conditions)
@@ -111,7 +112,7 @@ root), **route** (an `api:` entry), **step**, **condition**, **loop**,
 | [`allowed_initiator_roles`](#refused-keys) | top | Refused by every SDK; use a middleware. |
 | [`api`](#routes-api) | top | The HTTP routes the workflow serves. |
 | [`async`](#background-steps-and-signals) | step, exception, handler, middleware | Run in the background, without holding up the response. Alias: `is_async`. |
-| [`await_signal`](#background-steps-and-signals) | step | Pause the job until a signal with this name arrives. Alias: `human_step`. |
+| [`await_signal`](#waiting-for-a-signal) | step | Pause the job until a person's or a webhook's signal arrives. Alias: `human_step`. |
 | [`backoff_coefficient`](#timeouts-delays-and-retries) | retry | How much the wait grows after each attempt. Default 2. |
 | [`branching_step`](#branches) | step | A label marking the step as a branch. |
 | [`code`](#error-mapping-exceptions) | exception, handler | The HTTP status to answer with. Alias: `status_code`. |
@@ -261,7 +262,7 @@ steps:
 
 A step can combine several keys. The engine checks them in this order:
 
-1. [`await_signal`](#background-steps-and-signals): pause the job. Nothing else on the step runs.
+1. [`await_signal`](#waiting-for-a-signal): pause the job. Nothing else on the step runs.
 2. [`delay_seconds`](#timeouts-delays-and-retries): wait.
 3. [`settle` / `terminate`](#ending-early-and-jumping): end the job, successfully.
 4. [`compensate` / `rollback`](#sagas-compensation-and-pivot): end the job and undo the completed steps.
@@ -452,8 +453,125 @@ of attempts.
 |---|---|---|
 | `async` | bool | Run the activity in the background; the job doesn't wait for it. In hybrid mode it goes to Temporal. The stored job records `ASYNC_COMPLETED`, or `ASYNC_FAILED` with the error (D7). Alias: `is_async`. |
 | `input` | list | The only data fields (plus `job_id`) a background step gets, as they are. Without it, the step gets all the data except [masked](#masking) fields, and a masked field deeper in the data is masked (D25). On an `await_signal` step, the paused job keeps only these fields (plus `job_id`). |
-| `await_signal` | string | Pause the job until a signal with this name arrives at `POST /api/v<version>/<workflow>/signal/<job_id>`. The job then resumes with `signal` in its data: `{name, data, by, timed_out, received_at}`. Can't be combined with `async`. Alias: `human_step`. Only the name for now: D24's long form (a map with `name`, `source`, `roles`, webhooks) is refused at load until it is implemented (the core refuses it from 0.8.0; Go can't parse it). Waits in the core, Go and Rust; refused by Python and Java from 3.0.0; .NET pauses but can't send the signal yet (D24). |
+| `await_signal` | string or map | Pause the job until a signal arrives: a name (a person's signal), or the long form, a map for a person's or a webhook's signal. See [Waiting for a signal](#waiting-for-a-signal). Can't be combined with `async`. Alias: `human_step`. |
 | `timeout_seconds` | number | On an `await_signal` step: how long to wait. When it passes, the job resumes with `signal.timed_out: true`. |
+
+### Waiting for a signal
+
+Decision D24. A step with `await_signal` pauses the job until a signal
+arrives, from a person or from another system's webhook. The job then
+resumes with `signal` in its data, which the steps after it read:
+`{name, data, by, timed_out, received_at}`.
+
+```yaml
+# A person's signal: the short form.
+- id: step_wait_approval
+  await_signal: manager_approval          # alias: human_step
+  timeout_seconds: 86400
+
+# The long form.
+- id: step_wait_approval
+  await_signal:
+    name: manager_approval
+    source: human                         # the default
+    roles: [finance_manager]              # who may send it
+  timeout_seconds: 86400
+
+- id: step_wait_payment
+  await_signal:
+    name: payment_result
+    source: webhook
+    events: [payment.succeeded, payment.failed]
+    event_field: type                     # body path of the event's name
+    correlate:
+      body: data.object.metadata.order_id # body path of the value to match
+      job_field: order_id                 # job data field it must equal (default: job_id)
+    verify:
+      hmac_sha256: {header: X-Signature, secret_env: PAYMENT_WEBHOOK_SECRET}
+  timeout_seconds: 1800
+
+- id: step_decide
+  condition:
+    rule: "signal.name == 'payment.succeeded'"
+    then_steps:
+      - {id: step_ship, activity: ShipOrder}
+    else_steps:
+      - {id: step_cancel, activity: CancelOrder}   # failed, or timed out
+```
+
+| Key | Kind | Meaning |
+|---|---|---|
+| `name` | both | The wait's name. Required. |
+| `source` | both | `human` (the default) or `webhook`. |
+| `roles` | human | The signal is taken only from a caller whose verified claims (or API key, D31) hold one of these roles; the engine API key alone isn't enough. Without `roles`, the signal route needs the engine API key. |
+| `allow_self` | human | `true` lets the caller who started the job send the signal. By default self-approval is refused (`403`), by the verified `sub`. |
+| `events` | webhook | The event names that end the wait. Default: `[name]`. |
+| `event_field` | webhook | Where the event's name is in the body (a dotted path). Without it, the event is `name`. |
+| `correlate` | webhook | How a signal sent to the shared URL finds its job: the value at `body` must equal the job's `job_field` (default `job_id`). Without it, only the job's own URL works. |
+| `verify` | webhook | Required. `hmac_sha256: {header, secret_env}` (the header holds the hex HMAC-SHA256 of the raw body; a `sha256=` prefix is accepted), or `api_key: {header, secret_env}` (the header holds the secret). The secret is read from the environment variable on each request; while it is unset, every request is refused. |
+
+`timeout_seconds` is how long to wait. When it passes, the job resumes
+with `signal` set to `{name, data: {}, by: {}, timed_out: true,
+received_at}`. On the step, `input` limits the data the paused job keeps
+(plus `job_id`).
+
+**The paused answer.** The request that reaches the wait, on `/execute` or a
+declared route, answers `202 Accepted`, with `Location` (the job's
+`status_url`), `X-Job-ID` and `X-Execution-Status: AWAITING_SIGNAL`:
+
+```json
+{"job_id": "job_5f0c…", "status": "AWAITING_SIGNAL", "waiting_for": "manager_approval",
+ "expires_at": "2026-12-13T19:30:00.000000000Z",
+ "status_url": "/api/v1/refunds/result/job_5f0c…",
+ "output": {"message": "check your phone"}}
+```
+
+`expires_at` is null without `timeout_seconds`. `output` is what the route
+returned before the wait (a prompt to the client), and is there only when
+it returned something. The answer never includes a signal URL: whoever
+started the job mustn't be handed the means to approve it. In code,
+`execute_sync` returns the state with `AWAITING_SIGNAL`.
+
+**Routes.** Under `/api/v<version>/<workflow>`:
+
+| Route | Answers |
+|---|---|
+| `GET result/<job_id>` | `202` with the paused answer while the job waits (or runs); `200` with what the request that started it would have answered once it completed; the route's error response if it failed or rolled back; `404` for a job this workflow doesn't have. Masked fields stay masked. For whoever started the job (its verified `sub`), a caller with the wait's `roles`, or the engine API key. |
+| `POST signal/<job_id>` | A person's signal. The name comes from `?signal=` or the body's `signal`; the body is the signal's `data`, and `by` is the caller's verified claims. The job resumes inside the request, which answers `200` with `{job_id, status, output}`. `409 SignalMismatch` for another name, `404 NoSuspension` when no wait is open, `403` for a caller without the wait's `roles` or the job's own starter. |
+| `POST webhook/<name>/<job_id>` | A webhook's signal, on the job's own URL, for providers that take a callback URL per request. Activities before the wait find the path in the job's data as `_signal_paths.<name>` (the host adds its public base URL); answers leave it out. |
+| `POST webhook/<name>` | A webhook's signal on the shared URL, for providers with one fixed URL; the job is found with `correlate`. |
+
+A webhook's request is checked in this order:
+
+1. **Verify** the raw body against `verify`. Failure answers `401` and keeps
+   nothing.
+2. **Read the event** at `event_field`. An event not in `events` answers
+   `200 {"ignored": true}`, so the provider doesn't retry it.
+3. **Find the job**, and take its wait. Taking is atomic: the job resumes
+   at most once. The answer is `202 {"job_id", "status": "accepted"}` at
+   once, and the job resumes in the background with `signal.name` the
+   event, `data` the parsed body, and `by` `{"source": "webhook", "name":
+   <wait name>}`.
+4. **A second delivery**, or one after the wait timed out, answers `200
+   {"status": "already_received"}`. Nothing runs.
+
+A signal that arrives before its job reaches the wait is kept (`202`) and
+delivered when the job gets there; the wait then ends at once. It is kept
+for the wait's `timeout_seconds`, or an hour without one, then dropped and
+logged. A body that isn't a JSON object answers `400`; so does a shared-URL
+body without the `correlate` value.
+
+Auth middlewares run on the webhook routes like any other: exclude them
+(`excludes: ["/api/v1/orders/webhook/*"]`) for a provider that can't send your
+token. Webhooks prove themselves with `verify`.
+
+With the in-memory stores, a restart loses every paused job and every kept
+early signal.
+
+Where it works: the core and Rust from Rust 6.0.0 (the core's next
+release). Go waits for a person's signal (the short form) and can't parse
+the long form; Python and Java refuse `await_signal` (from 3.0.0); .NET
+pauses but can't send a signal yet.
 
 ### Sagas: compensation and pivot
 
@@ -1145,7 +1263,9 @@ ignored:
 | `allowed_initiator_roles` (top) | An auth middleware, such as `RoleAuthorizationMiddleware`. |
 | `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
 | `await_signal` together with `async` (step) | One or the other. |
-| `await_signal` or `human_step` (step) given as a map or a list: D24's long form, not implemented yet (from core 0.8.0; before, the core skipped the wait) | The signal's name: `await_signal: manager_approval`. |
+| `await_signal` or `human_step` (step) given as a list or a number | A name, or the long form's map. |
+| In `await_signal`'s long form: an unknown key, no `name`, a `source` other than `human` or `webhook`, a webhook wait without `verify`, `roles` or `allow_self` on a webhook wait, or `events`, `event_field`, `correlate` or `verify` on a person's wait (D24, from the core's next release; core 0.8.0 refused the long form outright) | The keys the [table](#waiting-for-a-signal) lists, on their kind of wait. |
+| Two webhook waits with one name but different settings | One name per webhook wait: its URL names it. The same wait in two branches is fine. |
 | `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |

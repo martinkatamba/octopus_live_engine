@@ -5,13 +5,16 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use crate::crypto::new_job_id;
+use crate::crypto::{constant_time_eq, hmac_sha256, new_job_id};
 use crate::domain::models::{
-    APIEndpointConfig, EngineOptions, ExecutionState, ExecutionStatus, StepExecutionTrace,
-    WorkflowBlueprint,
+    APIEndpointConfig, EngineOptions, ExecutionState, ExecutionStatus, SignalVerify, SignalWait,
+    StepExecutionTrace, WebhookDelivery, WebhookOutcome, WorkflowBlueprint,
 };
 use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
+use crate::domain::services::pipeline_manager::{
+    correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
+};
 use crate::json::{Value, ValueMap};
 use crate::vmap;
 
@@ -82,13 +85,18 @@ pub fn apply_caller(
     }
 }
 
-/// Job data as clients may see it: masked, without injections.
+/// Job data as clients may see it: masked, without injections or the
+/// webhook paths (D24) given to activities.
 pub fn public_data(bp: &WorkflowBlueprint, data: &ValueMap) -> ValueMap {
     let (fields, mask_val) = bp.all_mask_fields();
     let mut out = mask_payload(data, &fields, &mask_val);
-    out.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims");
+    out.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims" && k != SIGNAL_PATHS);
     out
 }
+
+/// Where activities find a job's own webhook URLs (D24), as paths:
+/// `_signal_paths.<wait name>`. The host adds its public base URL.
+pub const SIGNAL_PATHS: &str = "_signal_paths";
 
 /// Step traces as clients may see them (`?raw=1`): each trace's input and
 /// output through [`public_data`], so the answer never carries the injected
@@ -182,8 +190,8 @@ pub fn route_success_code(ep: &APIEndpointConfig) -> u16 {
 /// The HTTP code a declared route whose success code is `route_code`
 /// answers for a job (D29): the failure's code for a failed or rolled-back
 /// job, the settle step's code for a job that settled at a step that sets
-/// one, otherwise the route's. A job waiting for a signal gets the route's
-/// code until D24's `202` answer is implemented. The route's answer and the
+/// one, otherwise the route's. A job waiting for a signal answers `202`
+/// (D24). The route's answer and the
 /// job's recorded `status_code` both come from here, and a job that has
 /// recorded one (a repeated `job_id` answered from the replay cache, which
 /// keeps no traces) answers with it.
@@ -193,6 +201,7 @@ pub fn answer_code(state: &ExecutionState, route_code: u16) -> u16 {
     }
     match state.status {
         ExecutionStatus::Failed | ExecutionStatus::RolledBack => failure_code(Some(state)),
+        ExecutionStatus::AwaitingSignal => 202,
         _ => state.settle_status_code().unwrap_or(route_code),
     }
 }
@@ -403,6 +412,11 @@ pub fn run_declared_route(
                 || state.status == ExecutionStatus::RolledBack
             {
                 failure_body(Some(&state), state.error.as_deref(), opts)
+            } else if state.status == ExecutionStatus::AwaitingSignal {
+                // The real output so far, as a declared route answers (D5).
+                let paused = paused_answer(bp, &state, state.route_output.clone());
+                headers.extend(paused.headers);
+                (paused.status, paused.body)
             } else if code == 204 {
                 // No Content: the body stays empty, raw or not.
                 (code, Value::Null)
@@ -441,6 +455,587 @@ pub fn run_declared_route(
         status,
         headers,
         body,
+    }
+}
+
+/// Runs a workflow for `POST <prefix>/execute` and builds the answer: the
+/// job's data (masked, D5), its traces too with `?raw=1`, the failure for a
+/// failed job, and the paused answer for a job waiting for a signal (D24).
+pub fn run_execute(
+    engine: &dyn IWorkflowEngine,
+    bp: &WorkflowBlueprint,
+    opts: &EngineOptions,
+    req: RouteRequest,
+) -> RouteAnswer {
+    let mut payload = req.payload;
+    let job_id = choose_job_id(opts, &req.job_id_candidates);
+    payload.insert("job_id".to_string(), Value::String(job_id));
+    let client_ip = if req.client_ip.is_empty() {
+        "127.0.0.1".to_string()
+    } else {
+        req.client_ip
+    };
+    payload.insert("client_host".to_string(), Value::String(client_ip.clone()));
+    payload.insert("client_ip".to_string(), Value::String(client_ip));
+    apply_injections(
+        &mut payload,
+        req.injections.as_ref(),
+        req.auth_claims.as_ref(),
+    );
+    apply_caller(
+        &mut payload,
+        req.auth.as_ref(),
+        req.client_id.as_ref(),
+        req.roles.as_ref(),
+    );
+
+    let start = Instant::now();
+    let res = engine.execute_sync(&bp.workflow_name, payload);
+    let duration_ms = start.elapsed().as_micros() as f64 / 1000.0;
+    let mut headers = BTreeMap::new();
+    let mut job_headers = |st: &ExecutionState| {
+        headers.insert("X-Job-ID".to_string(), st.job_id.clone());
+        headers.insert(
+            "X-Execution-Status".to_string(),
+            st.status.as_str().to_string(),
+        );
+        headers.insert(
+            "X-Execution-Duration-Ms".to_string(),
+            format!("{:.2}", duration_ms),
+        );
+    };
+    let (status, body) = match res {
+        Ok(state) => {
+            job_headers(&state);
+            match state.status {
+                ExecutionStatus::Failed | ExecutionStatus::RolledBack => {
+                    failure_body(Some(&state), state.error.as_deref(), opts)
+                }
+                ExecutionStatus::AwaitingSignal => {
+                    let output = state.output_data.as_ref().map(|od| public_data(bp, od));
+                    let paused = paused_answer(bp, &state, output);
+                    headers.extend(paused.headers);
+                    (paused.status, paused.body)
+                }
+                _ if req.raw => (
+                    200,
+                    Value::Object(vmap! {
+                        "job_id" => state.job_id.clone(),
+                        "workflow_name" => state.workflow_name.clone(),
+                        "status" => state.status.as_str(),
+                        "data" => Value::Object(public_data(bp, &state.data)),
+                        "traces" => Value::Array(public_traces(bp, &state.traces)),
+                    }),
+                ),
+                _ => (200, Value::Object(public_data(bp, &state.data))),
+            }
+        }
+        Err((state, err)) => {
+            if let Some(ref st) = state {
+                job_headers(st);
+            }
+            failure_body(state.as_ref(), Some(&err), opts)
+        }
+    };
+    RouteAnswer {
+        status,
+        headers,
+        body,
+    }
+}
+
+// --- D24: waiting for a signal -------------------------------------------
+
+/// Who calls a lookup or signal route (D24), as the host read the request.
+#[derive(Clone, Debug, Default)]
+pub struct Caller {
+    /// The request carries the engine API key, or the engine has none.
+    pub api_key_ok: bool,
+    /// The verified claims an auth middleware recorded (`auth_claims`).
+    pub claims: Option<ValueMap>,
+    /// The caller's roles (D31).
+    pub roles: Vec<String>,
+}
+
+impl Caller {
+    /// From what middleware stored on the request: `auth_claims`, and
+    /// `roles` (else the claims' `roles` or `role`).
+    pub fn from_context(
+        api_key_ok: bool,
+        auth_claims: Option<&Value>,
+        roles: Option<&Value>,
+    ) -> Self {
+        let claims = auth_claims.and_then(|v| v.as_object()).cloned();
+        let listed = |v: Option<&Value>| -> Vec<String> {
+            match v {
+                Some(Value::Array(items)) => items.iter().map(|i| i.to_display_string()).collect(),
+                Some(Value::Null) | None => Vec::new(),
+                Some(v) => vec![v.to_display_string()],
+            }
+        };
+        let roles = match roles {
+            Some(Value::Array(_)) => listed(roles),
+            _ => claims
+                .as_ref()
+                .map(|c| listed(c.get("roles").or_else(|| c.get("role"))))
+                .unwrap_or_default(),
+        };
+        Self {
+            api_key_ok,
+            claims,
+            roles,
+        }
+    }
+
+    /// The verified subject.
+    pub fn sub(&self) -> Option<String> {
+        self.claims
+            .as_ref()
+            .and_then(|c| c.get("sub"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    }
+
+    fn holds_any(&self, roles: &[String]) -> bool {
+        roles.iter().any(|r| self.roles.contains(r))
+    }
+}
+
+/// The verified `sub` of whoever started the job, as it recorded it.
+fn started_by(state: &ExecutionState) -> Option<String> {
+    state
+        .data
+        .get("_auth_claims")
+        .and_then(|c| c.get("sub"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The wait a job is paused at, read from its blueprint.
+fn current_wait(bp: &WorkflowBlueprint, state: &ExecutionState) -> Option<SignalWait> {
+    if state.status != ExecutionStatus::AwaitingSignal {
+        return None;
+    }
+    bp.find_step(&state.current_step_id)
+        .and_then(|s| s.signal_wait())
+}
+
+/// Where a job is looked up (D24): `<prefix>/result/<job_id>`.
+pub fn status_url(bp: &WorkflowBlueprint, job_id: &str) -> String {
+    format!("{}/result/{}", bp.api_prefix(), job_id)
+}
+
+fn error_answer(status: u16, error: &str, detail: &str) -> RouteAnswer {
+    RouteAnswer {
+        status,
+        headers: BTreeMap::new(),
+        body: Value::Object(vmap! { "error" => error, "detail" => detail }),
+    }
+}
+
+fn unauthorized() -> RouteAnswer {
+    RouteAnswer {
+        status: 401,
+        headers: BTreeMap::new(),
+        body: Value::Object(vmap! { "error" => "Unauthorized API Key" }),
+    }
+}
+
+/// The answer for a job waiting for a signal (D24): `202` with where to
+/// look it up, the wait's name and when it times out, and `output`, what
+/// the route returned before the wait (a prompt to the client), when it
+/// returned something. Never a signal URL: whoever started the job mustn't
+/// be handed the means to approve it.
+pub fn paused_answer(
+    bp: &WorkflowBlueprint,
+    state: &ExecutionState,
+    output: Option<ValueMap>,
+) -> RouteAnswer {
+    let wait = state
+        .traces
+        .iter()
+        .rev()
+        .find(|t| t.status == ExecutionStatus::AwaitingSignal.as_str());
+    let field = |k: &str| {
+        wait.and_then(|t| t.output_payload.get(k))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let url = status_url(bp, &state.job_id);
+    let mut headers = BTreeMap::new();
+    headers.insert("Location".to_string(), url.clone());
+    headers.insert("X-Job-ID".to_string(), state.job_id.clone());
+    headers.insert(
+        "X-Execution-Status".to_string(),
+        state.status.as_str().to_string(),
+    );
+    let mut body = vmap! {
+        "job_id" => state.job_id.clone(),
+        "status" => state.status.as_str(),
+        "waiting_for" => field("signal"),
+        "expires_at" => field("expires_at"),
+        "status_url" => url,
+    };
+    if let Some(out) = output.filter(|o| !o.is_empty()) {
+        body.insert("output".to_string(), Value::Object(out));
+    }
+    RouteAnswer {
+        status: 202,
+        headers,
+        body: Value::Object(body),
+    }
+}
+
+/// `GET <prefix>/result/<job_id>` (D24): `202` with the paused body while
+/// the job waits (or runs), `200` with what the request that started it
+/// would have answered once it completed, the failure once it failed, and
+/// `404` for a job this workflow doesn't have. Masked fields stay masked.
+/// Who may look: whoever started the job (by its verified `sub`), a caller
+/// with the wait's `roles`, or the engine API key.
+pub fn result_answer(
+    engine: &dyn IWorkflowEngine,
+    bp: &WorkflowBlueprint,
+    opts: &EngineOptions,
+    job_id: &str,
+    caller: &Caller,
+) -> RouteAnswer {
+    if !caller.api_key_ok && caller.claims.is_none() {
+        return unauthorized();
+    }
+    let not_found = || error_answer(404, "NotFound", &format!("Job '{}' not found", job_id));
+    let Some(state) = engine
+        .get_execution_state(job_id)
+        .ok()
+        .filter(|s| s.workflow_name == bp.workflow_name)
+    else {
+        return not_found();
+    };
+    let allowed = caller.api_key_ok
+        || caller.sub().is_some_and(|s| Some(s) == started_by(&state))
+        || current_wait(bp, &state)
+            .is_some_and(|w| !w.roles.is_empty() && caller.holds_any(&w.roles));
+    if !allowed {
+        return error_answer(
+            403,
+            "Forbidden",
+            "Only whoever started the job, a caller with the wait's roles, or the engine API key can look it up.",
+        );
+    }
+    let mut headers = BTreeMap::new();
+    headers.insert("X-Job-ID".to_string(), state.job_id.clone());
+    headers.insert(
+        "X-Execution-Status".to_string(),
+        state.status.as_str().to_string(),
+    );
+    let (status, body) = match state.status {
+        ExecutionStatus::AwaitingSignal => {
+            let output = state.output_data.as_ref().map(|od| public_data(bp, od));
+            return paused_answer(bp, &state, output);
+        }
+        ExecutionStatus::Failed | ExecutionStatus::RolledBack => {
+            failure_body(Some(&state), state.error.as_deref(), opts)
+        }
+        ExecutionStatus::Completed | ExecutionStatus::Cancelled => {
+            // `/execute` answers with the data; a declared route (or
+            // `/initiate`'s job) with its output when it has one.
+            let out = match &state.output_data {
+                Some(od) if !state.route.is_empty() && !od.is_empty() => public_data(bp, od),
+                _ => public_data(bp, &state.data),
+            };
+            (200, Value::Object(out))
+        }
+        _ => {
+            let url = status_url(bp, &state.job_id);
+            headers.insert("Location".to_string(), url.clone());
+            (
+                202,
+                Value::Object(vmap! {
+                    "job_id" => state.job_id.clone(),
+                    "status" => state.status.as_str(),
+                    "waiting_for" => Value::Null,
+                    "expires_at" => Value::Null,
+                    "status_url" => url,
+                }),
+            )
+        }
+    };
+    RouteAnswer {
+        status,
+        headers,
+        body,
+    }
+}
+
+/// `POST <prefix>/signal/<job_id>` (D24): a person's signal. The job
+/// resumes inside the request, which answers `200` with `{job_id, status,
+/// output}`. A wait with `roles` takes the signal only from a caller whose
+/// verified claims hold one of them; otherwise the engine API key is needed.
+/// Whoever started the job can't send it (`403`) unless the wait has
+/// `allow_self`. `409` for a wrong name, `404` when no wait is open.
+pub fn signal_answer(
+    engine: &dyn IWorkflowEngine,
+    bp: &WorkflowBlueprint,
+    opts: &EngineOptions,
+    job_id: &str,
+    name: &str,
+    data: ValueMap,
+    caller: &Caller,
+) -> RouteAnswer {
+    let state = engine
+        .get_execution_state(job_id)
+        .ok()
+        .filter(|s| s.workflow_name == bp.workflow_name);
+    let wait = state.as_ref().and_then(|s| current_wait(bp, s));
+    match &wait {
+        Some(w) if !w.roles.is_empty() => {
+            if !caller.holds_any(&w.roles) {
+                return error_answer(
+                    403,
+                    "Forbidden",
+                    &format!(
+                        "The signal {:?} needs one of the roles {}.",
+                        w.name,
+                        w.roles.join(", ")
+                    ),
+                );
+            }
+        }
+        _ => {
+            if !caller.api_key_ok {
+                return unauthorized();
+            }
+        }
+    }
+    if let (Some(w), Some(st)) = (&wait, &state) {
+        if !w.allow_self && caller.sub().is_some_and(|s| Some(s) == started_by(st)) {
+            return error_answer(
+                403,
+                "Forbidden",
+                "Whoever started the job can't send its signal (allow_self: true allows it).",
+            );
+        }
+    }
+    let by = caller.claims.clone().unwrap_or_default();
+    match engine.signal(job_id, name, data, by) {
+        Ok(state) => {
+            if state.status == ExecutionStatus::Failed
+                || state.status == ExecutionStatus::RolledBack
+            {
+                let (status, body) = failure_body(Some(&state), state.error.as_deref(), opts);
+                return RouteAnswer {
+                    status,
+                    headers: BTreeMap::new(),
+                    body,
+                };
+            }
+            let mut headers = BTreeMap::new();
+            headers.insert("X-Job-ID".to_string(), state.job_id.clone());
+            headers.insert(
+                "X-Execution-Status".to_string(),
+                state.status.as_str().to_string(),
+            );
+            let out = state
+                .output_data
+                .as_ref()
+                .map(|od| public_data(bp, od))
+                .unwrap_or_default();
+            RouteAnswer {
+                status: 200,
+                headers,
+                body: Value::Object(vmap! {
+                    "job_id" => state.job_id.clone(),
+                    "status" => state.status.as_str(),
+                    "output" => Value::Object(out),
+                }),
+            }
+        }
+        Err((_, e)) if e == ERR_NO_SUSPENSION => error_answer(404, "NoSuspension", &e),
+        Err((_, e)) if e == ERR_SIGNAL_MISMATCH => error_answer(409, "SignalMismatch", &e),
+        Err((state, e)) => {
+            let (status, body) = failure_body(state.as_ref(), Some(&e), opts);
+            RouteAnswer {
+                status,
+                headers: BTreeMap::new(),
+                body,
+            }
+        }
+    }
+}
+
+/// A header, by name in any case.
+fn header_of<'a>(headers: &'a BTreeMap<String, String>, name: &str) -> &'a str {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+        .unwrap_or("")
+}
+
+/// The value at a dotted path in a JSON body (`data.object.id`).
+fn at_path<'a>(body: &'a ValueMap, path: &str) -> Option<&'a Value> {
+    let mut parts = path.split('.');
+    let mut cur = body.get(parts.next()?)?;
+    for p in parts {
+        cur = cur.as_object()?.get(p)?;
+    }
+    Some(cur)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+/// Checks a webhook's request against the wait's `verify`, in constant
+/// time. The secret is read from its environment variable on each request;
+/// an unset or empty one refuses everything.
+pub fn webhook_verified(
+    verify: &SignalVerify,
+    headers: &BTreeMap<String, String>,
+    raw_body: &[u8],
+) -> bool {
+    let secret = std::env::var(verify.secret_env()).unwrap_or_default();
+    if secret.is_empty() {
+        eprintln!(
+            "octopus: webhook verify: {} is not set, so every request is refused",
+            verify.secret_env()
+        );
+        return false;
+    }
+    let given = header_of(headers, verify.header());
+    match verify {
+        SignalVerify::ApiKey { .. } => constant_time_eq(given.as_bytes(), secret.as_bytes()),
+        SignalVerify::HmacSha256 { .. } => {
+            let given = given
+                .strip_prefix("sha256=")
+                .unwrap_or(given)
+                .to_ascii_lowercase();
+            let want = hex(&hmac_sha256(secret.as_bytes(), raw_body));
+            constant_time_eq(given.as_bytes(), want.as_bytes())
+        }
+    }
+}
+
+/// `POST <prefix>/webhook/<name>` (the shared URL, which finds the job by
+/// `correlate`) and `POST <prefix>/webhook/<name>/<job_id>` (the job's own
+/// URL), D24. In order: the raw body is verified (`401`, nothing kept); an
+/// event not in `events` answers `200 {"ignored": true}`; the job's wait is
+/// taken and the job resumes in the background (`202 {"job_id", "status":
+/// "accepted"}`); a second delivery answers `200 {"status":
+/// "already_received"}`; a signal for a wait not reached yet is kept
+/// (`202`).
+pub fn webhook_answer(
+    engine: &dyn IWorkflowEngine,
+    bp: &WorkflowBlueprint,
+    name: &str,
+    job_id: Option<&str>,
+    headers: &BTreeMap<String, String>,
+    raw_body: &[u8],
+) -> RouteAnswer {
+    let Some(step) = bp.webhook_step(name) else {
+        return error_answer(
+            404,
+            "NotFound",
+            &format!("No webhook wait is named {:?}.", name),
+        );
+    };
+    let wait = step.signal_wait().expect("a webhook step waits");
+    let Some(verify) = wait.verify.as_ref() else {
+        return error_answer(404, "NotFound", "The wait has no verify.");
+    };
+    if !webhook_verified(verify, headers, raw_body) {
+        return error_answer(
+            401,
+            "Unauthorized",
+            "The webhook's signature or key is wrong.",
+        );
+    }
+    let body = if raw_body.iter().all(|b| b.is_ascii_whitespace()) {
+        ValueMap::new()
+    } else {
+        match std::str::from_utf8(raw_body).ok().map(Value::parse_json) {
+            Some(Ok(Value::Object(m))) => m,
+            _ => {
+                return error_answer(
+                    400,
+                    "MalformedJsonException",
+                    "A webhook's body must be a JSON object.",
+                )
+            }
+        }
+    };
+    let event = if wait.event_field.is_empty() {
+        wait.name.clone()
+    } else {
+        at_path(&body, &wait.event_field)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    if !wait.accepted_events().contains(&event) {
+        return RouteAnswer {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: Value::Object(vmap! { "ignored" => true }),
+        };
+    }
+    let correlation = match (job_id, &wait.correlate) {
+        (Some(_), _) => None,
+        (None, None) => {
+            return error_answer(
+                404,
+                "NotFound",
+                &format!(
+                    "The wait {:?} has no correlate, so only each job's own URL ({}/webhook/{}/<job_id>) works.",
+                    name,
+                    bp.api_prefix(),
+                    name
+                ),
+            )
+        }
+        (None, Some(c)) => match correlation_text(at_path(&body, &c.body)) {
+            Some(v) => Some(v),
+            None => {
+                return error_answer(
+                    400,
+                    "CorrelationMissing",
+                    &format!("The body has no value at {:?} to find the job by.", c.body),
+                )
+            }
+        },
+    };
+    let delivery = WebhookDelivery {
+        workflow_name: bp.workflow_name.clone(),
+        step_id: step.id.clone(),
+        timeout_seconds: step.timeout_seconds,
+        wait: wait.clone(),
+        job_id: job_id.map(str::to_string),
+        correlation,
+        event,
+        data: body,
+    };
+    let ok = |status: u16, body: Value| RouteAnswer {
+        status,
+        headers: BTreeMap::new(),
+        body,
+    };
+    match engine.deliver_webhook(delivery) {
+        Ok(WebhookOutcome::Accepted { job_id }) => ok(
+            202,
+            Value::Object(vmap! { "job_id" => job_id, "status" => "accepted" }),
+        ),
+        Ok(WebhookOutcome::Kept) => {
+            let mut body = vmap! { "status" => "accepted" };
+            if let Some(id) = job_id {
+                body.insert("job_id".to_string(), Value::String(id.to_string()));
+            }
+            ok(202, Value::Object(body))
+        }
+        Ok(WebhookOutcome::AlreadyReceived) => {
+            ok(200, Value::Object(vmap! { "status" => "already_received" }))
+        }
+        Err(e) => error_answer(404, "NotFound", &e),
     }
 }
 

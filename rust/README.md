@@ -48,6 +48,33 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 6.0.0
+
+Not released yet. 6.0.0 runs on the core's next release, which implements decision D24, waiting
+for a signal (see the blueprint reference's
+[Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
+What can break:
+
+- **A request that reaches an `await_signal` step answers `202 Accepted`** (it answered the route's
+  code, `200`), with `Location` and `{job_id, status, waiting_for, expires_at, status_url}`, plus
+  `output` when the route returned something before the wait. Look the job up at `status_url`
+  (`GET .../result/<job_id>`).
+- **The signal route needs the engine API key** when the engine has one, or one of the wait's
+  `roles`; it went by the tooling rule. Without a key, a caller from another machine gets `401` (it
+  got `403`).
+- **The long form of `await_signal`** (a map) loads again, and is checked: an unknown key, a webhook
+  wait without `verify`, or a key of the other kind of wait is refused.
+
+What's new:
+
+- **Webhook signals**: `source: webhook` with `verify` (`hmac_sha256` or `api_key`), `events`,
+  `event_field` and `correlate`, on `POST .../webhook/<name>` and `.../webhook/<name>/<job_id>`.
+  Early deliveries are kept until the job reaches the wait; duplicates answer `already_received`.
+- **Who may send a person's signal**: `roles`, and `allow_self` (self-approval is refused by
+  default).
+- **`GET .../result/<job_id>`**: `202` while the job waits, then what its request would have
+  answered.
+
 ## Upgrading to 5.0.0
 
 5.0.0 runs on `octopus-live-core` 0.8.0. What can break (decision D31):
