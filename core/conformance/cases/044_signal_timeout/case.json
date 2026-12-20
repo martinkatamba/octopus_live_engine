@@ -4,7 +4,6 @@
     "until": "D24",
     "engines": [
       "python",
-      "dotnet-core",
       "java"
     ]
   },

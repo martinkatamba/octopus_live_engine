@@ -5,12 +5,22 @@
 // The SDK runs on octopus-core through its C ABI and reports as "dotnet-core",
 // which checks the binding as well as the core.
 
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Octopus.LiveEngine;
+using Octopus.LiveEngine.Core;
 using Octopus.LiveEngine.Domain.Models;
 
 var casesDir = args.Length > 0 ? args[0] : Path.Combine("..", "..", "cases");
@@ -61,21 +71,29 @@ static class Runner
         var testCase = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "case.json")))!.AsObject();
         var workflow = testCase["workflow"]!.GetValue<string>();
         var shared = testCase["shared_engine"]?.GetValue<bool>() ?? false;
+        foreach (var (name, value) in testCase["env"]?.AsObject() ?? new JsonObject())
+        {
+            Env.Set(name, value?.GetValue<string>() ?? "");
+        }
         var runs = new JsonArray();
         var calls = new Calls();
         OctopusLiveEngine? engine = null;
+        HttpHost? host = null;
 
         foreach (var runNode in testCase["runs"]!.AsArray())
         {
             var run = runNode!.AsObject();
             if (engine == null || !shared)
             {
+                if (host != null) await host.DisposeAsync();
+                host = null;
                 engine?.Dispose();
                 engine = null;
                 calls = new Calls();
                 try
                 {
                     engine = NewEngine(dir, testCase, calls);
+                    host = new HttpHost(engine);
                 }
                 catch (Exception e)
                 {
@@ -90,14 +108,29 @@ static class Runner
                 continue;
             }
 
-            if (run["request"] is not null)
+            if (run["request"] is JsonObject startRequest)
             {
-                // Requests and actions (D24) aren't wired into this runner yet.
-                runs.Add(new JsonObject { ["unsupported"] = "request" });
+                // The job starts through the HTTP host, as a client would start it.
+                var beforeStart = await ActAll(engine, host!, run, "before", "", calls);
+                var http = await host!.Send(startRequest, "");
+                var job = AnsweredJob(http);
+                var startResult = new JsonObject
+                {
+                    ["http"] = http,
+                    ["state"] = null,
+                    ["stored"] = job == "" ? null : await StoredState(engine, job, false),
+                    ["error"] = null,
+                };
+                calls.WriteTo(startResult);
+                if (beforeStart != null) startResult["before"] = beforeStart;
+                if (await ActAll(engine, host, run, "then", job, calls) is { } thenStart) startResult["then"] = thenStart;
+                runs.Add(startResult);
                 continue;
             }
 
             var input = Plain.Object(run["input"]?.AsObject());
+            var inputJobId = input.TryGetValue("job_id", out var ij) ? ij?.ToString() ?? "" : "";
+            var before = await ActAll(engine, host!, run, "before", inputJobId, calls);
             JsonArray? events = null;
             Task? listener = null;
             using var stopListening = new CancellationTokenSource();
@@ -150,15 +183,108 @@ static class Runner
                 ["error"] = error,
             };
             calls.WriteTo(result);
+            if (before != null) result["before"] = before;
+            var runJob = string.IsNullOrEmpty(stateJobId) ? inputJobId : stateJobId;
+            if (await ActAll(engine, host!, run, "then", runJob, calls) is { } then) result["then"] = then;
             runs.Add(result);
         }
+        if (host != null) await host.DisposeAsync();
         engine?.Dispose();
         return runs;
     }
 
+    /// <summary>A run's <c>before</c> or <c>then</c> actions, in order (README: "Signals, time and HTTP").</summary>
+    static async Task<JsonArray?> ActAll(OctopusLiveEngine engine, HttpHost host, JsonObject run, string key, string jobId, Calls calls)
+    {
+        if (run[key] is not JsonArray actions) return null;
+        var results = new JsonArray();
+        foreach (var action in actions)
+        {
+            results.Add(await Act(engine, host, action!.AsObject(), jobId, calls));
+        }
+        return results;
+    }
+
+    static async Task<JsonObject> Act(OctopusLiveEngine engine, HttpHost host, JsonObject action, string jobId, Calls calls)
+    {
+        JsonObject result;
+        if (action["request"] is JsonObject request)
+        {
+            var http = await host.Send(request, jobId);
+            var settle = action["settle"]?.GetValue<bool>() ?? false;
+            result = new JsonObject
+            {
+                ["http"] = http,
+                ["state"] = null,
+                ["stored"] = jobId == "" ? null : settle ? await SettledState(engine, jobId) : await StoredState(engine, jobId, false),
+                ["error"] = null,
+            };
+        }
+        else if (action["signal"] is JsonObject sig)
+        {
+            JsonNode? state = null;
+            string? error = null;
+            try
+            {
+                state = Dump(await engine.SignalAsync(
+                    jobId,
+                    sig["name"]?.GetValue<string>() ?? "",
+                    Plain.Object(sig["data"]?.AsObject()),
+                    Plain.Object(sig["by"]?.AsObject())));
+            }
+            catch (Exception e)
+            {
+                error = $"{e.GetType().Name}: {e.Message}";
+                if (e is OctopusCoreException { State: { } failed }) state = Dump(failed);
+            }
+            result = new JsonObject
+            {
+                ["state"] = state,
+                ["stored"] = await StoredState(engine, jobId, false),
+                ["error"] = error,
+            };
+        }
+        else if (action["advance_clock_s"] is { } secs)
+        {
+            // The engine's clock can't be moved: let the time pass.
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, secs.GetValue<double>())));
+            var stored = await SettledState(engine, jobId);
+            result = new JsonObject
+            {
+                ["state"] = stored?.DeepClone(),
+                ["stored"] = stored,
+                ["error"] = null,
+            };
+        }
+        else
+        {
+            return new JsonObject { ["unsupported"] = "this action" };
+        }
+        calls.WriteTo(result);
+        return result;
+    }
+
+    /// <summary>The job an answer names in <c>X-Job-ID</c>.</summary>
+    static string AnsweredJob(JsonObject http) =>
+        http["headers"]?.AsObject()
+            .FirstOrDefault(h => string.Equals(h.Key, "X-Job-ID", StringComparison.OrdinalIgnoreCase))
+            .Value?.GetValue<string>() ?? "";
+
+    /// <summary>The job once it is no longer AWAITING_SIGNAL, waiting up to 5 s.</summary>
+    static async Task<JsonNode?> SettledState(OctopusLiveEngine engine, string jobId)
+    {
+        var deadline = DateTime.UtcNow + AsyncWait;
+        while (true)
+        {
+            var st = await engine.Workflows.GetExecutionStateAsync(jobId);
+            if (st == null || st.Status != ExecutionStatus.AWAITING_SIGNAL || DateTime.UtcNow > deadline) return Dump(st);
+            await Task.Delay(20);
+        }
+    }
+
     static OctopusLiveEngine NewEngine(string dir, JsonObject testCase, Calls calls)
     {
-        var engine = new OctopusLiveEngine();
+        var engine = new OctopusLiveEngine(testCase["api_key"]?.GetValue<string>());
         try
         {
             engine.LoadBlueprintFile(Path.Combine(dir, "blueprint.yaml"));
@@ -246,6 +372,129 @@ static class Runner
         }
         return new JsonObject { ["nodes"] = ids };
     }
+}
+
+/// <summary>
+/// The engine's HTTP host, in this process on a loopback port, started at the first
+/// request (the routes are mounted once the blueprint is loaded).
+/// </summary>
+sealed class HttpHost : IAsyncDisposable
+{
+    private readonly OctopusLiveEngine _engine;
+    private WebApplication? _app;
+    private HttpClient? _client;
+
+    public HttpHost(OctopusLiveEngine engine) => _engine = engine;
+
+    private async Task<HttpClient> Client()
+    {
+        if (_client != null) return _client;
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        _app = builder.Build();
+        _engine.MountRoutes(_app);
+        await _app.StartAsync();
+        var address = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        _client = new HttpClient { BaseAddress = new Uri(address) };
+        return _client;
+    }
+
+    /// <summary>Sends a case's request and returns <c>{status, headers, body}</c>.</summary>
+    public async Task<JsonObject> Send(JsonObject template, string jobId)
+    {
+        var request = WithJobId(template, jobId)!.AsObject();
+        var url = request["path"]?.GetValue<string>() ?? "/";
+        var query = (request["query"]?.AsObject() ?? new JsonObject())
+            .Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(Text(q.Value))}")
+            .ToList();
+        if (query.Count > 0) url += "?" + string.Join("&", query);
+        var method = new HttpMethod((request["method"]?.GetValue<string>() ?? "GET").ToUpperInvariant());
+        using var message = new HttpRequestMessage(method, url);
+
+        var headers = request["headers"]?.AsObject() ?? new JsonObject();
+        byte[]? body = null;
+        if (request["raw_body"] is { } raw) body = Encoding.UTF8.GetBytes(raw.GetValue<string>());
+        else if (request["body"] is { } json) body = Encoding.UTF8.GetBytes(json.ToJsonString());
+        if (body != null)
+        {
+            message.Content = new ByteArrayContent(body);
+            if (request["raw_body"] == null) message.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+        foreach (var (name, value) in headers)
+        {
+            if (string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase))
+            {
+                if (message.Content != null) message.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(Text(value));
+                continue;
+            }
+            message.Headers.TryAddWithoutValidation(name, Text(value));
+        }
+
+        using var response = await (await Client()).SendAsync(message);
+        var answerHeaders = new JsonObject();
+        foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
+        {
+            answerHeaders[name] = string.Join(", ", values);
+        }
+        var text = await response.Content.ReadAsStringAsync();
+        JsonNode? answerBody = null;
+        if (text.Length > 0)
+        {
+            try
+            {
+                answerBody = JsonNode.Parse(text);
+            }
+            catch (JsonException)
+            {
+                answerBody = JsonValue.Create(text);
+            }
+        }
+        return new JsonObject
+        {
+            ["status"] = (int)response.StatusCode,
+            ["headers"] = answerHeaders,
+            ["body"] = answerBody,
+        };
+    }
+
+    private static string Text(JsonNode? v) =>
+        v is JsonValue s && s.GetValueKind() == JsonValueKind.String ? s.GetValue<string>() : v?.ToJsonString() ?? "";
+
+    /// <summary><c>{job_id}</c> replaced in every string.</summary>
+    private static JsonNode? WithJobId(JsonNode? node, string jobId) => node switch
+    {
+        JsonObject o => new JsonObject(o.Select(kv => KeyValuePair.Create(kv.Key, WithJobId(kv.Value, jobId)))),
+        JsonArray a => new JsonArray(a.Select(i => WithJobId(i, jobId)).ToArray()),
+        JsonValue v when v.GetValueKind() == JsonValueKind.String => JsonValue.Create(v.GetValue<string>().Replace("{job_id}", jobId)),
+        _ => node?.DeepClone(),
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _client?.Dispose();
+        if (_app != null)
+        {
+            await _app.StopAsync();
+            await _app.DisposeAsync();
+        }
+    }
+}
+
+/// <summary>
+/// Sets an environment variable the core can read: on Unix .NET keeps its own copy of
+/// the environment, so the C library's is set too.
+/// </summary>
+static class Env
+{
+    public static void Set(string name, string value)
+    {
+        Environment.SetEnvironmentVariable(name, value);
+        if (!OperatingSystem.IsWindows()) setenv(name, value, 1);
+    }
+
+    [DllImport("libc")]
+    private static extern int setenv(string name, string value, int overwrite);
 }
 
 /// <summary>Each activity's call count, and every call in order.</summary>

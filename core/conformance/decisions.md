@@ -789,8 +789,9 @@ D5's route rule.
 
 ### Implemented in the core (2026-12-20)
 
-The core implements D24, so Rust has it through its host; .NET will once it
-has signal and webhook routes. The core and Rust pass 042–049. Settled
+The core implements D24, so Rust has it through its host, and .NET through
+the C ABI (2026-12-21: the paused answer, the lookup, the signal and the
+webhook each have a call). The core, Rust and .NET pass 042–049. Settled
 while implementing it:
 
 - **The paused answer carries `output`** (decided 2026-12-20): what the
@@ -822,6 +823,11 @@ while implementing it:
   (`excludes: ["/api/v1/orders/webhook/*"]`).
 - **Two webhook waits with one name** are refused at load unless they are
   the same wait (in two branches, say): the URL names the wait.
+- **A host that isn't Rust** gives the core the caller as `{api_key_ok,
+  auth_claims, roles}`. `api_key_ok` means the request carries the engine
+  key, or the engine has none and the tooling rule lets the caller in.
+  A webhook reaches the core with its headers and its raw body, byte for
+  byte, for `verify` (.NET, 2026-12-21).
 
 ### Settled questions (2026-12-14)
 

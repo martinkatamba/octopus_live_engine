@@ -607,14 +607,34 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             needs the API key when the engine has one (was the tooling
             rule) and a remote caller of a keyless engine gets `401` (was
             `403`).
-          - .NET: its declared routes answer `202` for a paused job as soon
-            as it takes the core with D24 (`octopus_call_route`), but it has
-            no lookup, signal or webhook routes yet: add them to the C ABI
-            (`Engine::call_result`, `call_signal`, `call_webhook`) and the
-            SDK before its release takes this core.
+          - .NET: done below. (It doesn't answer through
+            `octopus_call_route`, so it needed the paused answer in the C ABI
+            too.)
           - Still open: early signals and taken waits are in memory only;
             the core has no persistent suspension store; auth middlewares
             aren't skipped on webhook routes (documented: exclude them).
+    - [x] .NET (prepared 2026-12-21): the C ABI gains
+          `octopus_paused_answer`, `octopus_call_result`,
+          `octopus_call_signal` and `octopus_call_webhook` (the raw body as
+          bytes); the C contract stays version 1, as these are additions.
+          The SDK answers `/execute` and declared routes with the core's
+          paused answer, mounts `result/`, `signal/` and `webhook/` (each
+          after the blueprint's middleware, as its other routes), strips
+          `_signal_paths` from answers, and has
+          `OctopusLiveEngine.SignalAsync` for code. The caller the core
+          sees is the engine key (or, keyless, the tooling rule and
+          `ToolingAuthorizer`), `Items["auth_claims"]` and
+          `Items["roles"]`. The .NET runner now sends `request`s through
+          the SDK's routes on a loopback port and runs `signal` and
+          `advance_clock_s` actions, and `dotnet-core` comes off the
+          pending lists of 042–049.
+          - Breaking, so a major: .NET 7.0.0, on core 0.9.0. A paused
+            request answers `202` (was the route's code with the data so
+            far).
+          - Found on the way, not changed: a `condition` on a wait step
+            doesn't skip the wait. The pipeline suspends before it
+            evaluates the step's condition, so a false condition takes
+            effect only after the signal.
   - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"

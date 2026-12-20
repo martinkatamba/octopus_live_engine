@@ -568,10 +568,10 @@ token. Webhooks prove themselves with `verify`.
 With the in-memory stores, a restart loses every paused job and every kept
 early signal.
 
-Where it works: the core and Rust from Rust 6.0.0 (the core's next
-release). Go waits for a person's signal (the short form) and can't parse
-the long form; Python and Java refuse `await_signal` (from 3.0.0); .NET
-pauses but can't send a signal yet.
+Where it works: the core, Rust from 6.0.0 and .NET from 7.0.0 (both on the
+core's next release). Go waits for a person's signal (the short form) and
+can't parse the long form; Python and Java refuse `await_signal` (from
+3.0.0); .NET before 7.0.0 pauses but can't send a signal.
 
 ### Sagas: compensation and pivot
 
@@ -1302,7 +1302,8 @@ The Python SDK (from `octopus-live-wire` 3.0.0) and Java (from 3.0.0) also
 refuse `await_signal` and `human_step`, wherever the step is: they don't
 wait for signals yet (D24). Before that both dropped the key, so the job
 didn't wait and the steps after the wait ran without the signal. The core,
-Go and Rust wait. .NET pauses the job but has no way to send the signal yet.
+Go, Rust and .NET wait. .NET before 7.0.0 pauses the job but has no way to
+send the signal.
 
 ## Go and Java
 

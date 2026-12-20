@@ -14,8 +14,8 @@ use octopus_core::domain::models::{EngineOptions, ExecutionState, LiveEvent, Mid
 use octopus_core::domain::ports::IActivityExecutor;
 use octopus_core::domain::ports::{IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_middleware, job_list_item, Middleware, RequestMeta, ResponseMeta, RouteRequest,
-    ToolingDecision,
+    build_middleware, job_list_item, paused_answer, Caller, Middleware, RequestMeta, ResponseMeta,
+    RouteAnswer, RouteRequest, ToolingDecision,
 };
 use octopus_core::json::{self, Value, ValueMap};
 use octopus_core::net::IpNet;
@@ -983,20 +983,200 @@ pub unsafe extern "C" fn octopus_call_route(
             raw: req.get("raw").and_then(|v| v.as_bool()).unwrap_or(false),
         };
         let answer = engine.call_route(&declared, request);
-        let headers: ValueMap = answer
-            .headers
-            .into_iter()
-            .map(|(k, v)| (k, Value::String(v)))
-            .collect();
-        write_json(
-            out,
-            &Value::Object(vmap! {
-                "status" => answer.status as i64,
-                "headers" => Value::Object(headers),
-                "body" => answer.body,
-            }),
-        )?;
-        Ok(OCTOPUS_OK)
+        write_answer(out, answer)
+    })
+}
+
+/// Writes a route answer as `{status, headers, body}`.
+unsafe fn write_answer(out: *mut OctopusBuf, answer: RouteAnswer) -> Result<i32, Error> {
+    let headers: ValueMap = answer
+        .headers
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect();
+    write_json(
+        out,
+        &Value::Object(vmap! {
+            "status" => answer.status as i64,
+            "headers" => Value::Object(headers),
+            "body" => answer.body,
+        }),
+    )?;
+    Ok(OCTOPUS_OK)
+}
+
+/// Who calls a lookup or signal route, from `caller_json`:
+/// `{api_key_ok, auth_claims, roles}`, every field optional. `api_key_ok` is
+/// whether the host let the request in on the engine's key: it carries the
+/// key, or the engine has none and the tooling rule lets the caller in.
+unsafe fn caller_arg(caller_json: *const c_char) -> Result<Caller, Error> {
+    let c = object(json_arg(caller_json, "caller_json")?, "caller_json")?;
+    let api_key_ok = c
+        .get("api_key_ok")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Ok(Caller::from_context(
+        api_key_ok,
+        c.get("auth_claims"),
+        c.get("roles"),
+    ))
+}
+
+// --- Waiting for a signal (D24) ---
+
+/// The answer to a request whose job is waiting for a signal (D24): `202`
+/// with `Location` (the lookup URL), `X-Job-ID` and `X-Execution-Status`,
+/// and the body `{job_id, status, waiting_for, expires_at, status_url}`,
+/// with `output` when `output_json` is a non-empty object (what the route
+/// had returned before the wait). Written as `{status, headers, body}`. The
+/// job is read from the engine's store; a job that isn't waiting gets the
+/// same answer, from what its last wait recorded.
+///
+/// # Safety
+/// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+/// strings; `output_json` is null or a NUL-terminated JSON object; `out` is
+/// writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_paused_answer(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    job_id: *const c_char,
+    output_json: *const c_char,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let job_id = text(job_id, "job_id")?;
+        let output = object(json_arg(output_json, "output_json")?, "output_json")?;
+        let engine = e.engine.read().unwrap();
+        let bp = engine
+            .blueprint_repo
+            .get_blueprint(workflow)
+            .map_err(Error::not_found)?;
+        let state = engine
+            .get_execution_state(job_id)
+            .map_err(Error::not_found)?;
+        drop(engine);
+        write_answer(out, paused_answer(&bp, &state, Some(output)))
+    })
+}
+
+/// `GET <prefix>/result/<job_id>` (D24): `202` while the job waits or runs,
+/// then its answer; `404` for an unknown job or another workflow's. Written
+/// as `{status, headers, body}`. The engine API key, the job's starter (the
+/// claims' `sub`) or a role of the wait may look; `caller_json` is as for
+/// [`octopus_call_signal`].
+///
+/// # Safety
+/// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+/// strings; `caller_json` is null or a NUL-terminated JSON object; `out` is
+/// writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_call_result(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    job_id: *const c_char,
+    caller_json: *const c_char,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let job_id = text(job_id, "job_id")?;
+        let caller = caller_arg(caller_json)?;
+        let answer = e
+            .engine
+            .read()
+            .unwrap()
+            .call_result(workflow, job_id, &caller);
+        write_answer(out, answer)
+    })
+}
+
+/// `POST <prefix>/signal/<job_id>` (D24): a person's signal, which resumes
+/// the job inside the call. `name` is the signal's (the request's `?signal=`
+/// or the body's `signal`; null or empty for the wait's own), `data_json`
+/// the request's body. `caller_json` is `{api_key_ok, auth_claims, roles}`:
+/// a wait with `roles` takes the signal from a caller holding one; otherwise
+/// `api_key_ok` is needed. Written as `{status, headers, body}`.
+///
+/// # Safety
+/// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+/// strings; `name`, `data_json` and `caller_json` are null or NUL-terminated
+/// (the JSON ones objects); `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_call_signal(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    job_id: *const c_char,
+    name: *const c_char,
+    data_json: *const c_char,
+    caller_json: *const c_char,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let job_id = text(job_id, "job_id")?;
+        let name = opt_text(name, "name")?.unwrap_or("");
+        let data = object(json_arg(data_json, "data_json")?, "data_json")?;
+        let caller = caller_arg(caller_json)?;
+        let answer = e
+            .engine
+            .read()
+            .unwrap()
+            .call_signal(workflow, job_id, name, data, &caller);
+        write_answer(out, answer)
+    })
+}
+
+/// `POST <prefix>/webhook/<name>[/<job_id>]` (D24): a webhook's signal.
+/// `job_id` is null on the shared URL, where the wait's `correlate` finds
+/// the job. `headers_json` is the request's headers as a JSON object of
+/// strings (names in any case); `body` and `body_len` its raw body, which
+/// the wait's `verify` checks byte for byte. No API key: `verify` decides.
+/// Written as `{status, headers, body}`.
+///
+/// # Safety
+/// `engine` is a live engine; `workflow` and `name` are NUL-terminated
+/// strings; `job_id` and `headers_json` are null or NUL-terminated; `body`
+/// points to `body_len` readable bytes (or is null when `body_len` is 0);
+/// `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_call_webhook(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    name: *const c_char,
+    job_id: *const c_char,
+    headers_json: *const c_char,
+    body: *const u8,
+    body_len: usize,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let name = text(name, "name")?;
+        let job_id = opt_text(job_id, "job_id")?.filter(|j| !j.is_empty());
+        let headers: BTreeMap<String, String> =
+            object(json_arg(headers_json, "headers_json")?, "headers_json")?
+                .into_iter()
+                .map(|(k, v)| (k, v.to_display_string()))
+                .collect();
+        let raw: &[u8] = if body_len == 0 {
+            &[]
+        } else if body.is_null() {
+            return Err(Error::argument("body is null"));
+        } else {
+            std::slice::from_raw_parts(body, body_len)
+        };
+        let answer = e
+            .engine
+            .read()
+            .unwrap()
+            .call_webhook(workflow, name, job_id, &headers, raw);
+        write_answer(out, answer)
     })
 }
 

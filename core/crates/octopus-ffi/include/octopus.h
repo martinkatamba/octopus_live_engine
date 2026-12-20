@@ -335,6 +335,80 @@ int32_t octopus_call_route(const struct OctopusEngine *engine,
                            const char *request_json,
                            struct OctopusBuf *out);
 
+// The answer to a request whose job is waiting for a signal (D24): `202`
+// with `Location` (the lookup URL), `X-Job-ID` and `X-Execution-Status`,
+// and the body `{job_id, status, waiting_for, expires_at, status_url}`,
+// with `output` when `output_json` is a non-empty object (what the route
+// had returned before the wait). Written as `{status, headers, body}`. The
+// job is read from the engine's store; a job that isn't waiting gets the
+// same answer, from what its last wait recorded.
+//
+// # Safety
+// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+// strings; `output_json` is null or a NUL-terminated JSON object; `out` is
+// writable.
+int32_t octopus_paused_answer(const struct OctopusEngine *engine,
+                              const char *workflow,
+                              const char *job_id,
+                              const char *output_json,
+                              struct OctopusBuf *out);
+
+// `GET <prefix>/result/<job_id>` (D24): `202` while the job waits or runs,
+// then its answer; `404` for an unknown job or another workflow's. Written
+// as `{status, headers, body}`. The engine API key, the job's starter (the
+// claims' `sub`) or a role of the wait may look; `caller_json` is as for
+// [`octopus_call_signal`].
+//
+// # Safety
+// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+// strings; `caller_json` is null or a NUL-terminated JSON object; `out` is
+// writable.
+int32_t octopus_call_result(const struct OctopusEngine *engine,
+                            const char *workflow,
+                            const char *job_id,
+                            const char *caller_json,
+                            struct OctopusBuf *out);
+
+// `POST <prefix>/signal/<job_id>` (D24): a person's signal, which resumes
+// the job inside the call. `name` is the signal's (the request's `?signal=`
+// or the body's `signal`; null or empty for the wait's own), `data_json`
+// the request's body. `caller_json` is `{api_key_ok, auth_claims, roles}`:
+// a wait with `roles` takes the signal from a caller holding one; otherwise
+// `api_key_ok` is needed. Written as `{status, headers, body}`.
+//
+// # Safety
+// `engine` is a live engine; `workflow` and `job_id` are NUL-terminated
+// strings; `name`, `data_json` and `caller_json` are null or NUL-terminated
+// (the JSON ones objects); `out` is writable.
+int32_t octopus_call_signal(const struct OctopusEngine *engine,
+                            const char *workflow,
+                            const char *job_id,
+                            const char *name,
+                            const char *data_json,
+                            const char *caller_json,
+                            struct OctopusBuf *out);
+
+// `POST <prefix>/webhook/<name>[/<job_id>]` (D24): a webhook's signal.
+// `job_id` is null on the shared URL, where the wait's `correlate` finds
+// the job. `headers_json` is the request's headers as a JSON object of
+// strings (names in any case); `body` and `body_len` its raw body, which
+// the wait's `verify` checks byte for byte. No API key: `verify` decides.
+// Written as `{status, headers, body}`.
+//
+// # Safety
+// `engine` is a live engine; `workflow` and `name` are NUL-terminated
+// strings; `job_id` and `headers_json` are null or NUL-terminated; `body`
+// points to `body_len` readable bytes (or is null when `body_len` is 0);
+// `out` is writable.
+int32_t octopus_call_webhook(const struct OctopusEngine *engine,
+                             const char *workflow,
+                             const char *name,
+                             const char *job_id,
+                             const char *headers_json,
+                             const uint8_t *body,
+                             size_t body_len,
+                             struct OctopusBuf *out);
+
 // Writes `{decision, detail}`, where `decision` is `allow`, `not_found`,
 // `ask_authorizer`, `require_api_key` or `deny`. `request_json` is
 // `{has_authorizer, client_is_loopback}`.

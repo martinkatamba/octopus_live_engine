@@ -32,6 +32,23 @@ public class OctopusWorkflowException : OctopusCoreException
 }
 
 /// <summary>The native engine handle; frees the engine and the callbacks' handle.</summary>
+/// <summary>An answer the core built for a route: its status, headers and JSON body (null for none).</summary>
+internal sealed record CoreAnswer(int Status, IReadOnlyDictionary<string, string> Headers, string? BodyJson)
+{
+    public static CoreAnswer Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("headers", out var h) && h.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in h.EnumerateObject()) headers[p.Name] = p.Value.ToString();
+        }
+        var body = root.TryGetProperty("body", out var b) && b.ValueKind != JsonValueKind.Null ? b.GetRawText() : null;
+        return new CoreAnswer(root.GetProperty("status").GetInt32(), headers, body);
+    }
+}
+
 internal sealed class EngineHandle : SafeHandle
 {
     public GCHandle Bridge;
@@ -164,6 +181,73 @@ internal sealed unsafe class CoreEngine : IDisposable
         GC.KeepAlive(this);
         Check(status);
         return CoreJson.ParseState(text)!;
+    }
+
+    /// <summary>
+    /// Sends a waiting job a signal and resumes it (D24). A failed resume throws as
+    /// <see cref="Execute"/> does; a job that isn't waiting, or waits for another
+    /// signal, throws an <see cref="OctopusWorkflowException"/>.
+    /// </summary>
+    public ExecutionState Signal(string jobId, string name, Dictionary<string, object>? data, Dictionary<string, object>? by)
+    {
+        var status = NativeMethods.octopus_signal(
+            Ptr, jobId, name, data == null ? null : CoreJson.Write(data), by == null ? null : CoreJson.Write(by), 0, out var buf);
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        var state = string.IsNullOrEmpty(text) ? null : CoreJson.ParseState(text);
+        if (status == NativeMethods.OK) return state!;
+        if (status == NativeMethods.ErrWorkflow)
+        {
+            var err = LastErrorJson();
+            if (state != null && _bridge.TakeFailure(state.JobId) is { } failure) failure.Throw();
+            throw new OctopusWorkflowException(err.Kind, err.Message, state);
+        }
+        throw LastError(status, state);
+    }
+
+    // --- Waiting for a signal (D24): the core's answers ---
+
+    /// <summary>The answer to a request whose job waits for a signal: 202 and where to look; null for an unknown job.</summary>
+    public CoreAnswer? PausedAnswer(string workflow, string jobId, string? outputJson)
+    {
+        var status = NativeMethods.octopus_paused_answer(Ptr, workflow, jobId, outputJson, out var buf);
+        return Answer(status, buf);
+    }
+
+    /// <summary>The lookup: 202 while the job waits or runs, then its answer.</summary>
+    public CoreAnswer Result(string workflow, string jobId, string callerJson)
+    {
+        var status = NativeMethods.octopus_call_result(Ptr, workflow, jobId, callerJson, out var buf);
+        return Answer(status, buf) ?? throw LastError(status);
+    }
+
+    /// <summary>A person's signal, which resumes the job inside the call.</summary>
+    public CoreAnswer SignalRoute(string workflow, string jobId, string? name, string dataJson, string callerJson)
+    {
+        var status = NativeMethods.octopus_call_signal(Ptr, workflow, jobId, name, dataJson, callerJson, out var buf);
+        return Answer(status, buf) ?? throw LastError(status);
+    }
+
+    /// <summary>A webhook's signal; the wait's <c>verify</c> checks <paramref name="body"/> byte for byte.</summary>
+    public CoreAnswer Webhook(string workflow, string name, string? jobId, string headersJson, byte[] body)
+    {
+        int status;
+        OctopusBuf buf;
+        fixed (byte* p = body)
+        {
+            status = NativeMethods.octopus_call_webhook(Ptr, workflow, name, jobId, headersJson, p, (nuint)body.Length, out buf);
+        }
+        return Answer(status, buf) ?? throw LastError(status);
+    }
+
+    // The core's {status, headers, body}; null when it found no such job or workflow.
+    private CoreAnswer? Answer(int status, OctopusBuf buf)
+    {
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        if (status == NativeMethods.ErrNotFound) return null;
+        Check(status);
+        return CoreAnswer.Parse(text);
     }
 
     public ExecutionState? GetState(string jobId)
