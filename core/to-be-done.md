@@ -642,6 +642,26 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           `await_signal` or `human_step` step, as for a settle step (D29).
           `validate` in `models.rs`; case 050, pending for Go, Python and
           Java with the rest of D24. Ships in core 0.9.0 with D24.
+    - [x] Go (prepared 2026-12-21): its own engine, so a port of the
+          core's D24 with the same answers and messages. The long form is
+          read from YAML into `WorkflowStep.SignalWait` (a custom
+          `UnmarshalYAML`, so `AwaitSignal` stays a string) and checked at
+          load, with the wait-condition refusal and two webhook waits with
+          one name; the pipeline keeps early webhook signals and taken
+          waits (`services/signals.go`, `DeliverWebhook`) and sets
+          `_signal_paths`; the gin host answers paused requests with `202`
+          and mounts `result/`, `signal/` and `webhook/`. The Go runner
+          sends `request`s through the router in process, and `go` comes
+          off the pending lists of 042–050. `tests/d24_signal_test.go`
+          covers roles, `allow_self`, the lookup's callers, `_signal_paths`,
+          the webhook routes' other answers and the long form's refusals.
+          - Changes answers, but Go keeps to v1: `go/v1.7.0`. A paused
+            request answers `202` (was the route's code with the data so
+            far); the signal route needs the engine key when there is one
+            (a `ToolingAuthorizer` no longer counts then), and a caller the
+            keyless tooling rule turns away gets `401` (was `403`).
+          - Not changed: Go's visualizer, like the core's, labels a wait
+            by `await_signal`, so a long-form wait is drawn as a plain step.
   - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"
@@ -2572,8 +2592,12 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Publish the D24 release (prepared 2026-12-21). Majors, as D24
-      decided: a paused request answers `202`, and new load refusals.
+- [x] Publish the D24 release (prepared 2026-12-21; published and
+      checked 2026-12-21). Majors, as D24 decided: a paused request answers
+      `202`, and new load refusals.
+      - Published: the crates and Rust 6.0.0 from `bde9a5b` (08:18–08:25
+        UTC); NuGet 7.0.0 from the same commit, pushed 08:59 UTC and served
+        from 09:06.
       - `octopus-live-core` and `octopus-live-ffi` 0.9.0: D24 (the long
         form of `await_signal`, webhook waits, the paused answer, the
         lookup, signal and webhook routes, `Engine::call_*`), and the

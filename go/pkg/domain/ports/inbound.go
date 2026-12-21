@@ -26,6 +26,14 @@ type ISignalUseCase interface {
 	Signal(ctx context.Context, jobID, name string, data, by map[string]interface{}) (*models.ExecutionState, error)
 }
 
+// IWebhookUseCase delivers webhook signals the route has verified (D24):
+// it takes the wait of the job the signal names or correlates to and resumes
+// the job in the background, or keeps the signal for a job that hasn't
+// reached the wait yet. jobID is the job whose wait it took.
+type IWebhookUseCase interface {
+	DeliverWebhook(ctx context.Context, d models.WebhookDelivery) (outcome models.WebhookOutcome, jobID string, err error)
+}
+
 type IVisualizerUseCase interface {
 	CompileX6Diagram(ctx context.Context, workflowName string, jobID *string, route *string, method *string) (map[string]interface{}, error)
 	ListBlueprints(ctx context.Context) ([]models.WorkflowBlueprint, error)

@@ -2,7 +2,10 @@ module octopus-conformance-go
 
 go 1.26.0
 
-require github.com/martinkatamba/octopus_live_engine/go v0.0.0
+require (
+	github.com/gin-gonic/gin v1.10.0
+	github.com/martinkatamba/octopus_live_engine/go v0.0.0
+)
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -15,7 +18,6 @@ require (
 	github.com/facebookgo/clock v0.0.0-20150410010913-600d898af40a // indirect
 	github.com/gabriel-vasile/mimetype v1.4.3 // indirect
 	github.com/gin-contrib/sse v0.1.0 // indirect
-	github.com/gin-gonic/gin v1.10.0 // indirect
 	github.com/go-playground/locales v0.14.1 // indirect
 	github.com/go-playground/universal-translator v0.18.1 // indirect
 	github.com/go-playground/validator/v10 v10.20.0 // indirect

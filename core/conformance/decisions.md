@@ -66,8 +66,8 @@ Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
 Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
 D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
-.NET 7.0.0; Go, Python and Java don't have it yet (042–050 stay pending for
-them).
+.NET 7.0.0, and in Go from its next release (`go/v1.7.0`); Python and Java
+don't have it yet (042–050 stay pending for them).
 
 ## D31: roles for API keys, and keys from an activity
 
@@ -783,9 +783,10 @@ The runner contract has what they need (README, "Signals, time and
 HTTP"): `before` and `then` actions on a run (`signal`, `advance_clock_s`,
 `request`), a run that starts with a `request`, `{job_id}` in requests and
 expectations, the `http_*` expectations, and `api_key` and `env` on a
-case. The core, Rust and Go runners do `signal` and `advance_clock_s`. The
-core and Rust runners do `request` (since the core implemented D24,
-2026-12-20); the others record it as unsupported.
+case. The core, Rust, Go and .NET runners do `signal`, `advance_clock_s`
+and `request` (the core and Rust since the core implemented D24,
+2026-12-20; .NET and Go since each implemented it, 2026-12-21); the Python
+and Java runners record a `request` as unsupported.
 
 Not in the contract yet: a verified caller a runner can present, for a
 wait's `roles` and `allow_self` (each SDK's own tests cover them), and
@@ -839,6 +840,24 @@ while implementing it:
   anything else on the step and resumes at the next one, so they would
   never be checked; before, they were ignored without a word. To wait only
   sometimes, put the wait in a branch, as for a settle step (D29). Case 050.
+
+### Implemented in Go (2026-12-21)
+
+Go has an engine of its own, so it implements D24 as the core does, with
+the same answers and messages, and passes 042–050:
+
+- the long form is read from YAML into `WorkflowStep.SignalWait`, and
+  checked at load as the core checks it;
+- the pipeline keeps early webhook signals and the waits already taken, in
+  memory, and takes a wait under the same lock a job takes to reach it;
+- the gin host answers `/execute` and declared routes with the paused
+  answer, and mounts `result/`, `signal/` and `webhook/`; the caller is the
+  engine API key (or, keyless, the tooling rule and `ToolingAuthorizer`),
+  `auth_claims` and `roles` from the request's context;
+- its runner sends `request`s through the SDK's router, in process.
+
+Go keeps to v1, so it ships in a minor release, `go/v1.7.0`, though it
+changes answers as the other SDKs' majors do.
 
 ### Settled questions (2026-12-14)
 

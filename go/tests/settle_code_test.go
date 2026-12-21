@@ -190,15 +190,16 @@ func TestAFailedJobIsListedWithTheCodeItWasAnsweredWith(t *testing.T) {
 	}
 }
 
-// A job that waited for a signal keeps the code its request got.
+// A job that waited for a signal keeps the code its request got: 202, the
+// paused answer (D24).
 func TestAJobThatWaitedForASignalKeepsItsCode(t *testing.T) {
 	engine, router := ordersRouter(t)
 	w := do(router, "POST", "/api/v1/orders/wait", `{}`, "127.0.0.1:50000", nil)
-	if w.Code != 201 {
+	if w.Code != 202 {
 		t.Fatalf("wait: %d %s", w.Code, w.Body.String())
 	}
 	jobID := w.Header().Get("X-Job-ID")
-	if item := listed(t, router, jobID); item["status_code"] != 201.0 || item["status"] != "AWAITING_SIGNAL" {
+	if item := listed(t, router, jobID); item["status_code"] != 202.0 || item["status"] != "AWAITING_SIGNAL" {
 		t.Fatalf("waiting item: %v", item)
 	}
 	if _, err := engine.Signal(context.Background(), jobID, "approve", nil, nil); err != nil {
@@ -208,7 +209,7 @@ func TestAJobThatWaitedForASignalKeepsItsCode(t *testing.T) {
 		st, err := engine.GetExecutionState(context.Background(), jobID)
 		return err == nil && st.Status == models.StatusCompleted
 	})
-	if item := listed(t, router, jobID); item["status_code"] != 201.0 {
+	if item := listed(t, router, jobID); item["status_code"] != 202.0 {
 		t.Fatalf("resumed item: %v", item)
 	}
 }

@@ -571,9 +571,10 @@ With the in-memory stores, a restart loses every paused job and every kept
 early signal.
 
 Where it works: the core from 0.9.0, Rust from 6.0.0 and .NET from 7.0.0 (both
-on core 0.9.0). Go waits for a person's signal (the short form) and
-can't parse the long form; Python and Java refuse `await_signal` (from
-3.0.0); .NET before 7.0.0 pauses but can't send a signal.
+on core 0.9.0), and Go from `go/v1.7.0` (not released yet). Go up to
+`go/v1.6.0` waits for a person's signal (the short form) and can't parse the
+long form; Python and Java refuse `await_signal` (from 3.0.0); .NET before
+7.0.0 pauses but can't send a signal.
 
 ### Sagas: compensation and pivot
 
@@ -1337,6 +1338,11 @@ with these differences:
   (D31), as the other SDKs do from their D31 releases. Go keeps to v1, so
   this comes in a minor release: up to `go/v1.5.0` it read `X-User-Roles`
   whenever there were no verified claims.
+- Waiting for a signal (D24) is as this page says from `go/v1.7.0`, also in
+  a minor release: up to `go/v1.6.0` a paused request answered the route's
+  code with the data so far, the long form of `await_signal` failed to
+  parse, there were no webhook or lookup routes, and the signal route went
+  by the tooling rule.
 
 **Java** passes the conformance suite from 4.0.0 (2.3.0 failed 8 cases and
 2.2.0 failed 11), but reads fewer keys. It ignores:

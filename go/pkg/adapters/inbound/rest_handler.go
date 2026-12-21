@@ -61,15 +61,18 @@ func RegisterLiveRoutesWithConfig(
 
 	// checkAuth requires the engine API key, if one is configured. Keys are
 	// only read from the X-API-Key header unless AllowAPIKeyInQuery is set.
-	checkAuth := func(c *gin.Context) bool {
-		if apiKey == "" {
-			return true
-		}
+	keyMatches := func(c *gin.Context) bool {
 		reqKey := c.GetHeader("X-API-Key")
 		if reqKey == "" && opts.AllowAPIKeyInQuery {
 			reqKey = c.Query("api_key")
 		}
-		if subtle.ConstantTimeCompare([]byte(reqKey), []byte(apiKey)) != 1 {
+		return subtle.ConstantTimeCompare([]byte(reqKey), []byte(apiKey)) == 1
+	}
+	checkAuth := func(c *gin.Context) bool {
+		if apiKey == "" {
+			return true
+		}
+		if !keyMatches(c) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized API Key"})
 			return false
 		}
@@ -108,6 +111,34 @@ func RegisterLiveRoutesWithConfig(
 			}
 		}
 		c.Next()
+	}
+
+	// callerOf is who calls a lookup or signal route (D24). The engine API
+	// key counts when the engine has one; without one, the request counts as
+	// the tooling routes would let it in (from this machine, or the
+	// ToolingAuthorizer), as the signal route did before D24.
+	callerOf := func(c *gin.Context) signalCaller {
+		trusted := false
+		switch {
+		case apiKey != "":
+			trusted = keyMatches(c)
+		case opts.Tooling == models.ToolingDisabled:
+		case cfg.ToolingAuthorizer != nil:
+			trusted = cfg.ToolingAuthorizer(c)
+		case opts.Tooling == models.ToolingOpen:
+			trusted = true
+		case opts.Tooling == models.ToolingAPIKey:
+		default:
+			ip := net.ParseIP(c.ClientIP())
+			trusted = ip != nil && ip.IsLoopback()
+		}
+		return newSignalCaller(c, trusted)
+	}
+	unauthorized := func(c *gin.Context) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized API Key"})
+	}
+	errorAnswer := func(c *gin.Context, status int, errType, detail string) {
+		c.JSON(status, gin.H{"error": errType, "detail": detail})
 	}
 
 	extractOrCreateJobID := func(c *gin.Context, payload map[string]interface{}) string {
@@ -208,12 +239,13 @@ func RegisterLiveRoutesWithConfig(
 		c.JSON(code, gin.H{"error": errType, "detail": msg, "status_code": code, "job_id": jobID, "status": status})
 	}
 
-	// publicData is what /execute returns: masked, without injected values.
+	// publicData is what /execute returns: masked, without injected values
+	// or the job's own webhook URLs (D24).
 	publicData := func(bp models.WorkflowBlueprint, data map[string]interface{}) map[string]interface{} {
 		fields, maskValue := bp.AllMaskFields()
 		out := services.MaskPayload(data, fields, maskValue)
 		for k := range out {
-			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" {
+			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" || k == services.SignalPaths {
 				delete(out, k)
 			}
 		}
@@ -650,6 +682,16 @@ func RegisterLiveRoutesWithConfig(
 					return
 				}
 
+				// A job waiting for a signal answers 202 (D24).
+				if state.Status == models.StatusAwaitingSignal {
+					var output map[string]interface{}
+					if state.OutputData != nil {
+						output = publicData(bpObj, state.OutputData)
+					}
+					writePaused(c, &bpObj, state, output)
+					return
+				}
+
 				if c.Query("raw") == "true" || c.Query("raw") == "1" {
 					c.JSON(http.StatusOK, gin.H{
 						"job_id":        state.JobID,
@@ -665,11 +707,14 @@ func RegisterLiveRoutesWithConfig(
 			}
 		}(wfName, blueprintObj))
 
-		// Signal: resume a workflow paused at an await_signal step. It changes
-		// a running workflow, so it is guarded like the tooling (the visualizer
-		// approval UI uses it). Body = signal data (untrusted, under
-		// signal.data); identity comes from trusted injections/claims only.
-		router.POST(fmt.Sprintf("%s/signal/:job_id", prefix), tooling, func(c *gin.Context) {
+		// D24: a person's signal. The job resumes inside the request, which
+		// answers 200 with {job_id, status, output}. A wait with roles takes
+		// the signal only from a caller holding one of them; otherwise the
+		// engine API key is needed. Whoever started the job can't send it
+		// (403) unless the wait has allow_self. 409 for a wrong name, 404
+		// when no wait is open. Body = signal data (untrusted, under
+		// signal.data); signal.by is the caller's verified claims.
+		router.POST(fmt.Sprintf("%s/signal/:job_id", prefix), func(c *gin.Context) {
 			signaller, ok := workflowUseCase.(ports.ISignalUseCase)
 			if !ok {
 				c.JSON(http.StatusNotImplemented, gin.H{"error": "SignalsNotSupported"})
@@ -683,26 +728,203 @@ func RegisterLiveRoutesWithConfig(
 			if n, ok := body["signal"].(string); ok && name == "" {
 				name = n
 			}
-			var by map[string]interface{}
-			if claims, ok := c.Get("auth_claims"); ok {
-				by, _ = claims.(map[string]interface{})
+			who := callerOf(c)
+			if c.IsAborted() {
+				return
 			}
-			state, err := signaller.Signal(c.Request.Context(), c.Param("job_id"), name, body, by)
+			jobID := c.Param("job_id")
+			var wait *models.SignalWait
+			state, err := workflowUseCase.GetExecutionState(c.Request.Context(), jobID)
+			if err != nil || state == nil || state.WorkflowName != blueprintObj.WorkflowName {
+				state = nil
+			} else {
+				wait = currentWait(&blueprintObj, state)
+			}
+			if wait != nil && len(wait.Roles) > 0 {
+				if !who.holdsAny(wait.Roles) {
+					errorAnswer(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The signal %q needs one of the roles %s.", wait.Name, strings.Join(wait.Roles, ", ")))
+					return
+				}
+			} else if !who.apiKeyOK {
+				unauthorized(c)
+				return
+			}
+			if wait != nil && !wait.AllowSelf && who.sub() != "" && who.sub() == startedBy(state) {
+				errorAnswer(c, http.StatusForbidden, "Forbidden", "Whoever started the job can't send its signal (allow_self: true allows it).")
+				return
+			}
+			by := who.claims
+			if by == nil {
+				by = map[string]interface{}{}
+			}
+			resumed, err := signaller.Signal(c.Request.Context(), jobID, name, body, by)
 			switch {
 			case errors.Is(err, services.ErrNoSuspension):
-				c.JSON(http.StatusNotFound, gin.H{"error": "NoSuspension", "detail": err.Error()})
+				errorAnswer(c, http.StatusNotFound, "NoSuspension", err.Error())
 				return
 			case errors.Is(err, services.ErrSignalMismatch):
-				c.JSON(http.StatusConflict, gin.H{"error": "SignalMismatch", "detail": err.Error()})
+				errorAnswer(c, http.StatusConflict, "SignalMismatch", err.Error())
 				return
-			case err != nil || (state != nil && (state.Status == models.StatusFailed || state.Status == models.StatusRolledBack)):
-				fail(c, state, err)
+			case err != nil || (resumed != nil && (resumed.Status == models.StatusFailed || resumed.Status == models.StatusRolledBack)):
+				fail(c, resumed, err)
+				return
+			}
+			c.Header("X-Job-ID", resumed.JobID)
+			c.Header("X-Execution-Status", string(resumed.Status))
+			output := map[string]interface{}{}
+			if resumed.OutputData != nil {
+				output = publicData(blueprintObj, resumed.OutputData)
+			}
+			c.JSON(http.StatusOK, gin.H{"job_id": resumed.JobID, "status": resumed.Status, "output": output})
+		})
+
+		// D24: where a job is looked up. 202 with the paused body while the
+		// job waits (or runs), 200 with what the request that started it
+		// would have answered once it completed, the failure once it failed,
+		// and 404 for a job this workflow doesn't have. Masked fields stay
+		// masked. Who may look: whoever started the job (by its verified
+		// sub), a caller with the wait's roles, or the engine API key.
+		router.GET(fmt.Sprintf("%s/result/:job_id", prefix), func(c *gin.Context) {
+			who := callerOf(c)
+			if c.IsAborted() {
+				return
+			}
+			if !who.apiKeyOK && who.claims == nil {
+				unauthorized(c)
+				return
+			}
+			jobID := c.Param("job_id")
+			state, err := workflowUseCase.GetExecutionState(c.Request.Context(), jobID)
+			if err != nil || state == nil || state.WorkflowName != blueprintObj.WorkflowName {
+				errorAnswer(c, http.StatusNotFound, "NotFound", fmt.Sprintf("Job '%s' not found", jobID))
+				return
+			}
+			wait := currentWait(&blueprintObj, state)
+			allowed := who.apiKeyOK || (who.sub() != "" && who.sub() == startedBy(state)) ||
+				(wait != nil && len(wait.Roles) > 0 && who.holdsAny(wait.Roles))
+			if !allowed {
+				errorAnswer(c, http.StatusForbidden, "Forbidden", "Only whoever started the job, a caller with the wait's roles, or the engine API key can look it up.")
 				return
 			}
 			c.Header("X-Job-ID", state.JobID)
 			c.Header("X-Execution-Status", string(state.Status))
-			c.JSON(http.StatusOK, gin.H{"job_id": state.JobID, "status": state.Status, "output": publicData(blueprintObj, state.OutputData)})
+			switch state.Status {
+			case models.StatusAwaitingSignal:
+				var output map[string]interface{}
+				if state.OutputData != nil {
+					output = publicData(blueprintObj, state.OutputData)
+				}
+				writePaused(c, &blueprintObj, state, output)
+			case models.StatusFailed, models.StatusRolledBack:
+				fail(c, state, nil)
+			case models.StatusCompleted, models.StatusCancelled:
+				// /execute answers with the data; a declared route (or
+				// /initiate's job) with its output when it has one.
+				out := publicData(blueprintObj, state.Data)
+				if state.Route != "" && len(state.OutputData) > 0 {
+					out = publicData(blueprintObj, state.OutputData)
+				}
+				c.JSON(http.StatusOK, out)
+			default:
+				url := statusURL(&blueprintObj, state.JobID)
+				c.Header("Location", url)
+				c.JSON(http.StatusAccepted, gin.H{
+					"job_id": state.JobID, "status": state.Status,
+					"waiting_for": nil, "expires_at": nil, "status_url": url,
+				})
+			}
 		})
+
+		// D24: a webhook's signal, on the shared URL (which finds the job by
+		// correlate) or the job's own. No API key: the wait's verify checks
+		// the raw body. In order: the body is verified (401, nothing kept);
+		// an event not in events answers 200 {"ignored": true}; the job's
+		// wait is taken and the job resumes in the background (202
+		// {"job_id", "status": "accepted"}); a second delivery answers 200
+		// {"status": "already_received"}; a signal for a wait not reached yet
+		// is kept (202).
+		webhook := func(c *gin.Context) {
+			name, jobID := c.Param("name"), c.Param("job_id")
+			step := blueprintObj.WebhookStep(name)
+			if step == nil {
+				errorAnswer(c, http.StatusNotFound, "NotFound", fmt.Sprintf("No webhook wait is named %q.", name))
+				return
+			}
+			wait := step.Wait()
+			if wait.Verify == nil {
+				errorAnswer(c, http.StatusNotFound, "NotFound", "The wait has no verify.")
+				return
+			}
+			raw, err := io.ReadAll(c.Request.Body)
+			if err != nil {
+				errorAnswer(c, http.StatusBadRequest, "MalformedJsonException", "The webhook's body couldn't be read.")
+				return
+			}
+			if !webhookVerified(wait.Verify, c, raw) {
+				errorAnswer(c, http.StatusUnauthorized, "Unauthorized", "The webhook's signature or key is wrong.")
+				return
+			}
+			body := map[string]interface{}{}
+			if strings.TrimSpace(string(raw)) != "" {
+				var parsed interface{}
+				err := json.Unmarshal(raw, &parsed)
+				m, ok := parsed.(map[string]interface{})
+				if err != nil || !ok {
+					errorAnswer(c, http.StatusBadRequest, "MalformedJsonException", "A webhook's body must be a JSON object.")
+					return
+				}
+				body = m
+			}
+			event := wait.Name
+			if wait.EventField != "" {
+				v, _ := atPath(body, wait.EventField)
+				event, _ = v.(string)
+			}
+			accepted := false
+			for _, e := range wait.AcceptedEvents() {
+				accepted = accepted || e == event
+			}
+			if !accepted {
+				c.JSON(http.StatusOK, gin.H{"ignored": true})
+				return
+			}
+			correlation := ""
+			if jobID == "" {
+				if wait.Correlate == nil {
+					errorAnswer(c, http.StatusNotFound, "NotFound", fmt.Sprintf("The wait %q has no correlate, so only each job's own URL (%s/webhook/%s/<job_id>) works.", name, blueprintObj.APIPrefix(), name))
+					return
+				}
+				v, _ := atPath(body, wait.Correlate.Body)
+				if correlation = services.CorrelationText(v); correlation == "" {
+					errorAnswer(c, http.StatusBadRequest, "CorrelationMissing", fmt.Sprintf("The body has no value at %q to find the job by.", wait.Correlate.Body))
+					return
+				}
+			}
+			deliverer, ok := workflowUseCase.(ports.IWebhookUseCase)
+			if !ok {
+				c.JSON(http.StatusNotImplemented, gin.H{"error": "SignalsNotSupported"})
+				return
+			}
+			outcome, acceptedID, err := deliverer.DeliverWebhook(c.Request.Context(), models.WebhookDelivery{
+				WorkflowName: blueprintObj.WorkflowName, StepID: step.ID, Wait: *wait,
+				TimeoutSeconds: step.TimeoutSeconds, JobID: jobID, Correlation: correlation,
+				Event: event, Data: body,
+			})
+			switch {
+			case err != nil:
+				errorAnswer(c, http.StatusNotFound, "NotFound", err.Error())
+			case outcome == models.WebhookAlreadyReceived:
+				c.JSON(http.StatusOK, gin.H{"status": "already_received"})
+			case outcome == models.WebhookKept && jobID == "":
+				c.JSON(http.StatusAccepted, gin.H{"status": "accepted"})
+			case outcome == models.WebhookAccepted:
+				c.JSON(http.StatusAccepted, gin.H{"job_id": acceptedID, "status": "accepted"})
+			default: // kept for the job its own URL names
+				c.JSON(http.StatusAccepted, gin.H{"job_id": jobID, "status": "accepted"})
+			}
+		}
+		router.POST(fmt.Sprintf("%s/webhook/:name", prefix), webhook)
+		router.POST(fmt.Sprintf("%s/webhook/:name/:job_id", prefix), webhook)
 
 		// Initiate Async (Standard RPC)
 		router.POST(fmt.Sprintf("%s/initiate", prefix), func(wName string) gin.HandlerFunc {
@@ -929,6 +1151,13 @@ func RegisterLiveRoutesWithConfig(
 
 					if err != nil || (state != nil && (state.Status == models.StatusFailed || state.Status == models.StatusRolledBack)) {
 						fail(c, state, err)
+						return
+					}
+
+					// A job waiting for a signal answers 202, with the real
+					// output so far (D24, D5).
+					if state.Status == models.StatusAwaitingSignal {
+						writePaused(c, &blueprintObj, state, state.RouteOutput)
 						return
 					}
 
