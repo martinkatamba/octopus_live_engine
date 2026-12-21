@@ -1,0 +1,29 @@
+{
+  "description": "A condition (or `conditions`, `then_steps`, `else_steps`, `branching_step`) on an `await_signal` step is refused when the blueprint loads: the job pauses before any condition is checked and resumes at the next step, so it would never be checked. To wait only sometimes, the wait goes in a branch. (D24, decided 2026-12-21.)",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "go",
+      "python",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_with_condition",
+  "activities": {
+    "PayExpense": [
+      {
+        "return": {}
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "amount": 50
+      },
+      "expect": {
+        "load_fails": true
+      }
+    }
+  ]
+}

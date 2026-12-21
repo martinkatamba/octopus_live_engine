@@ -262,7 +262,7 @@ steps:
 
 A step can combine several keys. The engine checks them in this order:
 
-1. [`await_signal`](#waiting-for-a-signal): pause the job. Nothing else on the step runs.
+1. [`await_signal`](#waiting-for-a-signal): pause the job. Nothing else on the step runs, and the job resumes at the next step.
 2. [`delay_seconds`](#timeouts-delays-and-retries): wait.
 3. [`settle` / `terminate`](#ending-early-and-jumping): end the job, successfully.
 4. [`compensate` / `rollback`](#sagas-compensation-and-pivot): end the job and undo the completed steps.
@@ -277,6 +277,8 @@ the activity, and so does one with `compensate: true`: it rolls back every
 time. A `settle` step with a condition or branches is refused when the
 blueprint loads, since it would settle before they were checked; put the
 settle step in a branch instead (see [Ending early](#ending-early-and-jumping)).
+The same goes for an `await_signal` step: a condition or branches on it are
+refused, so to wait only sometimes, put the wait in a branch.
 To undo the earlier steps only when an activity fails, leave
 `compensate` off; a failed step already starts the compensations.
 
@@ -1269,6 +1271,7 @@ ignored:
 | `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
+| `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on an `await_signal` or `human_step` step (D24, from the core's next release; before, they were ignored) | The wait inside a branch: `then_steps: [{id: approve, await_signal: manager_approval}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
 | An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
 | For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `\|`, an empty role, a role holding `:`, a name given twice, or one key under two names (the message never shows a key) | `name=key` or `name=key:role1\|role2` pairs, separated by commas: a name and its own key for each caller. |
