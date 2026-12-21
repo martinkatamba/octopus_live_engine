@@ -66,8 +66,8 @@ Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
 Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
 D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
-.NET 7.0.0, and in Go from its next release (`go/v1.7.0`); Python and Java
-don't have it yet (042–050 stay pending for them).
+.NET 7.0.0, and in Go from `go/v1.7.0`; Python and Java don't have it yet
+(042–050 stay pending for them).
 
 ## D31: roles for API keys, and keys from an activity
 
@@ -856,8 +856,9 @@ the same answers and messages, and passes 042–050:
   `auth_claims` and `roles` from the request's context;
 - its runner sends `request`s through the SDK's router, in process.
 
-Go keeps to v1, so it ships in a minor release, `go/v1.7.0`, though it
-changes answers as the other SDKs' majors do.
+Go keeps to v1, so it shipped in a minor release, `go/v1.7.0` (tagged
+2026-12-21 on `cdcf05c`), though it changes answers as the other SDKs'
+majors do.
 
 ### Settled questions (2026-12-14)
 

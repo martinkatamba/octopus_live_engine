@@ -17,8 +17,8 @@ Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/oc
 
 ### Upgrading to v1.7.0
 
-Not released yet. v1.7.0 implements decision D24, waiting for a signal (see
-the blueprint reference's
+v1.7.0 implements decision D24, waiting for a signal (see the blueprint
+reference's
 [Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
 Go keeps to v1, so it comes in a minor release. What can break:
 

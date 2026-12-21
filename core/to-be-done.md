@@ -642,7 +642,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           `await_signal` or `human_step` step, as for a settle step (D29).
           `validate` in `models.rs`; case 050, pending for Go, Python and
           Java with the rest of D24. Ships in core 0.9.0 with D24.
-    - [x] Go (prepared 2026-12-21): its own engine, so a port of the
+    - [x] Go (prepared 2026-12-21, #167; released as `go/v1.7.0` the same
+          day, tagged on `cdcf05c`): its own engine, so a port of the
           core's D24 with the same answers and messages. The long form is
           read from YAML into `WorkflowStep.SignalWait` (a custom
           `UnmarshalYAML`, so `AwaitSignal` stays a string) and checked at
