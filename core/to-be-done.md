@@ -2736,3 +2736,65 @@ through the Python SDK.
         - Ships in each SDK's next minor.
       - Not now: an export the server renders (a route returning PNG, for
         CI or docs). It needs a headless browser in every SDK.
+- [ ] Decide D32, job IDs and repeats (proposed 2026-12-21; see
+      [D32 in detail](conformance/decisions.md#d32-job-ids-and-repeats)).
+      Found by the tutorial (its issues 13 and 19, below) and reproduced on
+      Python 8.0.0: `X-Request-ID` and `X-Correlation-ID` become job IDs,
+      so unrelated requests sharing a trace get the first one's answer and
+      their work is skipped; a repeat isn't checked against its caller or
+      body; and after a restart the same ID runs again and overwrites the
+      stored job. Proposed: IDs only from `X-Job-ID` and the body, a repeat
+      replays only for the same caller and request (`409` for another
+      caller, `422` for a changed request), and repeats looked up in the
+      store. Five open questions.
+- [ ] Fix what the tutorial found (31 issues, found with
+      `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0; triaged
+      2026-12-21 against `main`, so all are still in Python 8.0.0). The
+      list is `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, in
+      the tutorials folder next to this repo (not in it), with the lesson
+      and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
+      there has nine earlier ones that overlap. Go and Java weren't checked.
+      Numbers are the tutorial's.
+      - **Security first:** 13 and 19 (D32 above); 14, token claims copied
+        into the data under bare names (`sub`, `roles`) that a body can
+        also set (Python); 27, a middleware's `exceptions` activity gets
+        every request header, `Authorization` and `X-API-Key` included
+        (the core, likely); 25, with any middleware an `output_model`
+        failure is answered with every validation error, the data
+        included (Python); 21, an unmapped error's code guessed from words
+        in its message where the core answers 500 (Python).
+      - **The core (so Rust, .NET and Python on the core), found in the
+        code:** 1, `exceptions[].headers` and `global_handler.headers`
+        parsed but never sent; 4, the global handler's activity gets
+        `error_type: "*"`; 6, an unknown operator loads and is false (D3
+        already decided to refuse it at load; not yet done); 7, a `jump_to`
+        to a missing step loads and is ignored; 23, a loop step's failure
+        skips its `exceptions` and the global handler, and its wrapped
+        message reaches the client; 29, the visualizer's rate-limit label
+        says "60 req/min" whatever the limit (also in Python's own
+        engine's page); 11, `compensate: true` always answers 500 (a
+        `status_code` on it, as D29 gave `settle`, needs a decision).
+      - **The core, likely (not traced yet):** 9, a timed-out attempt
+        runs on; 12, a failed compensation leaves the job `ROLLED_BACK`;
+        16, a field masked on one step shows in the live stream after it;
+        17, a step's own `mask_value` is ignored; 24, a loop step's
+        `compensation` never runs; 26, the engine's own auth refusals get
+        an `X-Job-ID` but aren't in `/api/jobs`.
+      - **The Python SDK only:** 2, error bodies are `{"detail"}` where
+        the core answers `{error, detail, status_code, job_id, status}`;
+        3, an unregistered `input_model`/`output_model` checks nothing;
+        10, attempts aren't in `/timeline`; 15, `get_fastapi_app(api_key=...)`
+        guards the routes too, not only the tooling; 18, a misspelled
+        `tooling` is read as `local`; 22, a response failing
+        `output_model` answers 500 but the job records 200; 28, a hook
+        listed before `ResponseAuditMiddleware` swallows it; 31, with a
+        bearer and an API key middleware, OpenAPI lists only the bearer.
+      - **Docs:** 5, the handler activity's input; 8, what stops a retry
+        (a 4xx `status_code` on the exception); 30, reading the job store
+        with Python's `sqlite3` in the engine's process can crash it; and
+        15's README sentence, unless the code changes.
+      - **Unclear:** 20, a store set in code loses to the blueprint's,
+        though the reference says the code's wins.
+      - Order: D32 first, then the rest of the security group, then the
+        wrong answers (1, 2, 11, 22, 23), then typos that load (3, 6, 7,
+        18: load refusals, so majors), then the docs.
