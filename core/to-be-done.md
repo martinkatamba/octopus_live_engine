@@ -2736,17 +2736,39 @@ through the Python SDK.
         - Ships in each SDK's next minor.
       - Not now: an export the server renders (a route returning PNG, for
         CI or docs). It needs a headless browser in every SDK.
-- [ ] Decide D32, job IDs and repeats (proposed 2026-12-21; see
+- [x] Decide D32, job IDs and repeats (decided 2026-12-22, with the
+      proposed answers; see
       [D32 in detail](conformance/decisions.md#d32-job-ids-and-repeats)).
       Found by the tutorial (its issues 13 and 19, below) and reproduced on
       Python 8.0.0: `X-Request-ID` and `X-Correlation-ID` become job IDs,
       so unrelated requests sharing a trace get the first one's answer and
       their work is skipped; a repeat isn't checked against its caller or
       body; and after a restart the same ID runs again and overwrites the
-      stored job. Proposed: IDs only from `X-Job-ID` and the body, a repeat
-      replays only for the same caller and request (`409` for another
-      caller, `422` for a changed request), and repeats looked up in the
-      store. Five open questions.
+      stored job. Done when "Implement D32" below is.
+- [ ] Implement D32, in this order:
+  - [ ] The core: job IDs from `X-Job-ID` and the body's `job_id` only
+        (`choose_job_id` and the security audit's dispatch); the caller
+        (D30's `auth`, `client_id`, `user_id`) and the payload's SHA-256
+        (canonical JSON, before injections) kept with the job, in a hidden
+        data key that answers and the visualizer leave out; the replay
+        cache, then the store, checked before a run; `422 JobIdReused`,
+        `409 JobIdInUse` and `409 JobInProgress`; a waiting job's paused
+        `202` again; failed and rolled-back jobs replayed too (answer 3);
+        a stored job never overwritten. The same from code (`execute` /
+        `initiate` with a `job_id`), with no caller.
+  - [ ] .NET, Rust and Python on the core: their hosts' ID choice
+        (`ExtractOrCreateJobId`, `job_id_candidates`, the Python router)
+        and the caller passed through.
+  - [ ] Go, the Python engine and Java, each in its own pipeline manager;
+        Java's cache scoped by workflow, method and route; Java's
+        `CorrelationIdMiddleware` ID no longer a job ID.
+  - [ ] Cases where the runner can send headers and a caller: a tracing
+        header that isn't the job ID, a changed body (`422`), another
+        caller (`409`), a repeat after a restart. 021 stays.
+  - [ ] The public docs, `blueprint-reference.md` and the README's job ID
+        line, with the releases. A major in each SDK (Go stays v1): each
+        "Upgrading to" says tracing headers and `?job_id=` no longer pick
+        the job, and a repeat can now be refused.
 - [ ] Fix what the tutorial found (31 issues, found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0; triaged
       2026-12-21 against `main`, so all are still in Python 8.0.0). The
