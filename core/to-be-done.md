@@ -631,10 +631,16 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
           - Breaking, so a major: .NET 7.0.0, on core 0.9.0. A paused
             request answers `202` (was the route's code with the data so
             far).
-          - Found on the way, not changed: a `condition` on a wait step
-            doesn't skip the wait. The pipeline suspends before it
-            evaluates the step's condition, so a false condition takes
-            effect only after the signal.
+          - Found on the way: a `condition` on a wait step was ignored.
+            The job pauses before anything else on the step (as the step
+            order documents) and resumes at the next step, so the
+            condition was never checked. Now refused at load, below.
+    - [x] A condition on a wait step is refused at load (decided
+          2026-12-21, prepared the same day): `condition`, `conditions`,
+          `then_steps`, `else_steps` or `branching_step` on an
+          `await_signal` or `human_step` step, as for a settle step (D29).
+          `validate` in `models.rs`; case 050, pending for Go, Python and
+          Java with the rest of D24. Ships in core 0.9.0 with D24.
   - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"

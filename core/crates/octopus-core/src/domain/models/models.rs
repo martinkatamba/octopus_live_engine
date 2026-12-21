@@ -1005,11 +1005,44 @@ impl WorkflowBlueprint {
                         wf_name, st.id
                     ));
                 }
+                // D24: a wait pauses the job before anything else on the
+                // step, and the job resumes at the next step, so a
+                // condition or branches on it would never be checked.
+                let keys = branch_keys(st);
+                if !st.signal_name().is_empty() && !keys.is_empty() {
+                    return Err(format!(
+                        "blueprint {:?} step {:?}: an await_signal step can't have {}; the job pauses before any condition is checked and resumes at the next step. To wait only sometimes, put the wait in a branch: then_steps: [{{id: approve, await_signal: manager_approval}}]",
+                        wf_name,
+                        st.id,
+                        keys.join(", ")
+                    ));
+                }
                 check_settle(wf_name, st)?;
                 check(wf_name, &st.get_then_steps())?;
                 check(wf_name, &st.get_else_steps())?;
             }
             Ok(())
+        }
+
+        // The keys that make a step decide a branch.
+        fn branch_keys(st: &WorkflowStep) -> Vec<&'static str> {
+            let mut keys = Vec::new();
+            if st.condition.is_some() {
+                keys.push("condition");
+            }
+            if st.conditions.is_some() {
+                keys.push("conditions");
+            }
+            if !st.branching_step.is_empty() {
+                keys.push("branching_step");
+            }
+            if !st.get_then_steps().is_empty() {
+                keys.push("then_steps");
+            }
+            if !st.get_else_steps().is_empty() {
+                keys.push("else_steps");
+            }
+            keys
         }
 
         // D29: a settle step's code, and a settle step that would ignore its
@@ -1031,22 +1064,7 @@ impl WorkflowBlueprint {
                 }
             }
             if settles {
-                let mut keys = Vec::new();
-                if st.condition.is_some() {
-                    keys.push("condition");
-                }
-                if st.conditions.is_some() {
-                    keys.push("conditions");
-                }
-                if !st.branching_step.is_empty() {
-                    keys.push("branching_step");
-                }
-                if !st.get_then_steps().is_empty() {
-                    keys.push("then_steps");
-                }
-                if !st.get_else_steps().is_empty() {
-                    keys.push("else_steps");
-                }
+                let keys = branch_keys(st);
                 if !keys.is_empty() {
                     return Err(format!(
                         "blueprint {:?} step {:?}: a settle or terminate step can't have {}; it settles before any condition is checked. To settle only sometimes, put the settle step in a branch: then_steps: [{{id: stop, settle: true}}]",

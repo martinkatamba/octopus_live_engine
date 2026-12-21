@@ -1,0 +1,9 @@
+workflow_name: conf_signal_with_condition
+version: "1.0.0"
+steps:
+  - id: step_wait_approval
+    await_signal: manager_approval
+    condition:
+      rule: "amount > 100"
+  - id: step_pay
+    activity: PayExpense

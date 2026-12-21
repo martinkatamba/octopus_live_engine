@@ -2467,6 +2467,20 @@ api:
                 "  - id: wait\n    await_signal: {name: ok}\n    async: true\n".to_string(),
                 "can't be async",
             ),
+            // A condition or branches on the wait itself would never be
+            // checked: the job pauses first and resumes at the next step.
+            (
+                "  - id: wait\n    await_signal: manager_approval\n    condition: {rule: \"amount > 100\"}\n".to_string(),
+                "step \"wait\": an await_signal step can't have condition;",
+            ),
+            (
+                "  - id: wait\n    human_step: {name: ok}\n    conditions: {match: any, conditions: [{field: vip, operator: equals, value: true}]}\n    else_steps:\n      - id: b\n        activity: B\n".to_string(),
+                "can't have conditions, else_steps;",
+            ),
+            (
+                "  - id: decide\n    condition: {rule: \"amount > 100\"}\n    then_steps:\n      - id: wait\n        await_signal: ok\n        branching_step: big\n".to_string(),
+                "step \"wait\": an await_signal step can't have branching_step;",
+            ),
         ] {
             let err = load(&steps).unwrap_err();
             assert!(err.contains(says), "{steps}: {err}");

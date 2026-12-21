@@ -145,6 +145,9 @@ What can break:
   (`GET .../result/{job_id}`).
 - **The long form of `await_signal`** (a map) loads again, and is checked: an unknown key, a
   webhook wait without `verify`, or a key of the other kind of wait is refused.
+- **A condition or branches on a wait step are refused at load** (`condition`, `conditions`,
+  `then_steps`, `else_steps`, `branching_step`): they were ignored, as the job pauses first and
+  resumes at the next step. Put the wait in a branch.
 
 What's new:
 
