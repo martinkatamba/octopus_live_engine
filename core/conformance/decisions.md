@@ -41,6 +41,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 | D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
 | D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
+| D32 | **Proposed 2026-12-21, not decided.** A job ID comes only from the `X-Job-ID` header or the body's `job_id`: the tracing headers `X-Request-ID` and `X-Correlation-ID` never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, and the same caller's different request with `422`, and nothing runs. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged); new cases planned | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -69,6 +70,130 @@ D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
 .NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from its
 next release (8.0.0); Python's own engine and Java don't (042–050 stay
 pending for them).
+
+## D32: job IDs and repeats
+
+**Proposed 2026-12-21, not decided.** Found by the tutorial (issues 13
+and 19 in `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, written
+against Python 7.0.0) and reproduced on Python 8.0.0 on the core. It
+narrows D6 and D16; neither changes for a client that sends its own
+`X-Job-ID` and the same request again.
+
+**Why.** D6 makes a job ID an idempotency key: sending it again replays
+the first run's answer, and no step runs. Three things make that unsafe
+today:
+
+- **Tracing headers become job IDs.** Every engine that takes a client's
+  job ID takes it from `X-Job-ID`, then `X-Request-ID`, then
+  `X-Correlation-ID` (the core's `choose_job_id`, the Rust SDK's
+  `job_id_candidates`, Go's REST handler, the Python router's line 44,
+  .NET's `ExtractOrCreateJobId`, Java's `extractOrCreateJobId`, which also
+  takes the `CorrelationIdMiddleware`'s ID). Gateways, service meshes and
+  tracing SDKs set those headers and pass them along unchanged, often one
+  value for a whole chain of calls. So two unrelated requests that share
+  a trace get one job: the second caller's order is never placed, and
+  they're shown the first caller's order, which can belong to someone
+  else. Python, .NET and Java always take the client's ID; Go and Rust
+  only with `AllowClientJobIDs` / `allow_client_job_ids`, which their own
+  examples turn on.
+- **A repeat isn't checked against who sent it or what they sent.** The
+  replay cache is keyed by workflow, method, route and job ID (Java's by
+  the job ID alone, so a reused ID can replay another workflow's
+  answer). A different caller, or the same caller with a different body,
+  gets the first answer.
+- **Repeats are remembered in memory only** (10 000 jobs for an hour in
+  the core and Go). After a restart, or once the entry expires, the same
+  ID runs the work again, and the new run's record **overwrites** the
+  stored job, so the history loses the first request. From reading the
+  code, two requests with the same ID at once both run too: a run enters
+  the cache only when it completes.
+
+Reproduced on `octopus-live-wire` 8.0.0 (`octopus-core` 0.9.0) with a
+declared route and a SQLite store: a request with `X-Correlation-ID: t-1`
+placed ada's order; a second with the same header and zed's body, and a
+third with `X-Request-ID: t-1` and eve's, both got ada's order back, and
+no step ran. After a restart, `X-Job-ID: t-1` with bob's body placed a
+second order, and the stored job `t-1` now holds bob's.
+
+### Rules
+
+- **Where a job ID comes from.** The `X-Job-ID` header, else the body's
+  `job_id`, in the engines that take a client's ID (open question 1);
+  otherwise a new one (D16). `X-Request-ID`, `X-Correlation-ID`, the
+  correlation middleware's header and `?job_id=` are never read as a job
+  ID. The correlation middleware still reads, generates and echoes its
+  header as today; it just isn't the job. The same goes for the core's
+  security audit dispatch, which uses the request's job ID.
+- **What a repeat is.** A request whose job ID the engine already has, for
+  the same workflow, method and route (as today; Java gets the scoping
+  too). With it the engine keeps who sent the first request (the caller as
+  D30 records it: `auth`, `client_id`, `user_id`) and a fingerprint of
+  what was sent: the SHA-256 of the payload the client sent, as canonical
+  JSON (sorted keys, no spaces), before anything is injected.
+- **How a repeat is answered.** Nothing runs in any of these cases:
+  - The same caller and the same request: the first answer, as D6 says,
+    with the code the job recorded (D29).
+  - The same caller and a different request: `422 JobIdReused`, naming
+    neither request's data.
+  - Another caller: `409 JobIdInUse`, saying nothing about the job.
+  - The job is still running: `409 JobInProgress`. A job waiting for a
+    signal (D24) answers its paused `202` again, as `result/<job_id>` does.
+
+  Where no auth middleware covers the route, every caller is the same
+  anonymous caller, so only the fingerprint tells two requests apart.
+- **Repeats survive a restart.** The engine looks a job ID up in the
+  replay cache, then, with a `persistence:` store, in the store, and
+  answers a stored job by the same rules. The caller and fingerprint are
+  kept with the stored job, in a hidden key of its data that answers and
+  the visualizer leave out (as `_signal_paths`), so no store needs a new
+  column. A new run never overwrites a stored job. Without a store the
+  cache is all there is, and the docs say so.
+- **From code.** `execute`/`initiate` called with a `job_id` follow the
+  same rules, with no caller (the host is trusted) and the payload's
+  fingerprint.
+
+### Open questions
+
+1. **Which engines take a client's ID.** Keep each SDK's default
+   (proposed: Python, .NET and Java take `X-Job-ID` and the body's
+   `job_id`; Go and Rust only with `AllowClientJobIDs`), since the rules
+   above make taking it safe? Or one default everywhere: on (Go and Rust
+   start honouring `X-Job-ID`) or off (Python, .NET and Java need a
+   setting, and the README's job ID line changes)?
+2. **Another caller's ID.** Refuse with `409` (proposed: the client
+   asked for that ID, so running under another would break its retries),
+   or run the request under a new ID and say so in `X-Job-ID`?
+3. **A failed or rolled-back job.** Today a repeat of one runs again
+   (only completed runs are cached), and with a store overwrites it.
+   Replay its failure too (proposed: one rule for every finished job, and
+   the record is never overwritten; a client retries with a new ID), or
+   let the same caller and request run it again, keeping the failed run in
+   the job's history?
+4. **The codes.** `422` for the same ID with a different request and
+   `409` while it runs (proposed, as the IETF `Idempotency-Key` draft
+   does), or `409` for both?
+5. **`?job_id=`.** Drop it (proposed: URLs end up in logs, and only the
+   core, Rust and Go read it), or keep it after the body's `job_id`?
+
+### Implementing it
+
+The core first: where IDs come from, the caller and fingerprint kept with
+the job, the store lookup before a run, the three refusals, and the
+in-progress check. The Rust SDK and .NET read IDs through their own hosts
+(`job_id_candidates`, `ExtractOrCreateJobId`), so they change with it;
+the Python SDK's router chooses the ID itself, for both engines. Go, Java
+and the Python engine do the same in their own pipeline managers. Java's
+cache gets the workflow and route scoping.
+
+Cases: 021 still holds (one caller, one request, twice). New cases, where
+the runner can send headers and a caller (the HTTP contract D24 added):
+a tracing header that doesn't become the job ID, a changed body (`422`),
+another caller (`409`), and a repeat after a restart. Each SDK's own
+tests cover the rest.
+
+Versions: a request carrying only a tracing header now runs instead of
+replaying, and a repeat can be refused, so the release that carries D32
+is a major in each SDK (Go stays v1).
 
 ## D31: roles for API keys, and keys from an activity
 
