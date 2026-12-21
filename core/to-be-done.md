@@ -663,7 +663,8 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             keyless tooling rule turns away gets `401` (was `403`).
           - Not changed: Go's visualizer, like the core's, labels a wait
             by `await_signal`, so a long-form wait is drawn as a plain step.
-    - [x] Python on the core (prepared 2026-12-21): the binding
+    - [x] Python on the core (prepared 2026-12-21, #169; ships in the
+          Python D24 release below): the binding
           (`octopus-core` 0.9.0) gains `Engine.paused_answer`,
           `call_result`, `call_signal` and `call_webhook`, each answering
           `(status, headers, body)`. The SDK answers `/execute` and declared
@@ -2618,6 +2619,30 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
          ```
          If the proxy times out, retry after a few minutes.
+- [ ] Publish the Python D24 release (prepared 2026-12-21): D24 in Python,
+      on the core (#169, merged as `e10ad2a`). A major, as D24 decided: a
+      blueprint that waits loads on the core (7.0.0 refused it), and a
+      paused request answers `202`.
+      - Python binding `octopus-core` 0.9.0: built on core 0.9.0 (D24),
+        with `Engine.paused_answer`, `call_result`, `call_signal` and
+        `call_webhook`. PyPI has 0.8.0; the crates have had 0.9.0 since the
+        D24 release.
+      - Python `octopus-live-wire` 8.0.0, pinning `octopus-core==0.9.0`.
+        Its README's "Upgrading to 8.0.0" says what can break and what's
+        new.
+      - Not in this release: the old name `octopus-live-engine` stays
+        1.3.0 (it requires `octopus-live-wire>=1.3.0`), so its job only
+        warns. Go has D24 in `go/v1.7.0`; Java doesn't have it yet, and
+        Java 7.0.0 is still the item above.
+
+      By hand, on `main` after the merge:
+      1. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.9.0, then `pypi-wire` uploads
+         `octopus-live-wire` 8.0.0 (it pins the core exactly, so it waits
+         for the first).
+      2. Relock `python/uv.lock` on `octopus-core` 0.9.0 (`uv lock
+         --upgrade-package octopus-core` in `python/`) in a follow-up PR,
+         which also drops "Not released yet" from the README.
 - [x] Publish the D24 release (prepared 2026-12-21; published and
       checked 2026-12-21). Majors, as D24 decided: a paused request answers
       `202`, and new load refusals.
