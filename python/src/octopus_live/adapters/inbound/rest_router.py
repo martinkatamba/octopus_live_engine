@@ -59,9 +59,59 @@ def create_live_router(
 
     def public_data(data: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """Job data as clients may see it: without what middleware injected
-        (D27; the core's `public_data`). The data is already masked (D5)."""
+        (D27) or a job's webhook URLs (D24), as the core's `public_data`. The
+        data is already masked (D5)."""
         return {k: v for k, v in (data or {}).items()
-                if not (isinstance(k, str) and (k.startswith("_injected_") or k == "_auth_claims"))}
+                if not (isinstance(k, str) and (k.startswith("_injected_") or k in ("_auth_claims", "_signal_paths")))}
+
+    # Waiting for a signal (decision D24), on the core: the core builds these
+    # answers, as `(status, headers, body)`.
+    signal_waits = bool(getattr(workflow_use_case, "signal_waits", False))
+
+    def core_answer(answer, response: Optional[Response] = None) -> Response:
+        status, headers, body = answer
+        # The route's own headers (X-Execution-Duration-Ms), unless the core
+        # sets the same one; header names are compared without case.
+        headers = dict(headers or {})
+        taken = {k.lower() for k in headers} | {"content-length", "content-type"}
+        merged = {k: v for k, v in (response.headers.items() if response is not None else []) if k.lower() not in taken}
+        merged.update(headers)
+        if status == 204 or body is None:
+            return Response(status_code=status, headers=merged)
+        return JSONResponse(body, status_code=status, headers=merged)
+
+    async def paused(w_name: str, state: ExecutionState, output: Optional[Dict[str, Any]], response: Response) -> Optional[Response]:
+        """202 and where to look the job up, when it waits for a signal."""
+        if not signal_waits or state.status != ExecutionStatus.AWAITING_SIGNAL:
+            return None
+        return core_answer(await workflow_use_case.paused_answer(w_name, state.job_id, output or None), response)
+
+    async def caller_of(request: Request) -> Dict[str, Any]:
+        """Who calls a lookup or signal route, for the core: whether the
+        request is let in on the engine's key (it carries the key; or there is
+        none and the tooling rule lets the caller in), and what auth
+        middleware recorded."""
+        if api_key:
+            given = presented_api_key(request, allow_api_key_in_query)
+            trusted = hmac.compare_digest(given.encode("utf-8"), api_key.encode("utf-8"))
+        else:
+            try:
+                await guard(request)
+                trusted = True
+            except HTTPException:
+                trusted = False
+        caller: Dict[str, Any] = {"api_key_ok": trusted}
+        for key in ("auth_claims", "roles"):
+            value = getattr(request.state, key, None)
+            if value is not None:
+                caller[key] = value
+        return caller
+
+    def malformed_json() -> JSONResponse:
+        return JSONResponse(
+            {"error": "MalformedJsonException", "detail": "Malformed JSON syntax in request body.", "status_code": 400},
+            status_code=400,
+        )
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
         """What trusted middleware set wins over the request, as in the core's
@@ -280,6 +330,10 @@ def create_live_router(
                 response.headers["X-Execution-Status"] = state.status.value
                 response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
 
+                # Waiting for a signal (D24): 202, and where to look it up.
+                if (answer := await paused(w_name, state, public_data(state.output_data) if state.output_data else None, response)) is not None:
+                    return answer
+
                 if raw:
                     return {
                         "job_id": state.job_id,
@@ -322,6 +376,49 @@ def create_live_router(
                     "job_id": state.job_id,
                     "workflow_name": state.workflow_name
                 }
+
+            if signal_waits:
+                # D24: a person's signal resumes the job inside the request. A
+                # wait with `roles` takes it from a caller holding one;
+                # otherwise the engine API key is needed.
+                @router.post(f"{pfx}/signal/{{job_id}}", tags=[t_tag], summary="Signal a Waiting Job", include_in_schema=False)
+                async def signal_job(job_id: str, request: Request):
+                    text = (await request.body()).decode("utf-8", errors="replace")
+                    data: Any = {}
+                    if text.strip():
+                        try:
+                            data = json.loads(text)
+                        except ValueError:
+                            return malformed_json()
+                        if data is None:
+                            data = {}
+                        elif not isinstance(data, dict):
+                            return malformed_json()
+                    name = request.query_params.get("signal") or None
+                    if not name and isinstance(data.get("signal"), str):
+                        name = data["signal"]
+                    return core_answer(await workflow_use_case.signal_answer(w_name, job_id, name, data, await caller_of(request)))
+
+                # D24: where a job is looked up: 202 while it waits, then its answer.
+                @router.get(f"{pfx}/result/{{job_id}}", tags=[t_tag], summary="Job Result", include_in_schema=False)
+                async def job_result(job_id: str, request: Request):
+                    return core_answer(await workflow_use_case.result_answer(w_name, job_id, await caller_of(request)))
+
+                # D24: a webhook's signal, on the shared URL (found by
+                # `correlate`) or the job's own. No API key: the wait's
+                # `verify` checks the raw body.
+                async def webhook(request: Request, name: str, job_id: Optional[str]):
+                    body = await request.body()
+                    headers = {k: v for k, v in request.headers.items()}
+                    return core_answer(await workflow_use_case.webhook_answer(w_name, name, job_id, headers, body))
+
+                @router.post(f"{pfx}/webhook/{{name}}", tags=[t_tag], summary="Webhook Signal", include_in_schema=False)
+                async def webhook_shared(name: str, request: Request):
+                    return await webhook(request, name, None)
+
+                @router.post(f"{pfx}/webhook/{{name}}/{{job_id}}", tags=[t_tag], summary="Webhook Signal", include_in_schema=False)
+                async def webhook_job(name: str, job_id: str, request: Request):
+                    return await webhook(request, name, job_id)
 
             @router.get(f"{pfx}/status/{{job_id}}", tags=[t_tag], summary="Workflow Status", include_in_schema=False, dependencies=tooling)
             async def get_status(
@@ -494,6 +591,11 @@ def create_live_router(
                         response.headers["X-Execution-Status"] = state.status.value
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
 
+                        # Waiting for a signal (D24): 202, and where to look it
+                        # up, with the real output so far (D5).
+                        if (answer := await paused(w_name, state, state.route_output, response)) is not None:
+                            return answer
+
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
                             err_code = failure_code(state)
                             raise HTTPException(
@@ -601,6 +703,11 @@ def create_live_router(
                         response.headers["X-Job-ID"] = state.job_id
                         response.headers["X-Execution-Status"] = state.status.value
                         response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
+
+                        # Waiting for a signal (D24): 202, and where to look it
+                        # up, with the real output so far (D5).
+                        if (answer := await paused(w_name, state, state.route_output, response)) is not None:
+                            return answer
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
                             err_code = failure_code(state)

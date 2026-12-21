@@ -14,6 +14,9 @@ class ExecutionStatus(str, Enum):
     FAILED = "FAILED"
     ROLLED_BACK = "ROLLED_BACK"
     CANCELLED = "CANCELLED"
+    # Paused at an `await_signal` step until its signal arrives (decision
+    # D24). Only on the core.
+    AWAITING_SIGNAL = "AWAITING_SIGNAL"
 
 
 @dataclass
@@ -66,8 +69,9 @@ class WorkflowStep:
     exceptions: List["MiddlewareExceptionConfig"] = dc_field(default_factory=list)
     mask_fields: List[str] = dc_field(default_factory=list)
     masking: Optional["MaskingConfig"] = None
-    # Kept only so validate() can refuse them: the SDK doesn't wait for
-    # signals yet (decision D24).
+    # A wait for a signal (decision D24): the signal's name, or the long
+    # form's mapping, passed to the core as written. The core reads and
+    # checks it; the Python engine refuses it (`validate`).
     await_signal: Any = None
     human_step: Any = None
 
@@ -355,10 +359,14 @@ class WorkflowBlueprint:
     error_handling: Optional[ErrorHandlingConfig] = None
     global_exception_handler: Optional[GlobalExceptionHandlerConfig] = None
 
-    def validate(self) -> None:
+    def validate(self, signal_waits: bool = False) -> None:
         """Refuses the keys no engine runs, so they fail when the blueprint
         loads instead of seeming to work. The core, Go and Java refuse
         ``allowed_initiator_roles`` the same way.
+
+        ``signal_waits``: whether the engine waits for signals (decision
+        D24), as the core does. Without it, ``await_signal`` and
+        ``human_step`` are refused; with it, the core checks them.
 
         Raises ValueError naming the key and what to use instead.
         """
@@ -371,7 +379,8 @@ class WorkflowBlueprint:
                 " such as BearerAuthAndClaimsMiddleware with RoleAuthorizationMiddleware"
             )
         for steps in [self.steps] + [ep.steps for ep in self.api or []]:
-            self._refuse_signal_waits(steps)
+            if not signal_waits:
+                self._refuse_signal_waits(steps)
             self._check_settle_steps(steps)
         self._check_auth_settings()
 
@@ -436,17 +445,29 @@ class WorkflowBlueprint:
             self._check_settle_steps(then_steps)
             self._check_settle_steps(else_steps)
 
+    def has_signal_waits(self) -> bool:
+        """Whether a step anywhere waits for a signal (decision D24)."""
+        def waits(steps: List[WorkflowStep]) -> bool:
+            for step in steps or []:
+                if any(getattr(step, k, None) not in (None, "") for k in ("await_signal", "human_step")):
+                    return True
+                if step.condition is not None and (waits(step.condition.then_steps) or waits(step.condition.else_steps)):
+                    return True
+            return False
+        return any(waits(steps) for steps in [self.steps] + [ep.steps for ep in self.api or []])
+
     def _refuse_signal_waits(self, steps: List[WorkflowStep]) -> None:
-        # Without D24 the job wouldn't wait: the steps after the wait would
-        # run without the signal, so an approval would be skipped silently.
+        # The Python engine doesn't wait (D24 is on the core): the steps after
+        # the wait would run without the signal, so an approval would be
+        # skipped silently.
         for step in steps or []:
             for key in ("await_signal", "human_step"):
                 if getattr(step, key, None) not in (None, ""):
                     raise ValueError(
-                        f"blueprint {self.workflow_name!r}, step {step.id!r}: {key} is not supported yet"
-                        " (decision D24): the job wouldn't wait, so the steps after it would run without"
-                        " the signal. Split the workflow at this step instead, and start the second part"
-                        " when the signal arrives"
+                        f"blueprint {self.workflow_name!r}, step {step.id!r}: {key} needs the core"
+                        " (decision D24): the Python engine doesn't wait, so the steps after it would run"
+                        " without the signal. Run on the core (install octopus-core; engine=\"core\"), or"
+                        " split the workflow at this step and start the second part when the signal arrives"
                     )
             if step.condition is not None:
                 self._refuse_signal_waits(step.condition.then_steps)

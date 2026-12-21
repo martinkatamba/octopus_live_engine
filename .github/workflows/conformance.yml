@@ -1,6 +1,6 @@
 # The conformance suite (core/conformance): every case on the Go, Rust,
-# Python and Java live engines, on the .NET SDK (on the core), and on
-# octopus-core, checked against the documented behaviour. Fails on any case
+# Python and Java live engines, on the .NET and Python SDKs on the core, and
+# on octopus-core, checked against the documented behaviour. Fails on any case
 # any engine gets wrong.
 name: conformance
 
@@ -46,6 +46,14 @@ jobs:
           EOF
           python -m pip install -r sdk-deps.txt
           python -m pip install --no-deps -e python
+      - name: The core's Python binding, from this checkout
+        # For the Python SDK's run on the core (python-core), which sends its
+        # requests through httpx. In-memory jobs only: no other store, and no
+        # Temporal (which needs protoc).
+        run: |
+          python -m pip install maturin httpx
+          (cd core/bindings/python && maturin build --release --no-default-features --features sqlite --out dist)
+          python -m pip install --no-deps core/bindings/python/dist/*.whl
       - name: Run every case on every engine
         env:
           PYTHON: python

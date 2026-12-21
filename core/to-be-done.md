@@ -663,6 +663,31 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
             keyless tooling rule turns away gets `401` (was `403`).
           - Not changed: Go's visualizer, like the core's, labels a wait
             by `await_signal`, so a long-form wait is drawn as a plain step.
+    - [x] Python on the core (prepared 2026-12-21): the binding
+          (`octopus-core` 0.9.0) gains `Engine.paused_answer`,
+          `call_result`, `call_signal` and `call_webhook`, each answering
+          `(status, headers, body)`. The SDK answers `/execute` and declared
+          routes with the core's paused answer, mounts `result/`, `signal/`
+          and `webhook/` on the core, strips `_signal_paths`, and has
+          `OctopusLiveEngine.signal`. A blueprint that waits is given to the
+          core when it loads, so the core checks the wait; the repository
+          reads `config_dir` once the engine is chosen. The Python engine
+          keeps refusing waits, now saying they need the core. The runner
+          gains `--engine core` (`python-core`), sends `request`s through
+          the SDK's app in process, and passes 042–050; CI builds the
+          binding from the checkout for it. `python` stays pending on
+          042–050 (it passes 048–050 only because it refuses every wait).
+          `tests/test_d24_signals.py` covers the routes, a signal from code,
+          a signed webhook and the load checks.
+          - Breaking, so a major: Python 8.0.0, on core 0.9.0. A blueprint
+            that waits loads on the core (refused before), and a paused
+            request answers `202`.
+          - Release: `python/uv.lock` is relocked once `octopus-core` 0.9.0
+            is on PyPI.
+          - Found on the way: the lookup of a finished `/execute` job
+            answers the job's output, which without `is_output` is the
+            first step's output, while `/execute` itself answers the whole
+            data. The same in every SDK, as the core does it.
   - [ ] Public docs: the signal sections, once D24 is decided.
 - [ ] Move each rule into the public docs (`octopus_workflow_docs/docs/09-live-engine/`)
       once engines conform, and update the "Differences between the SDKs"

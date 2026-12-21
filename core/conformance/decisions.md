@@ -66,8 +66,9 @@ Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
 Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
 D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
-.NET 7.0.0, and in Go from `go/v1.7.0`; Python and Java don't have it yet
-(042–050 stay pending for them).
+.NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from its
+next release (8.0.0); Python's own engine and Java don't (042–050 stay
+pending for them).
 
 ## D31: roles for API keys, and keys from an activity
 
@@ -783,10 +784,10 @@ The runner contract has what they need (README, "Signals, time and
 HTTP"): `before` and `then` actions on a run (`signal`, `advance_clock_s`,
 `request`), a run that starts with a `request`, `{job_id}` in requests and
 expectations, the `http_*` expectations, and `api_key` and `env` on a
-case. The core, Rust, Go and .NET runners do `signal`, `advance_clock_s`
-and `request` (the core and Rust since the core implemented D24,
-2026-12-20; .NET and Go since each implemented it, 2026-12-21); the Python
-and Java runners record a `request` as unsupported.
+case. The core, Rust, Go, .NET and Python runners do `signal`,
+`advance_clock_s` and `request` (the core and Rust since the core
+implemented D24, 2026-12-20; .NET, Go and Python since each implemented it,
+2026-12-21); the Java runner records a `request` as unsupported.
 
 Not in the contract yet: a verified caller a runner can present, for a
 wait's `roles` and `allow_self` (each SDK's own tests cover them), and
@@ -859,6 +860,30 @@ the same answers and messages, and passes 042–050:
 Go keeps to v1, so it shipped in a minor release, `go/v1.7.0` (tagged
 2026-12-21 on `cdcf05c`), though it changes answers as the other SDKs'
 majors do.
+
+### Implemented in Python on the core (2026-12-21)
+
+The Python SDK runs on the core, so it implements D24 as .NET does, and
+`python-core` passes 042–050. Its own engine (`engine="python"`, and where
+there is no core wheel) still refuses `await_signal` and `human_step` at
+load, now saying they need the core; `python` stays pending on 042–050.
+
+- The binding (`octopus-core` 0.9.0) gains `paused_answer`, `call_result`,
+  `call_signal` and `call_webhook` on `Engine`, each answering `(status,
+  headers, body)`, with the caller as a dict, `{api_key_ok, auth_claims,
+  roles}`, and the webhook's raw body as bytes.
+- The SDK answers `/execute` and declared routes with the core's paused
+  answer, mounts `result/`, `signal/` and `webhook/` on the core, strips
+  `_signal_paths` from answers, and has `OctopusLiveEngine.signal` for
+  code. The caller is the engine API key (or, keyless, the tooling rule and
+  `tooling_authorizer`), and `request.state.auth_claims` and `.roles`.
+- Blueprints are parsed in Python and given to the core, so a blueprint
+  that waits is given to the core when it loads, which checks the wait (its
+  long form, and no condition on the step); one the core refuses isn't
+  kept.
+- Its runner runs either engine: `run.py --engine core` reports
+  `python-core`, and sends `request`s through the SDK's FastAPI app in
+  process.
 
 ### Settled questions (2026-12-14)
 

@@ -376,6 +376,49 @@ class CorePipelineManager:
         )
 
 
+    # --- Waiting for a signal (decision D24) ---------------------------------
+    # Answers are `(status, headers, body)`, built by the core. A signal
+    # resumes the job inside the call, so activities run on the server's loop.
+
+    async def _off_loop(self, fn, *args):
+        loop = asyncio.get_running_loop()
+        self._bridge.loop = loop
+        return await loop.run_in_executor(None, functools.partial(fn, *args))
+
+    async def signal(self, job_id: str, name: str, data: Optional[Dict[str, Any]] = None,
+                     by: Optional[Dict[str, Any]] = None) -> ExecutionState:
+        import octopus_core
+
+        def run():
+            try:
+                return self.core.signal(job_id, name, data or {}, by or {})
+            except octopus_core.OctopusError as err:
+                state = err.args[1] if len(err.args) > 1 else None
+                if state is None:
+                    raise ValueError(err.args[0] if err.args else str(err)) from None
+                return state
+
+        return state_from_core(await self._off_loop(run))
+
+    async def paused_answer(self, blueprint: WorkflowBlueprint, job_id: str, output: Optional[Dict[str, Any]]):
+        self.sync_blueprint(blueprint)
+        return await self._off_loop(self.core.paused_answer, blueprint.workflow_name, job_id, output)
+
+    async def result_answer(self, blueprint: WorkflowBlueprint, job_id: str, caller: Dict[str, Any]):
+        self.sync_blueprint(blueprint)
+        return await self._off_loop(self.core.call_result, blueprint.workflow_name, job_id, caller)
+
+    async def signal_answer(self, blueprint: WorkflowBlueprint, job_id: str, name: Optional[str],
+                            data: Dict[str, Any], caller: Dict[str, Any]):
+        self.sync_blueprint(blueprint)
+        return await self._off_loop(self.core.call_signal, blueprint.workflow_name, job_id, name, data, caller)
+
+    async def webhook_answer(self, blueprint: WorkflowBlueprint, name: str, job_id: Optional[str],
+                             headers: Dict[str, str], body: bytes):
+        self.sync_blueprint(blueprint)
+        return await self._off_loop(self.core.call_webhook, blueprint.workflow_name, name, job_id, headers, body)
+
+
 # --- State store --------------------------------------------------------------
 
 
