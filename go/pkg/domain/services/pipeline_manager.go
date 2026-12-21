@@ -29,6 +29,9 @@ type PipelineManager struct {
 	suspensions ports.ISuspensionStore
 	timersMu    sync.Mutex
 	timers      map[string]*time.Timer // job id -> signal timeout
+	// webhooks is held while a wait is taken or saved, so a webhook signal
+	// and the job reaching its wait can't miss each other (D24).
+	webhooks *webhookBook
 
 	saveMu        sync.Mutex
 	outcomesMu    sync.RWMutex
@@ -66,6 +69,7 @@ func NewPipelineManagerWithDispatcher(
 		asyncOutcomes:      map[string]asyncOutcome{},
 		suspensions:        newMemorySuspensions(),
 		timers:             map[string]*time.Timer{},
+		webhooks:           newWebhookBook(),
 	}
 	p.SetAsyncDispatcher(dispatcher)
 	return p
@@ -182,6 +186,13 @@ func (p *PipelineManager) runJob(
 		state.Data[k] = v
 	}
 	state.Data["job_id"] = jobID
+	// The job's own webhook URLs (D24), for activities that hand a provider
+	// its callback URL.
+	if paths := signalPaths(bp, jobID); len(paths) > 0 {
+		state.Data[SignalPaths] = paths
+	} else {
+		delete(state.Data, SignalPaths)
+	}
 
 	_ = p.save(ctx, state, bp)
 	_ = p.stateStore.PublishEvent(ctx, jobID, models.LiveEvent{
@@ -216,9 +227,19 @@ func (p *PipelineManager) runSteps(
 		state.CurrentIndex = stepIndex
 		state.CurrentStepID = step.ID
 
-		// Pause until a signal arrives (or the step's timeout passes).
-		if signal := step.SignalName(); signal != "" {
-			return p.suspend(ctx, bp, state, &step, steps[stepIndex+1:], sagaActions, idemKey)
+		// Pause until a signal arrives (or the step's timeout passes),
+		// unless a webhook's signal came first (D24).
+		if wait := step.Wait(); wait != nil {
+			p.webhooks.mu.Lock()
+			if early := p.takeEarly(bp, state, &step, wait); early != nil {
+				p.webhooks.mu.Unlock()
+				receiveSignal(state, step.ID, early.event, early.data, early.by, false)
+				stepIndex++
+				continue
+			}
+			out, err := p.suspend(ctx, bp, state, &step, wait, steps[stepIndex+1:], sagaActions, idemKey)
+			p.webhooks.mu.Unlock()
+			return out, err
 		}
 
 		// Pre-execution delay
@@ -1195,12 +1216,18 @@ var (
 func (p *PipelineManager) SetSuspensionStore(store ports.ISuspensionStore) { p.suspensions = store }
 
 func (p *PipelineManager) suspend(ctx context.Context, bp *models.WorkflowBlueprint, state *models.ExecutionState,
-	step *models.WorkflowStep, rest []models.WorkflowStep, saga []SagaAction, idemKey string) (*models.ExecutionState, error) {
+	step *models.WorkflowStep, wait *models.SignalWait, rest []models.WorkflowStep, saga []SagaAction, idemKey string) (*models.ExecutionState, error) {
 	now := models.NowUTC()
+	var expiresAt *string
+	var expires interface{}
+	if step.TimeoutSeconds > 0 {
+		at := time.Now().UTC().Add(time.Duration(step.TimeoutSeconds) * time.Second).Format(time.RFC3339Nano)
+		expiresAt, expires = &at, at
+	}
 	state.Status = models.StatusAwaitingSignal
 	state.Traces = append(state.Traces, models.StepExecutionTrace{
 		StepID: step.ID, Status: string(models.StatusAwaitingSignal),
-		OutputPayload: map[string]interface{}{"signal": step.SignalName(), "timeout_seconds": step.TimeoutSeconds},
+		OutputPayload: map[string]interface{}{"signal": wait.Name, "timeout_seconds": step.TimeoutSeconds, "expires_at": expires},
 		StartedAt:     now, FinishedAt: now,
 	})
 
@@ -1214,10 +1241,14 @@ func (p *PipelineManager) suspend(ctx context.Context, bp *models.WorkflowBluepr
 		}
 	}
 	susp := &models.Suspension{
-		JobID: state.JobID, WorkflowName: state.WorkflowName, StepID: step.ID, Signal: step.SignalName(),
+		JobID: state.JobID, WorkflowName: state.WorkflowName, StepID: step.ID, Signal: wait.Name,
 		Route: state.Route, Method: state.Method, IdemKey: idemKey, StartedAt: state.StartedAt,
 		Steps: append([]models.WorkflowStep(nil), rest...), Data: copyMap(data),
 		OutputData: copyMap(state.OutputData), Traces: append([]models.StepExecutionTrace(nil), state.Traces...),
+		Wait: *wait, ExpiresAt: expiresAt,
+	}
+	if wait.IsWebhook() {
+		susp.Correlation = correlationOf(state.Data, wait)
 	}
 	for _, a := range saga {
 		susp.Compensations = append(susp.Compensations, models.CompensationRecord{StepID: a.StepID, Compensation: a.Compensation, Payload: a.Payload})
@@ -1264,26 +1295,30 @@ func (p *PipelineManager) Signal(ctx context.Context, jobID, name string, data, 
 }
 
 func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, by map[string]interface{}, timedOut bool) (*models.ExecutionState, error) {
+	p.webhooks.mu.Lock()
 	susp, err := p.suspensions.Take(ctx, jobID)
 	if err != nil || susp == nil {
+		p.webhooks.mu.Unlock()
 		return nil, ErrNoSuspension
 	}
 	if name != "" && name != susp.Signal {
 		_ = p.suspensions.Save(ctx, susp) // not ours: keep waiting
+		p.webhooks.mu.Unlock()
 		return nil, ErrSignalMismatch
 	}
-	p.timersMu.Lock()
-	if t, ok := p.timers[jobID]; ok {
-		t.Stop()
-		delete(p.timers, jobID)
-	}
-	p.timersMu.Unlock()
+	p.taken(susp)
+	p.webhooks.mu.Unlock()
+	return p.resumeTaken(ctx, susp, susp.Signal, data, by, timedOut)
+}
 
+// resumeTaken resumes a job whose wait was taken, with the signal name (the
+// wait's name, or a webhook's event).
+func (p *PipelineManager) resumeTaken(ctx context.Context, susp *models.Suspension, name string, data, by map[string]interface{}, timedOut bool) (*models.ExecutionState, error) {
+	jobID := susp.JobID
 	bp, err := p.blueprintRepo.GetBlueprint(ctx, susp.WorkflowName)
 	if err != nil {
 		return nil, err
 	}
-	now := models.NowUTC()
 	state := &models.ExecutionState{
 		JobID: susp.JobID, WorkflowName: susp.WorkflowName, Status: models.StatusRunning,
 		Route: susp.Route, Method: susp.Method, StartedAt: susp.StartedAt,
@@ -1297,17 +1332,7 @@ func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, 
 	if kept, err := p.stateStore.GetState(ctx, jobID); err == nil && kept != nil {
 		state.StatusCode = kept.StatusCode
 	}
-	state.Data["signal"] = map[string]interface{}{
-		"name": susp.Signal, "data": data, "by": by, "timed_out": timedOut, "received_at": now,
-	}
-	status := "SIGNAL_RECEIVED"
-	if timedOut {
-		status = "SIGNAL_TIMED_OUT"
-	}
-	state.Traces = append(state.Traces, models.StepExecutionTrace{
-		StepID: susp.StepID, Status: status, InputPayload: map[string]interface{}{"signal": susp.Signal, "data": data, "by": by},
-		StartedAt: now, FinishedAt: now,
-	})
+	receiveSignal(state, susp.StepID, name, data, by, timedOut)
 	var saga []SagaAction
 	for _, c := range susp.Compensations {
 		saga = append(saga, SagaAction{StepID: c.StepID, Compensation: c.Compensation, Payload: c.Payload})

@@ -152,8 +152,9 @@ starts through the HTTP host, as a client would start it.
 The core has no HTTP host: its runner sends a request to the engine's route
 answers (`Engine::call_execute`, `call_result`, `call_signal`,
 `call_webhook`), which the hosts build on, checking the API key as a host
-would. The Rust runner sends it through the SDK's router, in process; the
-.NET runner through the SDK's ASP.NET routes, on a loopback port.
+would. The Rust and Go runners send it through the SDK's router, in
+process; the .NET runner through the SDK's ASP.NET routes, on a loopback
+port.
 
 **`{job_id}`.** In a request's `path`, `headers`, `query` and body, and in
 any expected string, `{job_id}` stands for the run's job: the `job_id` its

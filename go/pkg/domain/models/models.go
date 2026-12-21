@@ -103,11 +103,18 @@ type WorkflowStep struct {
 	HumanStep     string `json:"human_step,omitempty" yaml:"human_step,omitempty"`
 	// AwaitSignal pauses the workflow until a signal with this name arrives
 	// (or timeout_seconds passes); human_step is an alias.
-	AwaitSignal    string  `json:"await_signal,omitempty" yaml:"await_signal,omitempty"`
-	Description    string  `json:"description,omitempty" yaml:"description,omitempty"`
-	TimeoutSeconds int     `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
-	DelaySeconds   float64 `json:"delay_seconds,omitempty" yaml:"delay_seconds,omitempty"`
-	Compensation   string  `json:"compensation,omitempty" yaml:"compensation,omitempty"`
+	AwaitSignal string `json:"await_signal,omitempty" yaml:"await_signal,omitempty"`
+	// SignalWait is the wait's long form (D24), when the blueprint gives
+	// await_signal or human_step as a map; Wait() gives the wait whichever
+	// form it has.
+	SignalWait *SignalWait `json:"signal_wait,omitempty" yaml:"-"`
+	// SignalFormError is why the long form can't be read (an unknown key, a
+	// webhook without verify, ...), which Validate refuses.
+	SignalFormError string  `json:"-" yaml:"-"`
+	Description     string  `json:"description,omitempty" yaml:"description,omitempty"`
+	TimeoutSeconds  int     `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
+	DelaySeconds    float64 `json:"delay_seconds,omitempty" yaml:"delay_seconds,omitempty"`
+	Compensation    string  `json:"compensation,omitempty" yaml:"compensation,omitempty"`
 	// Pivot marks the saga's point of no return: after this step runs,
 	// completed steps are no longer compensated if a later step fails.
 	Pivot               bool                   `json:"pivot,omitempty" yaml:"pivot,omitempty"`
@@ -669,7 +676,94 @@ func (s *WorkflowStep) SignalName() string {
 	if s.AwaitSignal != "" {
 		return s.AwaitSignal
 	}
-	return s.HumanStep
+	if s.HumanStep != "" {
+		return s.HumanStep
+	}
+	if s.SignalWait != nil {
+		return s.SignalWait.Name
+	}
+	return ""
+}
+
+// Wait is the step's wait (D24): the long form, or a person's signal for the
+// short form; nil for a step that doesn't wait.
+func (s *WorkflowStep) Wait() *SignalWait {
+	if s.SignalWait != nil {
+		w := *s.SignalWait
+		return &w
+	}
+	if name := s.SignalName(); name != "" {
+		return NamedWait(name)
+	}
+	return nil
+}
+
+// branchKeys are the condition and branch keys a step has.
+func branchKeys(st *WorkflowStep) []string {
+	var keys []string
+	if st.Condition != nil {
+		keys = append(keys, "condition")
+	}
+	if st.Conditions != nil {
+		keys = append(keys, "conditions")
+	}
+	if st.BranchingStep != "" {
+		keys = append(keys, "branching_step")
+	}
+	if len(st.GetThenSteps()) > 0 {
+		keys = append(keys, "then_steps")
+	}
+	if len(st.GetElseSteps()) > 0 {
+		keys = append(keys, "else_steps")
+	}
+	return keys
+}
+
+// AllSteps is every step, branches and declared routes' steps included,
+// depth first.
+func (b *WorkflowBlueprint) AllSteps() []*WorkflowStep {
+	var out []*WorkflowStep
+	var walk func(steps []WorkflowStep)
+	walk = func(steps []WorkflowStep) {
+		for i := range steps {
+			st := &steps[i]
+			out = append(out, st)
+			walk(st.ThenSteps)
+			walk(st.ElseSteps)
+			walk(st.Then)
+			walk(st.Else)
+			if st.Condition != nil {
+				walk(st.Condition.ThenSteps)
+				walk(st.Condition.ElseSteps)
+			}
+		}
+	}
+	walk(b.Steps)
+	for i := range b.API {
+		walk(b.API[i].Steps)
+	}
+	return out
+}
+
+// FindStep is the step with this ID, wherever it is; nil if none.
+func (b *WorkflowBlueprint) FindStep(id string) *WorkflowStep {
+	for _, st := range b.AllSteps() {
+		if st.ID == id {
+			return st
+		}
+	}
+	return nil
+}
+
+// WebhookStep is the step that waits for the webhook with this name (D24):
+// its URL checks that step's wait. Nil if none.
+func (b *WorkflowBlueprint) WebhookStep(name string) *WorkflowStep {
+	for _, st := range b.AllSteps() {
+		if w := st.Wait(); w.IsWebhook() && w.Name == name {
+			return st
+		}
+	}
+	return nil
 }
 
 // Validate rejects blueprint features this engine does not implement, so
@@ -688,8 +782,19 @@ func (b *WorkflowBlueprint) Validate() error {
 			if len(st.DynamicBranching) > 0 {
 				return fmt.Errorf("blueprint %q step %q: dynamic_branching is not supported; use condition with then_steps/else_steps", b.WorkflowName, st.ID)
 			}
+			// D24: a long form the engine can't honour is refused, so a job
+			// can't run past a wait it was meant to stop at.
+			if st.SignalFormError != "" {
+				return fmt.Errorf("blueprint %q step %q: %s", b.WorkflowName, st.ID, st.SignalFormError)
+			}
 			if st.SignalName() != "" && (st.Async || st.IsAsync) {
 				return fmt.Errorf("blueprint %q step %q: await_signal can't be async", b.WorkflowName, st.ID)
+			}
+			// D24: a wait pauses the job before anything else on the step,
+			// and the job resumes at the next step, so a condition or
+			// branches on it would never be checked.
+			if keys := branchKeys(st); st.SignalName() != "" && len(keys) > 0 {
+				return fmt.Errorf("blueprint %q step %q: an await_signal step can't have %s; the job pauses before any condition is checked and resumes at the next step. To wait only sometimes, put the wait in a branch: then_steps: [{id: approve, await_signal: manager_approval}]", b.WorkflowName, st.ID, strings.Join(keys, ", "))
 			}
 			if err := checkSettle(b.WorkflowName, st); err != nil {
 				return err
@@ -710,6 +815,20 @@ func (b *WorkflowBlueprint) Validate() error {
 		if err := check(ep.Steps); err != nil {
 			return err
 		}
+	}
+
+	// D24: a webhook's URL names its wait, so two waits with one name must
+	// be the same wait (the same wait in two branches is fine).
+	webhooks := map[string]*SignalWait{}
+	for _, st := range b.AllSteps() {
+		w := st.Wait()
+		if !w.IsWebhook() {
+			continue
+		}
+		if seen, ok := webhooks[w.Name]; ok && !seen.Equal(w) {
+			return fmt.Errorf("blueprint %q step %q: another webhook wait is named %q; its URL (webhook/%s) must name one wait", b.WorkflowName, st.ID, w.Name, w.Name)
+		}
+		webhooks[w.Name] = w
 	}
 	return nil
 }
@@ -738,6 +857,14 @@ type Suspension struct {
 	OutputData    map[string]interface{} `json:"output_data,omitempty"`
 	Traces        []StepExecutionTrace   `json:"traces"`
 	Compensations []CompensationRecord   `json:"compensations,omitempty"`
+	// Wait is the wait (D24), for the signal and webhook routes' checks.
+	Wait SignalWait `json:"wait"`
+	// Correlation is, for a webhook wait with correlate, the job's
+	// job_field value when it paused, which the shared URL matches.
+	Correlation string `json:"correlation,omitempty"`
+	// ExpiresAt is when the wait times out (RFC 3339, UTC), for the paused
+	// answer.
+	ExpiresAt *string `json:"expires_at,omitempty"`
 }
 
 // SettleActivity is the trace activity of the step that settled a job.
@@ -760,23 +887,7 @@ func checkSettle(wf string, st *WorkflowStep) error {
 	if !settles {
 		return nil
 	}
-	var keys []string
-	if st.Condition != nil {
-		keys = append(keys, "condition")
-	}
-	if st.Conditions != nil {
-		keys = append(keys, "conditions")
-	}
-	if st.BranchingStep != "" {
-		keys = append(keys, "branching_step")
-	}
-	if len(st.GetThenSteps()) > 0 {
-		keys = append(keys, "then_steps")
-	}
-	if len(st.GetElseSteps()) > 0 {
-		keys = append(keys, "else_steps")
-	}
-	if len(keys) > 0 {
+	if keys := branchKeys(st); len(keys) > 0 {
 		return fmt.Errorf("blueprint %q step %q: a settle or terminate step can't have %s; it settles before any condition is checked. To settle only sometimes, put the settle step in a branch: then_steps: [{id: stop, settle: true}]", wf, st.ID, strings.Join(keys, ", "))
 	}
 	return nil
@@ -829,6 +940,9 @@ func (s *ExecutionState) AnswerCode(routeCode int) int {
 	}
 	if s.Status == StatusFailed || s.Status == StatusRolledBack {
 		return s.FailureCode()
+	}
+	if s.Status == StatusAwaitingSignal {
+		return 202 // a job waiting for a signal (D24)
 	}
 	if code := s.SettleStatusCode(); code > 0 {
 		return code

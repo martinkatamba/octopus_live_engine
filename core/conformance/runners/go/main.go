@@ -2,16 +2,22 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	octopus "github.com/martinkatamba/octopus_live_engine/go/pkg"
 	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/models"
 	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/services"
@@ -53,6 +59,84 @@ type action struct {
 	} `json:"signal"`
 	AdvanceClockS *float64               `json:"advance_clock_s"`
 	Request       map[string]interface{} `json:"request"`
+	// Settle: after a request, the stored job is read once it no longer
+	// waits (a webhook resumes it in the background).
+	Settle bool `json:"settle"`
+}
+
+// withJobID is v with {job_id} replaced in every string.
+func withJobID(v interface{}, jobID string) interface{} {
+	switch x := v.(type) {
+	case string:
+		return strings.ReplaceAll(x, "{job_id}", jobID)
+	case map[string]interface{}:
+		out := map[string]interface{}{}
+		for k, item := range x {
+			out[k] = withJobID(item, jobID)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(x))
+		for i, item := range x {
+			out[i] = withJobID(item, jobID)
+		}
+		return out
+	}
+	return v
+}
+
+// send sends a case's request through the engine's routes, as a client on
+// this machine would, and records {status, headers, body}.
+func send(router http.Handler, request map[string]interface{}, jobID string) map[string]interface{} {
+	req, _ := withJobID(request, jobID).(map[string]interface{})
+	method, _ := req["method"].(string)
+	path, _ := req["path"].(string)
+	if q, ok := req["query"].(map[string]interface{}); ok && len(q) > 0 {
+		values := url.Values{}
+		for k, v := range q {
+			values.Set(k, fmt.Sprint(v))
+		}
+		path += "?" + values.Encode()
+	}
+	var body []byte
+	if raw, ok := req["raw_body"].(string); ok {
+		body = []byte(raw)
+	} else if b, ok := req["body"]; ok {
+		body, _ = json.Marshal(b)
+	}
+	r := httptest.NewRequest(method, path, bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:40000"
+	if len(body) > 0 {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if h, ok := req["headers"].(map[string]interface{}); ok {
+		for k, v := range h {
+			r.Header.Set(k, fmt.Sprint(v))
+		}
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	headers := map[string]interface{}{}
+	for k := range w.Header() {
+		headers[k] = w.Header().Get(k)
+	}
+	var parsed interface{}
+	if w.Body.Len() > 0 && json.Unmarshal(w.Body.Bytes(), &parsed) != nil {
+		parsed = w.Body.String()
+	}
+	return map[string]interface{}{"status": w.Code, "headers": headers, "body": parsed}
+}
+
+// answeredJob is the X-Job-ID an answer carries.
+func answeredJob(answer map[string]interface{}) string {
+	h, _ := answer["headers"].(map[string]interface{})
+	for k, v := range h {
+		if strings.EqualFold(k, "X-Job-ID") {
+			s, _ := v.(string)
+			return s
+		}
+	}
+	return ""
 }
 
 const asyncWait = 5 * time.Second
@@ -93,9 +177,8 @@ func settledState(engine *octopus.OctopusLiveEngine, jobID string) interface{} {
 	}
 }
 
-// act runs one action on the run's job. The runner has no HTTP host, so a
-// request is unsupported.
-func act(engine *octopus.OctopusLiveEngine, a action, jobID string, tally func() (map[string]int, []string)) map[string]interface{} {
+// act runs one action on the run's job.
+func act(engine *octopus.OctopusLiveEngine, router http.Handler, a action, jobID string, tally func() (map[string]int, []string)) map[string]interface{} {
 	res := map[string]interface{}{}
 	switch {
 	case a.Signal != nil:
@@ -118,7 +201,16 @@ func act(engine *octopus.OctopusLiveEngine, a action, jobID string, tally func()
 		st := settledState(engine, jobID)
 		res["state"], res["stored"] = st, st
 	case a.Request != nil:
-		return map[string]interface{}{"unsupported": "request"}
+		res["http"] = send(router, a.Request, jobID)
+		res["state"] = nil
+		switch {
+		case jobID == "":
+			res["stored"] = nil
+		case a.Settle:
+			res["stored"] = settledState(engine, jobID)
+		default:
+			res["stored"] = storedState(engine, jobID, false)
+		}
 	default:
 		return map[string]interface{}{"unsupported": "this action"}
 	}
@@ -201,6 +293,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 	}
 	var runs []map[string]interface{}
 	var engine *octopus.OctopusLiveEngine
+	var router *gin.Engine
 	var mu sync.Mutex
 	calls := map[string]int{}
 	sequence := []string{}
@@ -214,14 +307,12 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 				engine = nil
 				continue
 			}
+			// The engine's own routes, served in process.
+			router = gin.New()
+			engine.MountRoutes(router)
 		}
 		if run.Diagram {
 			runs = append(runs, map[string]interface{}{"diagram": diagram(engine, c.Workflow)})
-			continue
-		}
-		if run.Request != nil {
-			// No HTTP host here.
-			runs = append(runs, map[string]interface{}{"unsupported": "request"})
 			continue
 		}
 		tally := func() (map[string]int, []string) {
@@ -233,6 +324,32 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 			}
 			return snapshot, append([]string{}, sequence...)
 		}
+		if run.Request != nil {
+			// The job starts through the routes, as a client would start it.
+			var before []interface{}
+			for _, a := range run.Before {
+				before = append(before, act(engine, router, a, "", tally))
+			}
+			answer := send(router, run.Request, "")
+			job := answeredJob(answer)
+			res := map[string]interface{}{"http": answer, "state": nil, "stored": nil, "error": nil}
+			if job != "" {
+				res["stored"] = storedState(engine, job, false)
+			}
+			res["calls"], res["sequence"] = tally()
+			if run.Before != nil {
+				res["before"] = before
+			}
+			if run.Then != nil {
+				then := []interface{}{}
+				for _, a := range run.Then {
+					then = append(then, act(engine, router, a, job, tally))
+				}
+				res["then"] = then
+			}
+			runs = append(runs, res)
+			continue
+		}
 		input := map[string]interface{}{}
 		for k, v := range run.Input {
 			input[k] = v
@@ -240,7 +357,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		jobID, _ := input["job_id"].(string)
 		var before []interface{}
 		for _, a := range run.Before {
-			before = append(before, act(engine, a, jobID, tally))
+			before = append(before, act(engine, router, a, jobID, tally))
 		}
 		var events <-chan models.LiveEvent
 		if run.Events {
@@ -282,7 +399,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		if run.Then != nil {
 			then := []interface{}{}
 			for _, a := range run.Then {
-				then = append(then, act(engine, a, jobID, tally))
+				then = append(then, act(engine, router, a, jobID, tally))
 			}
 			res["then"] = then
 		}
@@ -292,6 +409,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 }
 
 func main() {
+	gin.SetMode(gin.ReleaseMode)
 	dir := filepath.Join("..", "..", "cases")
 	if len(os.Args) > 1 {
 		dir = os.Args[1]

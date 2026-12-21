@@ -15,6 +15,63 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.7.0
+
+Not released yet. v1.7.0 implements decision D24, waiting for a signal (see
+the blueprint reference's
+[Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
+Go keeps to v1, so it comes in a minor release. What can break:
+
+- **A request that reaches an `await_signal` step answers `202 Accepted`**,
+  on `/execute` and on declared routes (it answered the route's code, `200`,
+  with the data so far). The answer has `Location` and `{job_id, status,
+  waiting_for, expires_at, status_url}`, plus `output` when the route
+  returned something before the wait. Look the job up at `status_url`
+  (`GET .../result/{job_id}`). The job records `202` as the code its
+  request got.
+- **The signal route needs the engine API key** when the engine has one, or
+  one of the wait's `roles`; a `ToolingAuthorizer` no longer lets a caller
+  in when there is a key. Without a key, the tooling rule still decides,
+  but a caller it turns away gets `401` (it got `403`, or `404` with
+  `Tooling: disabled`).
+- **The long form of `await_signal`** (a map) loads, and is checked: an
+  unknown key, a webhook wait without `verify`, or a key of the other kind
+  of wait is refused. Up to v1.6.0 it failed to parse.
+- **A condition or branches on a wait step are refused at load**
+  (`condition`, `conditions`, `then_steps`, `else_steps`,
+  `branching_step`): they were ignored, as the job pauses first and resumes
+  at the next step. Put the wait in a branch.
+
+What's new:
+
+- **Who may send a person's signal**: `roles` on the wait (a middleware
+  registered in code records the caller's with `c.Set("roles",
+  []string{...})`), and `allow_self` (self-approval is refused by default).
+  `signal.by` is the caller's verified claims.
+- **Webhook signals**: `source: webhook` with `verify` (`hmac_sha256` or
+  `api_key`), `events`, `event_field` and `correlate`, on
+  `POST .../webhook/{name}` and `.../webhook/{name}/{job_id}`. The secret is
+  read from the environment (`secret_env`) on each request. Early
+  deliveries are kept until the job reaches the wait; duplicates answer
+  `already_received`. Activities find the job's own webhook URLs in
+  `_signal_paths`, which answers leave out. A blueprint's auth middleware
+  also runs on these routes: exclude them
+  (`excludes: ["/api/v1.0.0/<workflow>/webhook/*"]`) for a provider that
+  can't send your token.
+- **`GET .../result/{job_id}`**: `202` while the job waits, then what its
+  request would have answered. Whoever started the job, a caller with the
+  wait's `roles`, or the engine API key may look.
+- **New in the API**: `models.SignalWait` and `ParseSignalWait`,
+  `WorkflowStep.SignalWait` and `Wait()`, `WorkflowBlueprint.AllSteps`,
+  `FindStep` and `WebhookStep`, `models.WebhookDelivery` and
+  `WebhookOutcome`, `PipelineManager.DeliverWebhook` (`ports.IWebhookUseCase`),
+  `services.SignalPaths` and `CorrelationText`, and `Wait`, `Correlation`
+  and `ExpiresAt` on `models.Suspension`.
+
+Waits are kept by the suspension store (`SetSuspensionStore`), but early
+webhook signals and the record of waits already taken are kept in memory: a
+restart forgets them.
+
 ### Upgrading to v1.6.0
 
 Go keeps to v1, so this change comes in a minor release. What can break

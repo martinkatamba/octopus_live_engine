@@ -75,12 +75,14 @@ func newPayFlow(t *testing.T, timeout int, failAfterResume bool) *payFlow {
 func (f *payFlow) start(t *testing.T) string {
 	t.Helper()
 	w := do(f.router, "POST", "/api/v1.0.0/pay/start", `{}`, "", nil)
-	if w.Code != http.StatusOK || w.Header().Get("X-Execution-Status") != "AWAITING_SIGNAL" {
+	// Paused (D24): 202, with what the route returned before the wait.
+	if w.Code != http.StatusAccepted || w.Header().Get("X-Execution-Status") != "AWAITING_SIGNAL" {
 		t.Fatalf("start: %d %s %s", w.Code, w.Header().Get("X-Execution-Status"), w.Body.String())
 	}
 	var out map[string]interface{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
-	if out["message"] != "check your phone" {
+	output, _ := out["output"].(map[string]interface{})
+	if output["message"] != "check your phone" || out["waiting_for"] != "payment_result" {
 		t.Fatalf("output before pausing: %v", out)
 	}
 	return w.Header().Get("X-Job-ID")
@@ -148,7 +150,8 @@ func TestSignalHTTPRoute(t *testing.T) {
 	f := newPayFlow(t, 0, false)
 	jobID := f.start(t)
 	path := "/api/v1.0.0/pay/signal/" + jobID
-	if w := do(f.router, "POST", path, `{"signal":"payment_result","status":"successful"}`, "203.0.113.9:1", nil); w.Code != http.StatusForbidden {
+	// No API key: only this machine may send it (D24 keeps the rule).
+	if w := do(f.router, "POST", path, `{"signal":"payment_result","status":"successful"}`, "203.0.113.9:1", nil); w.Code != http.StatusUnauthorized {
 		t.Fatalf("remote signal without auth: %d", w.Code)
 	}
 	if w := do(f.router, "POST", path, `{"signal":"payment_result","status":"successful"}`, "127.0.0.1:1", nil); w.Code != http.StatusOK || f.confirmed.Load() != 1 {
