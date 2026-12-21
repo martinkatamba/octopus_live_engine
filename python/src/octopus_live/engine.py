@@ -197,7 +197,10 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         self.tooling_authorizer = tooling_authorizer
         self.allow_api_key_in_query = allow_api_key_in_query
         self.trusted_proxies = list(trusted_proxies or [])
-        self.blueprint_repo = blueprint_repo or YamlBlueprintRepository(config_dir)
+        # Read once the engine is chosen: on the core, blueprints may wait for
+        # signals (D24).
+        own_repo = blueprint_repo is None
+        self.blueprint_repo = blueprint_repo or YamlBlueprintRepository(config_dir, load=False)
         self.activity_executor = activity_executor or CallableActivityExecutor()
         self.embedded_worker_enabled = embedded_worker_enabled
 
@@ -303,6 +306,13 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                 self.state_store,
                 replication_manager=self.replication_manager
             )
+        if isinstance(self.blueprint_repo, YamlBlueprintRepository) and self.core is not None:
+            # The core waits for signals (D24) and checks a wait when the
+            # blueprint loads: its form, and that it has no condition.
+            self.blueprint_repo.signal_waits = True
+            self.blueprint_repo.engine_check = lambda bp: self.pipeline_manager.sync_blueprint(bp, force=True)
+        if own_repo:
+            self.blueprint_repo.load_directory(config_dir)
         self._models: Dict[str, Type[BaseModel]] = {}
         self._middlewares: List[Any] = []
         # Middleware registered as auth (D30): name to what a caller sends it.
@@ -348,8 +358,11 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         **kwargs: Any
     ) -> "OctopusLiveEngine":
         """Zero-Import convenience initializer loading a blueprint YAML file with auto-configured persistence."""
-        repo = YamlBlueprintRepository(os.path.dirname(yaml_file) or ".")
-        bp = repo.load_file(yaml_file)
+        folder = os.path.dirname(yaml_file) or "."
+        repo = YamlBlueprintRepository(folder, load=False)
+        # Read for its settings; it loads once the engine is chosen, which
+        # says whether it may wait for signals (D24).
+        bp = repo._parse_file(yaml_file) if os.path.isfile(yaml_file) else None
 
         # Merge YAML persistence settings with kwargs
         pers_cfg = bp.persistence if bp and bp.persistence else {}
@@ -361,6 +374,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             persistence=pers_cfg,
             **kwargs
         )
+        repo.load_directory(folder)
+        bp = repo.load_file(yaml_file)
 
         if activity_instance:
             engine.register_activities(activity_instance)
@@ -534,6 +549,59 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         await pm._save(initial_state, bp)
         pm._spawn(pm.execute(bp, dict(data), route=route, method=method, answered=202))
         return pm._snapshot(initial_state, bp)
+
+    # --- Waiting for a signal (decision D24): on the core only ---------------
+
+    @property
+    def signal_waits(self) -> bool:
+        """Whether jobs can wait for a signal (`await_signal`, D24): on the
+        core. The Python engine refuses a blueprint that waits."""
+        return isinstance(self.pipeline_manager, CorePipelineManager)
+
+    async def signal(
+        self, job_id: str, name: str, data: Optional[Dict[str, Any]] = None, by: Optional[Dict[str, Any]] = None
+    ) -> ExecutionState:
+        """Sends the signal a waiting job needs and runs it on from the wait
+        (D24); returns the job once it settles or waits again. The job gets
+        `signal: {name, data, by, timed_out: false}`. `name` is the wait's
+        own, or "" for whichever it is. Raises ValueError when the job isn't
+        waiting, or waits for another signal."""
+        if not self.signal_waits:
+            raise ValueError("waiting for signals (decision D24) needs the core: install octopus-core")
+        return await self.pipeline_manager.signal(job_id, name, data, by)
+
+    def _waiting_blueprint(self, workflow_name: str) -> WorkflowBlueprint:
+        bp = self.blueprint_repo.get(workflow_name)
+        if not bp:
+            raise ValueError(f"Workflow blueprint '{workflow_name}' not found")
+        if not self.signal_waits:
+            raise ValueError("waiting for signals (decision D24) needs the core: install octopus-core")
+        return bp
+
+    async def paused_answer(self, workflow_name: str, job_id: str, output: Optional[Dict[str, Any]] = None):
+        """The answer to a request whose job waits for a signal, as
+        `(202, headers, body)` (D24)."""
+        return await self.pipeline_manager.paused_answer(self._waiting_blueprint(workflow_name), job_id, output)
+
+    async def result_answer(self, workflow_name: str, job_id: str, caller: Dict[str, Any]):
+        """`GET <prefix>/result/<job_id>`'s answer, as `(status, headers, body)`."""
+        return await self.pipeline_manager.result_answer(self._waiting_blueprint(workflow_name), job_id, caller)
+
+    async def signal_answer(
+        self, workflow_name: str, job_id: str, name: Optional[str], data: Dict[str, Any], caller: Dict[str, Any]
+    ):
+        """`POST <prefix>/signal/<job_id>`'s answer, as `(status, headers, body)`."""
+        return await self.pipeline_manager.signal_answer(
+            self._waiting_blueprint(workflow_name), job_id, name, data, caller
+        )
+
+    async def webhook_answer(
+        self, workflow_name: str, name: str, job_id: Optional[str], headers: Dict[str, str], body: bytes
+    ):
+        """`POST <prefix>/webhook/<name>[/<job_id>]`'s answer, as `(status, headers, body)`."""
+        return await self.pipeline_manager.webhook_answer(
+            self._waiting_blueprint(workflow_name), name, job_id, headers, body
+        )
 
     async def get_execution_state(self, job_id: str) -> Optional[ExecutionState]:
         if self.durable_store:

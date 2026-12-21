@@ -6,7 +6,7 @@ compares the results with the expectations. The core (`../crates/octopus-core`)
 must pass every case before it replaces an engine.
 
 ```
-./run.sh            # Go, Rust, Python, .NET, Java and the core; writes results/report.md
+./run.sh            # Go, Rust, Python (both engines), .NET, Java and the core; writes results/report.md
 ./run.sh --strict   # exit 1 if any documented case fails (for CI)
 ```
 
@@ -20,7 +20,13 @@ Java has its own engine. Its runner compiles against the SDK built from
 before then it was `check.py --report-only java`).
 
 The .NET SDK runs on the core through its C ABI (`dotnet-core`), which
-checks the binding as well. It had its own engine until 2026-11-29, when
+checks the binding as well.
+
+The Python SDK runs twice: on its own engine (`python`), and on the core
+(`python-core`, `run.py --engine core`, from 2026-12-21), which checks the
+PyO3 binding and the SDK's routes as well. The second needs `octopus_core`
+built from this checkout in the same Python (`cd ../bindings/python &&
+maturin develop`); CI builds it. It had its own engine until 2026-11-29, when
 that engine was dropped.
 
 ## Layout
@@ -28,7 +34,7 @@ that engine was dropped.
 ```
 cases/NNN_name/blueprint.yaml   an ordinary live-engine blueprint
 cases/NNN_name/case.json        activity scripts, inputs and expectations
-runners/{go,rust,python}/       one small program per engine
+runners/{go,rust,python}/       one small program per engine (python: either of the SDK's engines)
 runners/dotnet/                 the .NET SDK, on the core
 runners/java/                   the Java SDK, on its own engine
 runners/core/                   the core directly; requests go to the engine's route answers

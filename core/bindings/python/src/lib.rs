@@ -15,9 +15,9 @@ use octopus_core::domain::models::{
 };
 use octopus_core::domain::ports::{IActivityExecutor, IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_auth_check, build_middleware_with_hooks, job_list_item, DeclaredRoute, Middleware,
-    MiddlewareHooks, OctopusMiddlewareError, RequestHook, RequestMeta, ResponseMeta, RouteRequest,
-    ToolingDecision, AUTH_CHECK_NAME,
+    build_auth_check, build_middleware_with_hooks, job_list_item, paused_answer, Caller,
+    DeclaredRoute, Middleware, MiddlewareHooks, OctopusMiddlewareError, RequestHook, RequestMeta,
+    ResponseMeta, RouteAnswer, RouteRequest, ToolingDecision, AUTH_CHECK_NAME,
 };
 use octopus_core::json::{Value, ValueMap};
 use octopus_core::net::IpNet;
@@ -207,6 +207,43 @@ fn returned_to_py<'py>(py: Python<'py>, st: &ExecutionState) -> PyResult<Bound<'
         m.insert("route_output".to_string(), Value::Object(out.clone()));
     }
     to_py(py, &v)
+}
+
+/// A route answer as `(status, headers, body)`.
+fn answer_to_py(py: Python<'_>, answer: &RouteAnswer) -> PyResult<(u16, Py<PyAny>, Py<PyAny>)> {
+    let headers = PyDict::new(py);
+    for (k, v) in &answer.headers {
+        headers.set_item(k, v)?;
+    }
+    Ok((
+        answer.status,
+        headers.into_any().unbind(),
+        to_py(py, &answer.body)?.unbind(),
+    ))
+}
+
+/// Who calls a lookup or signal route (D24), from `{api_key_ok,
+/// auth_claims, roles}`, every key optional.
+fn caller_from_py(caller: Option<&Bound<'_, PyDict>>) -> PyResult<Caller> {
+    let Some(c) = caller else {
+        return Ok(Caller::from_context(false, None, None));
+    };
+    let api_key_ok = match c.get_item("api_key_ok")? {
+        Some(v) => v.is_truthy()?,
+        None => false,
+    };
+    let value = |key: &str| -> PyResult<Option<Value>> {
+        c.get_item(key)?
+            .filter(|v| !v.is_none())
+            .map(|v| from_py(&v))
+            .transpose()
+    };
+    let (claims, roles) = (value("auth_claims")?, value("roles")?);
+    Ok(Caller::from_context(
+        api_key_ok,
+        claims.as_ref(),
+        roles.as_ref(),
+    ))
 }
 
 fn run_result(
@@ -703,15 +740,124 @@ impl Engine {
             }
         }
         let answer = py.detach(|| self.inner.read().unwrap().call_route(&declared, req));
-        let headers = PyDict::new(py);
-        for (k, v) in &answer.headers {
-            headers.set_item(k, v)?;
+        answer_to_py(py, &answer)
+    }
+
+    /// The answer to a request whose job is waiting for a signal (D24):
+    /// `(202, headers, body)`, with `Location` (the lookup URL), `X-Job-ID`
+    /// and `X-Execution-Status`, and the body `{job_id, status, waiting_for,
+    /// expires_at, status_url}`, plus `output` when `output` is a non-empty
+    /// dict (what the route had returned before the wait). Raises KeyError
+    /// for an unknown workflow or job.
+    #[pyo3(signature = (workflow, job_id, output = None))]
+    fn paused_answer(
+        &self,
+        py: Python<'_>,
+        workflow: &str,
+        job_id: &str,
+        output: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<(u16, Py<PyAny>, Py<PyAny>)> {
+        let output = opt_map(output)?;
+        let engine = self.inner.read().unwrap();
+        let bp = engine
+            .blueprint_repo
+            .get_blueprint(workflow)
+            .map_err(PyKeyError::new_err)?;
+        let state = engine
+            .get_execution_state(job_id)
+            .map_err(PyKeyError::new_err)?;
+        drop(engine);
+        answer_to_py(py, &paused_answer(&bp, &state, Some(output)))
+    }
+
+    /// `GET <prefix>/result/<job_id>` (D24): `(status, headers, body)`;
+    /// `202` while the job waits or runs, then its answer, `404` for an
+    /// unknown job or another workflow's. `caller` is as for `call_signal`:
+    /// the engine API key, the job's starter (the claims' `sub`) or a role of
+    /// the wait may look.
+    #[pyo3(signature = (workflow, job_id, caller = None))]
+    fn call_result(
+        &self,
+        py: Python<'_>,
+        workflow: &str,
+        job_id: &str,
+        caller: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<(u16, Py<PyAny>, Py<PyAny>)> {
+        let caller = caller_from_py(caller)?;
+        let answer = py.detach(|| {
+            self.inner
+                .read()
+                .unwrap()
+                .call_result(workflow, job_id, &caller)
+        });
+        answer_to_py(py, &answer)
+    }
+
+    /// `POST <prefix>/signal/<job_id>` (D24): a person's signal, which
+    /// resumes the job inside the call; `(status, headers, body)`. `name` is
+    /// the signal's (`?signal=` or the body's `signal`; None or "" for the
+    /// wait's own), `data` the request's body. `caller` is `{api_key_ok,
+    /// auth_claims, roles}`, every key optional: a wait with `roles` takes the
+    /// signal from a caller holding one; otherwise `api_key_ok` is needed.
+    /// `api_key_ok` is whether the request is let in on the engine's key: it
+    /// carries the key, or the engine has none and the tooling rule lets the
+    /// caller in.
+    #[pyo3(signature = (workflow, job_id, name = None, data = None, caller = None))]
+    fn call_signal(
+        &self,
+        py: Python<'_>,
+        workflow: &str,
+        job_id: &str,
+        name: Option<&str>,
+        data: Option<&Bound<'_, PyAny>>,
+        caller: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<(u16, Py<PyAny>, Py<PyAny>)> {
+        let data = opt_map(data)?;
+        let caller = caller_from_py(caller)?;
+        let name = name.unwrap_or("");
+        let answer = py.detach(|| {
+            self.inner
+                .read()
+                .unwrap()
+                .call_signal(workflow, job_id, name, data, &caller)
+        });
+        answer_to_py(py, &answer)
+    }
+
+    /// `POST <prefix>/webhook/<name>[/<job_id>]` (D24): a webhook's signal;
+    /// `(status, headers, body)`. `job_id` is None on the shared URL, where
+    /// the wait's `correlate` finds the job. `headers` is the request's
+    /// headers (names in any case), `body` its raw bytes, which the wait's
+    /// `verify` checks byte for byte. No API key: `verify` decides.
+    #[pyo3(signature = (workflow, name, job_id = None, headers = None, body = None))]
+    fn call_webhook(
+        &self,
+        py: Python<'_>,
+        workflow: &str,
+        name: &str,
+        job_id: Option<&str>,
+        headers: Option<&Bound<'_, PyDict>>,
+        body: Option<&[u8]>,
+    ) -> PyResult<(u16, Py<PyAny>, Py<PyAny>)> {
+        let mut hdrs = BTreeMap::new();
+        if let Some(h) = headers {
+            for (k, v) in h.iter() {
+                let v = match v.extract::<String>() {
+                    Ok(s) => s,
+                    Err(_) => v.str()?.to_string(),
+                };
+                hdrs.insert(k.str()?.to_string(), v);
+            }
         }
-        Ok((
-            answer.status,
-            headers.into_any().unbind(),
-            to_py(py, &answer.body)?.unbind(),
-        ))
+        let job_id = job_id.filter(|j| !j.is_empty());
+        let body = body.unwrap_or(&[]).to_vec();
+        let answer = py.detach(|| {
+            self.inner
+                .read()
+                .unwrap()
+                .call_webhook(workflow, name, job_id, &hdrs, &body)
+        });
+        answer_to_py(py, &answer)
     }
 
     /// The visualizer graph for a workflow, with a job's progress when

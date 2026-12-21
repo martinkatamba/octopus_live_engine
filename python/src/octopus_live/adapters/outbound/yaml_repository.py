@@ -1,5 +1,5 @@
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 import yaml
 from ...domain.models.models import (
     ApiEndpointConfig,
@@ -20,10 +20,18 @@ from ...domain.services.condition_evaluator import validate_blueprint_conditions
 class YamlBlueprintRepository(IBlueprintRepository):
     """Outbound adapter loading declarative YAML blueprints from filesystem."""
 
-    def __init__(self, config_dir: str = "config"):
+    def __init__(self, config_dir: str = "config", load: bool = True):
+        """`load=False` leaves `config_dir` unread, for an engine to set
+        `signal_waits` and `engine_check` first."""
         self.config_dir = config_dir
         self._blueprints: Dict[str, WorkflowBlueprint] = {}
-        self.load_directory(config_dir)
+        # Whether the engine waits for signals (decision D24): on the core.
+        self.signal_waits = False
+        # The engine's own check of a blueprint that waits (the core reads
+        # the waits), run before it is kept; raises ValueError to refuse it.
+        self.engine_check: Optional[Callable[[WorkflowBlueprint], None]] = None
+        if load:
+            self.load_directory(config_dir)
 
     def load_directory(self, config_dir: str) -> None:
         if not os.path.exists(config_dir) or not os.path.isdir(config_dir):
@@ -56,8 +64,10 @@ class YamlBlueprintRepository(IBlueprintRepository):
     def save(self, blueprint: WorkflowBlueprint) -> None:
         # Refused keys, and a rule that does not parse (D2), fail here: the
         # blueprint is never registered.
-        blueprint.validate()
+        blueprint.validate(signal_waits=self.signal_waits)
         validate_blueprint_conditions(blueprint)
+        if self.engine_check is not None and blueprint.has_signal_waits():
+            self.engine_check(blueprint)
         self._blueprints[blueprint.workflow_name] = blueprint
 
     def _parse_file(self, fpath: str) -> Optional[WorkflowBlueprint]:

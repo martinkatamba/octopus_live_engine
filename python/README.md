@@ -16,6 +16,38 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 8.0.0
+
+Not released yet. 8.0.0 runs on `octopus-core` 0.9.0, which pip installs
+with it, and waits for signals on the core (decision D24). What can break:
+
+- **A blueprint with `await_signal` or `human_step` loads on the core**
+  (7.0.0 refused it on both engines). The job pauses at the wait, and the
+  request that reached it answers `202` with `{job_id, status, waiting_for,
+  expires_at, status_url}` (plus `output`, what the route returned before
+  the wait) and a `Location` header, where it was the route's code before.
+  The core checks the wait when the blueprint loads: the long form's keys,
+  and no `condition`, `conditions`, `then_steps`, `else_steps` or
+  `branching_step` on the step.
+- **The Python engine still refuses them** (`engine="python"`, or where
+  there is no core wheel), now saying they need the core.
+- `ExecutionStatus` has `AWAITING_SIGNAL`.
+
+What's new, on the core:
+
+- `GET <prefix>/result/<job_id>` looks a job up: `202` while it waits, then
+  its answer. The engine API key, the job's starter or a role of the wait
+  may look.
+- `POST <prefix>/signal/<job_id>` sends a person's signal (`?signal=` or the
+  body's `signal` names it), and resumes the job inside the request. A wait
+  with `roles` takes it from a caller holding one; otherwise it needs the
+  engine API key (or, without one, the tooling rule).
+- `POST <prefix>/webhook/<name>[/<job_id>]` takes a webhook's signal,
+  checked by the wait's `verify`.
+- `await engine.signal(job_id, name, data, by)` sends a signal from code.
+
+See [Waiting for a signal](../docs/blueprint-reference.md#waiting-for-a-signal).
+
 ### Upgrading to 7.0.0
 
 7.0.0 runs on `octopus-core` 0.8.0, which pip installs with it. What can

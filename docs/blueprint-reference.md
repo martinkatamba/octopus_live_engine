@@ -570,11 +570,12 @@ token. Webhooks prove themselves with `verify`.
 With the in-memory stores, a restart loses every paused job and every kept
 early signal.
 
-Where it works: the core from 0.9.0, Rust from 6.0.0 and .NET from 7.0.0 (both
-on core 0.9.0), and Go from `go/v1.7.0`. Go up to
+Where it works: the core from 0.9.0, Rust from 6.0.0, .NET from 7.0.0 and
+Python from 8.0.0 (all three on core 0.9.0), and Go from `go/v1.7.0`. Go up to
 `go/v1.6.0` waits for a person's signal (the short form) and can't parse the
-long form; Python and Java refuse `await_signal` (from 3.0.0); .NET before
-7.0.0 pauses but can't send a signal.
+long form; Python's own engine (without the core) and Java refuse
+`await_signal` (Python from 3.0.0 to 7.0.0 on either engine, Java from
+3.0.0); .NET before 7.0.0 pauses but can't send a signal.
 
 ### Sagas: compensation and pivot
 
@@ -1302,12 +1303,13 @@ The Python SDK refuses `allowed_initiator_roles` (and its alias
 key and checked it only on `/execute`, against the roles the caller sent in
 `X-User-Roles`, so it didn't restrict who could call.
 
-The Python SDK (from `octopus-live-wire` 3.0.0) and Java (from 3.0.0) also
-refuse `await_signal` and `human_step`, wherever the step is: they don't
-wait for signals yet (D24). Before that both dropped the key, so the job
-didn't wait and the steps after the wait ran without the signal. The core,
-Go, Rust and .NET wait. .NET before 7.0.0 pauses the job but has no way to
-send the signal.
+Java (from 3.0.0) also refuses `await_signal` and `human_step`, wherever
+the step is: it doesn't wait for signals yet (D24). So does the Python SDK
+on its own engine, and on both engines from `octopus-live-wire` 3.0.0 to
+7.0.0; from 8.0.0 it waits on the core. Before 3.0.0 both dropped the key,
+so the job didn't wait and the steps after the wait ran without the signal.
+The core, Go, Rust, .NET and Python on the core wait. .NET before 7.0.0
+pauses the job but has no way to send the signal.
 
 ## Go and Java
 
