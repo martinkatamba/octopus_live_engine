@@ -571,7 +571,7 @@ With the in-memory stores, a restart loses every paused job and every kept
 early signal.
 
 Where it works: the core from 0.9.0, Rust from 6.0.0 and .NET from 7.0.0 (both
-on core 0.9.0), and Go from `go/v1.7.0` (not released yet). Go up to
+on core 0.9.0), and Go from `go/v1.7.0`. Go up to
 `go/v1.6.0` waits for a person's signal (the short form) and can't parse the
 long form; Python and Java refuse `await_signal` (from 3.0.0); .NET before
 7.0.0 pauses but can't send a signal.
