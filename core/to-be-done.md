@@ -2619,13 +2619,21 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Publish the Python D24 release (prepared 2026-12-21): D24 in Python,
+- [x] Publish the Python D24 release (prepared 2026-12-21; published and
+      checked 2026-12-21): D24 in Python,
       on the core (#169, merged as `e10ad2a`). A major, as D24 decided: a
       blueprint that waits loads on the core (7.0.0 refused it), and a
       paused request answers `202`.
+      - Published: `python-wheels` from `08d504c` (#170), uploads done
+        18:01–18:03 UTC. Checked on PyPI: `octopus-core` 0.9.0 with seven
+        wheels (macOS x86_64 and arm64, manylinux and musllinux x86_64
+        and aarch64, Windows x64), `octopus-live-wire` 8.0.0 (wheel and
+        sdist, pinning `octopus-core==0.9.0`), and `octopus-live-engine`
+        still 1.3.0. `python/uv.lock` relocked on 0.9.0 in a follow-up PR;
+        the SDK's tests pass on the published wheel.
       - Python binding `octopus-core` 0.9.0: built on core 0.9.0 (D24),
         with `Engine.paused_answer`, `call_result`, `call_signal` and
-        `call_webhook`. PyPI has 0.8.0; the crates have had 0.9.0 since the
+        `call_webhook`. PyPI had 0.8.0; the crates have had 0.9.0 since the
         D24 release.
       - Python `octopus-live-wire` 8.0.0, pinning `octopus-core==0.9.0`.
         Its README's "Upgrading to 8.0.0" says what can break and what's

@@ -18,8 +18,8 @@ installs this one. The import is `octopus_live` under either name.
 
 ### Upgrading to 8.0.0
 
-Not released yet. 8.0.0 runs on `octopus-core` 0.9.0, which pip installs
-with it, and waits for signals on the core (decision D24). What can break:
+8.0.0 runs on `octopus-core` 0.9.0, which pip installs with it, and waits
+for signals on the core (decision D24). What can break:
 
 - **A blueprint with `await_signal` or `human_step` loads on the core**
   (7.0.0 refused it on both engines). The job pauses at the wait, and the
