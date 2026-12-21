@@ -50,8 +50,8 @@ claims go into any of them.
 
 ## Upgrading to 6.0.0
 
-Not released yet. 6.0.0 runs on the core's next release, which implements decision D24, waiting
-for a signal (see the blueprint reference's
+6.0.0 runs on `octopus-live-core` 0.9.0, which implements decision D24, waiting for a signal (see
+the blueprint reference's
 [Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
 What can break:
 

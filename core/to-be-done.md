@@ -573,8 +573,9 @@ Parts 1–3 are done; see [done.md](done.md). What is left:
         refuses `await_signal` or `human_step` given as anything but a name
         (a map, a list) when the blueprint loads, wherever the step is
         (branches and route steps too), naming D24. The short form still
-        waits. Ships with core 0.8.0, so .NET 6.0.0 and Rust 5.0.0, which
-        are majors already. `the_long_form_of_await_signal_is_refused_until_d24`
+        waits. Shipped in core 0.8.0 and Rust 5.0.0. NuGet 6.0.0 was built
+        before it (from `4baa924`), so .NET never refused the long form:
+        6.0.0 runs past the wait, and 7.0.0 waits. `the_long_form_of_await_signal_is_refused_until_d24`
         covers it. The core and Rust now refuse 045–049 at load; like Go,
         they stay pending on 048 and 049, which D24 must refuse for their
         own reasons.
@@ -2515,9 +2516,18 @@ through the Python SDK.
       also fixes D31's lookup: an activity error mapped without a `code`
       answered 400, not 503. Ships in Java 7.0.0, which isn't on Central
       yet. Tests: `MiddlewareExceptionsTest`.
-- [ ] Publish the D31 release (prepared 2026-12-19). Majors, as for D30:
-      the roles header no longer counts without `roles_header`, and new
-      load refusals.
+- [x] Publish the D31 release (prepared 2026-12-19; published but for
+      Java, checked 2026-12-21). Majors, as for D30: the roles header no
+      longer counts without `roles_header`, and new load refusals.
+      - Published: the crates and Rust 5.0.0 on 2026-12-20 from `b322652`,
+        so they carry #159, #160 and #162 too; PyPI `octopus-core` 0.8.0
+        and `octopus-live-wire` 7.0.0 on 2026-12-20; NuGet 6.0.0 on
+        2026-12-19 from `4baa924`, before #159, #160 and #162 (so without
+        the visualizer's export, the failed end's code or the long form's
+        refusal: 7.0.0 brings the first two, and waits); `go/v1.6.0` on
+        `d8a7dfc`.
+      - Not published: Java 7.0.0, as Central still serves 5.0.0. See
+        "Publish Java `octopus-live-wire`" above, which stays open.
       - `octopus-live-core` and `octopus-live-ffi` 0.8.0, and the Python
         binding `octopus-core` 0.8.0: D31 (roles on keys, `OCTOPUS_API_KEYS`
         with roles, the lookup activity and `cache_seconds`, the roles
@@ -2562,6 +2572,32 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.6.0
          ```
          If the proxy times out, retry after a few minutes.
+- [ ] Publish the D24 release (prepared 2026-12-21). Majors, as D24
+      decided: a paused request answers `202`, and new load refusals.
+      - `octopus-live-core` and `octopus-live-ffi` 0.9.0: D24 (the long
+        form of `await_signal`, webhook waits, the paused answer, the
+        lookup, signal and webhook routes, `Engine::call_*`), and the
+        refusal of a condition or branches on a wait step. The C contract
+        stays version 1: `octopus_paused_answer`, `octopus_call_result`,
+        `octopus_call_signal` and `octopus_call_webhook` are additions.
+      - Rust SDK `octopus_live_engine` 6.0.0, on core 0.9.0.
+      - .NET `OctopusLiveWire` 7.0.0, carrying core 0.9.0's library.
+      - Not in this release: Python, Go and Java, which don't have D24 yet.
+        The Python binding stays `octopus-core` 0.8.0 (its lockfile now
+        records core 0.9.0, as it builds from this checkout); don't run
+        `python-wheels` with `publish`. Java 7.0.0 is still the item
+        above.
+      Each README's "Upgrading to" section says what can break and what's
+      new. Lockfiles change only in their version lines.
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
 - [x] Export the visualizer's picture as PNG, SVG or PDF (planned 2026-12-19,
       asked for on the visualizer): the blueprint, and a job's executed
       path when one is open, so it can go into a ticket, a review or a

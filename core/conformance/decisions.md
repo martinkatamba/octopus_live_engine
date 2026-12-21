@@ -65,6 +65,9 @@ D30 is in every engine from the D30 release (core 0.7.0, Python 6.0.0, .NET 5.0.
 Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
 Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
+D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
+.NET 7.0.0; Go, Python and Java don't have it yet (042–050 stay pending for
+them).
 
 ## D31: roles for API keys, and keys from an activity
 
@@ -792,7 +795,8 @@ D5's route rule.
 
 The core implements D24, so Rust has it through its host, and .NET through
 the C ABI (2026-12-21: the paused answer, the lookup, the signal and the
-webhook each have a call). The core, Rust and .NET pass 042–049. Settled
+webhook each have a call). The core, Rust and .NET pass 042–050. They ship
+it in the D24 release: core 0.9.0, Rust 6.0.0 and .NET 7.0.0. Settled
 while implementing it:
 
 - **The paused answer carries `output`** (decided 2026-12-20): what the

@@ -133,8 +133,8 @@ or when you call `StartWorkerAsync`.
 
 ## Upgrading to 7.0.0
 
-Not released yet. 7.0.0 carries the core's next library, which implements decision D24, waiting
-for a signal (see the blueprint reference's
+7.0.0 carries core 0.9.0's library, which implements decision D24, waiting for a signal (see
+the blueprint reference's
 [Waiting for a signal](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#waiting-for-a-signal)).
 What can break:
 
@@ -143,8 +143,9 @@ What can break:
   `Location` and `{job_id, status, waiting_for, expires_at, status_url}`, plus `output` when the
   route returned something before the wait. Look the job up at `status_url`
   (`GET .../result/{job_id}`).
-- **The long form of `await_signal`** (a map) loads again, and is checked: an unknown key, a
-  webhook wait without `verify`, or a key of the other kind of wait is refused.
+- **The long form of `await_signal`** (a map) waits, and is checked: an unknown key, a webhook
+  wait without `verify`, or a key of the other kind of wait is refused. 6.0.0 loaded it and ran
+  past the wait without stopping.
 - **A condition or branches on a wait step are refused at load** (`condition`, `conditions`,
   `then_steps`, `else_steps`, `branching_step`): they were ignored, as the job pauses first and
   resumes at the next step. Put the wait in a branch.
@@ -168,6 +169,9 @@ What's new:
   answered.
 - **`engine.SignalAsync(jobId, name, data, by)`** sends a signal from code (no HTTP, no access
   check) and returns the job's state once it has run on.
+- **The visualizer exports its picture** as PNG, SVG or PDF (see [the visualizer](#the-visualizer)
+  above), and a failed job's end shows the code it answered (6.0.0 could show `0`). Both came
+  after the 6.0.0 package was built.
 
 ## Upgrading to 6.0.0
 
@@ -189,11 +193,11 @@ What's new:
   - an `api_keys` entry with a field other than `key` and `roles`;
   - `cache_seconds` that isn't a whole number, 0 or more;
   - for an API key middleware without keys of its own, a bad
-    `OCTOPUS_API_KEYS` (the message never shows a key);
-  - `await_signal` or `human_step` given as a map or a list, D24's long
-    form, which isn't implemented yet. Before, the job ran past the wait
-    without stopping. Give the signal's name: `await_signal:
-    manager_approval`.
+    `OCTOPUS_API_KEYS` (the message never shows a key).
+
+  The package on nuget.org was built before the core refused D24's long form
+  of `await_signal` (a map or a list), so 6.0.0 loads it and runs past the
+  wait without stopping. 7.0.0 waits.
 
 What's new:
 

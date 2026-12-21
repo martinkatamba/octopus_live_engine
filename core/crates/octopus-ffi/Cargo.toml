@@ -22,4 +22,4 @@ temporal = ["octopus-core/temporal"]
 duckdb = ["octopus-core/duckdb"]
 
 [dependencies]
-octopus-core = { package = "octopus-live-core", path = "../octopus-core", version = "0.8.0" }
+octopus-core = { package = "octopus-live-core", path = "../octopus-core", version = "0.9.0" }

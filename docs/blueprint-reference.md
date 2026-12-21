@@ -570,8 +570,8 @@ token. Webhooks prove themselves with `verify`.
 With the in-memory stores, a restart loses every paused job and every kept
 early signal.
 
-Where it works: the core, Rust from 6.0.0 and .NET from 7.0.0 (both on the
-core's next release). Go waits for a person's signal (the short form) and
+Where it works: the core from 0.9.0, Rust from 6.0.0 and .NET from 7.0.0 (both
+on core 0.9.0). Go waits for a person's signal (the short form) and
 can't parse the long form; Python and Java refuse `await_signal` (from
 3.0.0); .NET before 7.0.0 pauses but can't send a signal.
 
@@ -1266,12 +1266,12 @@ ignored:
 | `dynamic_branching` (step) | `condition` with `then_steps` and `else_steps`. |
 | `await_signal` together with `async` (step) | One or the other. |
 | `await_signal` or `human_step` (step) given as a list or a number | A name, or the long form's map. |
-| In `await_signal`'s long form: an unknown key, no `name`, a `source` other than `human` or `webhook`, a webhook wait without `verify`, `roles` or `allow_self` on a webhook wait, or `events`, `event_field`, `correlate` or `verify` on a person's wait (D24, from the core's next release; core 0.8.0 refused the long form outright) | The keys the [table](#waiting-for-a-signal) lists, on their kind of wait. |
+| In `await_signal`'s long form: an unknown key, no `name`, a `source` other than `human` or `webhook`, a webhook wait without `verify`, `roles` or `allow_self` on a webhook wait, or `events`, `event_field`, `correlate` or `verify` on a person's wait (D24, from core 0.9.0; core 0.8.0 refused the long form outright) | The keys the [table](#waiting-for-a-signal) lists, on their kind of wait. |
 | Two webhook waits with one name but different settings | One name per webhook wait: its URL names it. The same wait in two branches is fine. |
 | `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
-| `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on an `await_signal` or `human_step` step (D24, from the core's next release; before, they were ignored) | The wait inside a branch: `then_steps: [{id: approve, await_signal: manager_approval}]`. |
+| `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on an `await_signal` or `human_step` step (D24, from core 0.9.0; before, they were ignored) | The wait inside a branch: `then_steps: [{id: approve, await_signal: manager_approval}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
 | An API key map with an empty name or key, a key that isn't a string, or one key under two names | A name and its own key for each caller. |
 | For an API key middleware without keys of its own, an `OCTOPUS_API_KEYS` entry without a name, an empty key, a key with `\|`, an empty role, a role holding `:`, a name given twice, or one key under two names (the message never shows a key) | `name=key` or `name=key:role1\|role2` pairs, separated by commas: a name and its own key for each caller. |
