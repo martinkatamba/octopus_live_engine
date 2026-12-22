@@ -141,15 +141,16 @@ func RegisterLiveRoutesWithConfig(
 		c.JSON(status, gin.H{"error": errType, "detail": detail})
 	}
 
-	extractOrCreateJobID := func(c *gin.Context, payload map[string]interface{}) string {
+	// The client's job ID, with AllowClientJobIDs (D32): X-Job-ID, then the
+	// body's job_id. Never a tracing header (X-Request-ID, X-Correlation-ID)
+	// or ?job_id=, so body is the JSON body alone, before query or path
+	// parameters are merged in.
+	extractOrCreateJobID := func(c *gin.Context, body map[string]interface{}) string {
 		if opts.AllowClientJobIDs {
-			candidates := []string{c.GetHeader("X-Job-ID"), c.GetHeader("X-Request-ID"), c.GetHeader("X-Correlation-ID")}
-			if payload != nil {
-				if j, ok := payload["job_id"].(string); ok {
-					candidates = append(candidates, j)
-				}
+			candidates := []string{c.GetHeader("X-Job-ID")}
+			if j, ok := body["job_id"].(string); ok {
+				candidates = append(candidates, j)
 			}
-			candidates = append(candidates, c.Query("job_id"))
 			for _, id := range candidates {
 				if id != "" && clientJobIDPattern.MatchString(id) {
 					return id
@@ -218,7 +219,11 @@ func RegisterLiveRoutesWithConfig(
 		var status interface{}
 		intentional := false
 		if state != nil {
-			jobID, status = state.JobID, state.Status
+			jobID = state.JobID
+			// A refused job ID (D32) answers no status: no job ran.
+			if !services.IsJobIDRefusal(state) {
+				status = state.Status
+			}
 			if state.ErrorCode != nil && *state.ErrorCode > 0 {
 				code = *state.ErrorCode
 			}
@@ -245,7 +250,7 @@ func RegisterLiveRoutesWithConfig(
 		fields, maskValue := bp.AllMaskFields()
 		out := services.MaskPayload(data, fields, maskValue)
 		for k := range out {
-			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" || k == services.SignalPaths {
+			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" || k == services.SignalPaths || k == services.JobOrigin {
 				delete(out, k)
 			}
 		}
@@ -673,7 +678,9 @@ func RegisterLiveRoutesWithConfig(
 
 				if state != nil {
 					c.Header("X-Job-ID", state.JobID)
-					c.Header("X-Execution-Status", string(state.Status))
+					if !services.IsJobIDRefusal(state) {
+						c.Header("X-Execution-Status", string(state.Status))
+					}
 					c.Header("X-Execution-Duration-Ms", fmt.Sprintf("%.2f", durationMs))
 				}
 
@@ -955,6 +962,13 @@ func RegisterLiveRoutesWithConfig(
 				} else {
 					state, err = workflowUseCase.InitiateAsync(c.Request.Context(), wName, payload)
 				}
+				if refusal := services.AsJobIDRefusal(err); refusal != nil {
+					// A repeated job ID refused (D32): nothing of the job.
+					c.Header("X-Job-ID", jobID)
+					c.JSON(refusal.Code, gin.H{"error": refusal.Type, "detail": refusal.Detail(),
+						"status_code": refusal.Code, "job_id": jobID, "status": nil})
+					return
+				}
 				if err != nil {
 					c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 					return
@@ -1109,6 +1123,8 @@ func RegisterLiveRoutesWithConfig(
 							return
 						}
 					}
+					// The body's own job_id, before the query can set one (D32).
+					jobID := extractOrCreateJobID(c, payload)
 
 					// Ingest query params
 					for k, v := range c.Request.URL.Query() {
@@ -1121,7 +1137,6 @@ func RegisterLiveRoutesWithConfig(
 						payload[p.Key] = p.Value
 					}
 
-					jobID := extractOrCreateJobID(c, payload)
 					payload["job_id"] = jobID
 					clientIP := c.ClientIP()
 					if clientIP == "" {
@@ -1145,7 +1160,9 @@ func RegisterLiveRoutesWithConfig(
 
 					if state != nil {
 						c.Header("X-Job-ID", state.JobID)
-						c.Header("X-Execution-Status", string(state.Status))
+						if !services.IsJobIDRefusal(state) {
+							c.Header("X-Execution-Status", string(state.Status))
+						}
 						c.Header("X-Execution-Duration-Ms", fmt.Sprintf("%.2f", durationMs))
 					}
 

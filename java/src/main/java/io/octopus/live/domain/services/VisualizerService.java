@@ -109,13 +109,13 @@ public class VisualizerService implements IVisualizerUseCase {
                 if (trace.getStepId() != null) {
                     statusMap.put(trace.getStepId(), trace.getStatus());
                     durationMap.put(trace.getStepId(), trace.getDurationMs());
-                    if (trace.getInputPayload() != null) inputMap.put(trace.getStepId(), trace.getInputPayload());
+                    if (trace.getInputPayload() != null) inputMap.put(trace.getStepId(), withoutJobOrigin(trace.getInputPayload()));
                     if (trace.getOutputPayload() != null) outputMap.put(trace.getStepId(), trace.getOutputPayload());
                     if (trace.getErrorMessage() != null) errorMap.put(trace.getStepId(), trace.getErrorMessage());
                 }
                 if (trace.getActivityName() != null && !trace.getActivityName().isBlank()) {
                     statusMap.put(trace.getActivityName(), trace.getStatus());
-                    if (trace.getInputPayload() != null) inputMap.put(trace.getActivityName(), trace.getInputPayload());
+                    if (trace.getInputPayload() != null) inputMap.put(trace.getActivityName(), withoutJobOrigin(trace.getInputPayload()));
                     if (trace.getOutputPayload() != null) outputMap.put(trace.getActivityName(), trace.getOutputPayload());
                 }
             }
@@ -1613,5 +1613,13 @@ public class VisualizerService implements IVisualizerUseCase {
             });
         }
         return true;
+    }
+
+    /** A payload as the visualizer shows it: without the job's origin (decision D32). */
+    private static Map<String, Object> withoutJobOrigin(Map<String, Object> payload) {
+        if (payload == null || !payload.containsKey(PipelineManager.JOB_ORIGIN)) return payload;
+        Map<String, Object> out = new java.util.LinkedHashMap<>(payload);
+        out.remove(PipelineManager.JOB_ORIGIN);
+        return out;
     }
 }

@@ -249,6 +249,15 @@ public class LiveEngine {
     }
 
     /**
+     * Runs a job for a request that isn't a declared route (/execute),
+     * recording where it came from on it (decision D32).
+     */
+    public ExecutionState executeFrom(String workflowName, String route, String method, String clientHost,
+                                      Map<String, Object> payload) {
+        return pipelineManager.executeFrom(workflowName, route, method, clientHost, payload);
+    }
+
+    /**
      * Starts a job in the background, recording where it came from on it.
      * The returned state is the job as first saved; follow it by its job ID.
      */

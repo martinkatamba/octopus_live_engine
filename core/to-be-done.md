@@ -2775,9 +2775,15 @@ through the Python SDK.
         names. Tests: Rust `test_job_ids_come_only_from_x_job_id_or_the_body`
         and `test_a_repeated_job_id_replays_only_the_same_request`; .NET
         `JobIdTests`; Python `test_job_ids.py`.
-  - [ ] Go, the Python engine and Java, each in its own pipeline manager;
-        Java's cache scoped by workflow, method and route; Java's
-        `CorrelationIdMiddleware` ID no longer a job ID.
+  - [x] Go, the Python engine and Java, each in its own pipeline manager
+        (prepared 2026-12-22; see "In the other engines" under D32): the
+        same candidates, origin, checks and refusals as the core; Java's
+        cache scoped by workflow, method and route; Java's
+        `CorrelationIdMiddleware` ID no longer a job ID; Go's wait keeps
+        `_auth_claims` and the origin (the tutorial's 34; Java and the
+        Python engine have no waits). Tests: Go `d32_job_ids_test.go`;
+        Python `test_job_ids.py`, now on both engines; Java
+        `D32JobIdTest`.
   - [ ] Cases where the runner can send headers and a caller: a tracing
         header that isn't the job ID, a changed body (`422`), another
         caller (`409`), a repeat after a restart. 021 stays.
@@ -2846,7 +2852,8 @@ through the Python SDK.
           only the `input` fields and `job_id`. The `allow_self` check
           reads the same. Fix: the wait's `input` keeps the engine's own
           hidden keys (`_auth_claims`, D32's key), which D32 needs too.
-          Fixed in the core with D32 (prepared 2026-12-22).
+          Fixed in the core with D32 (prepared 2026-12-22), and in Go
+          with D32 in the other engines (prepared 2026-12-22).
       - **The Python SDK only:** 2, error bodies are `{"detail"}` where
         the core answers `{error, detail, status_code, job_id, status}`;
         3, an unregistered `input_model`/`output_model` checks nothing;

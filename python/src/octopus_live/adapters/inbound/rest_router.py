@@ -79,7 +79,7 @@ def create_live_router(
         (D27) or a job's webhook URLs (D24), as the core's `public_data`. The
         data is already masked (D5)."""
         return {k: v for k, v in (data or {}).items()
-                if not (isinstance(k, str) and (k.startswith("_injected_") or k in ("_auth_claims", "_signal_paths")))}
+                if not (isinstance(k, str) and (k.startswith("_injected_") or k in ("_auth_claims", "_signal_paths", "_job_origin")))}
 
     # Waiting for a signal (decision D24), on the core: the core builds these
     # answers, as `(status, headers, body)`.

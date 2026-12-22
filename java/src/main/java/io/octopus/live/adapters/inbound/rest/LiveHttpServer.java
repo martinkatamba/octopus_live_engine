@@ -8,6 +8,9 @@ import io.octopus.live.EngineOptions;
 import io.octopus.live.LiveEngine;
 import io.octopus.live.adapters.inbound.VisualizerHtmlRenderer;
 import io.octopus.live.domain.models.*;
+import io.octopus.live.domain.services.JobIdRefusalException;
+import io.octopus.live.domain.services.PipelineManager;
+import io.octopus.live.domain.services.ReplayedFailureException;
 import io.octopus.live.domain.services.middleware.*;
 
 import java.io.IOException;
@@ -115,7 +118,7 @@ public class LiveHttpServer {
 
     /** Keys only trusted middleware sets: a client can't send them (D27). */
     static boolean isInjectedKey(String key) {
-        return key.startsWith("_injected_") || "_auth_claims".equals(key);
+        return key.startsWith("_injected_") || "_auth_claims".equals(key) || PipelineManager.JOB_ORIGIN.equals(key);
     }
 
     /**
@@ -864,7 +867,9 @@ public class LiveHttpServer {
                 trace.setDurationMs(0.5);
                 trace.setInputPayload(excPayload);
                 failedState.getTraces().add(trace);
-                if (engine.getStateStore() != null) {
+                // A stored job is never overwritten (D32): a refused request
+                // naming another's job leaves it as it was.
+                if (engine.getStateStore() != null && engine.getStateStore().getState(reqJobId) == null) {
                     engine.getStateStore().saveState(failedState);
                 }
             }
@@ -906,6 +911,9 @@ public class LiveHttpServer {
                 }
             }
 
+            // The body's own job_id, before the query can set one (D32).
+            Object bodyJobId = payload.get("job_id");
+
             // Ingest query parameters
             Map<String, String> qp = parseQueryParams(uri.getQuery());
             payload.putAll(qp);
@@ -920,7 +928,7 @@ public class LiveHttpServer {
 
             applyInjections(payload, ctx);
 
-            String jobId = extractOrCreateJobId(exchange, payload, ctx);
+            String jobId = extractOrCreateJobId(exchange, bodyJobId, ctx);
             payload.put("job_id", jobId);
 
             long startNano = System.nanoTime();
@@ -928,12 +936,15 @@ public class LiveHttpServer {
                 ExecutionState state = engine.executeEndpointSync(bp.getWorkflowName(), ep, path, method, payload);
                 double durationMs = (System.nanoTime() - startNano) / 1_000_000.0;
 
-                state.setClientHost(ctx.getClientIp());
-                state.setRoute(path);
-                state.setMethod(method);
-                state.setDurationMs(durationMs);
-                if (engine.getStateStore() != null) {
-                    engine.saveExecutionState(state);
+                // A replay leaves the stored job as it was (D32).
+                if (!state.isReplayed()) {
+                    state.setClientHost(ctx.getClientIp());
+                    state.setRoute(path);
+                    state.setMethod(method);
+                    state.setDurationMs(durationMs);
+                    if (engine.getStateStore() != null) {
+                        engine.saveExecutionState(state);
+                    }
                 }
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
@@ -1009,22 +1020,27 @@ public class LiveHttpServer {
                     return;
                 }
 
+                Object bodyJobId = payload.get("job_id");
                 applyInjections(payload, ctx);
 
-                String jobId = extractOrCreateJobId(exchange, payload, ctx);
+                String jobId = extractOrCreateJobId(exchange, bodyJobId, ctx);
                 payload.put("job_id", jobId);
 
                 long startNano = System.nanoTime();
                 try {
-                    ExecutionState state = engine.executeSync(wfName, payload);
+                    // The job records this route, so a repeat is recognised (D32).
+                    ExecutionState state = engine.executeFrom(wfName, uri.getPath(), method, ctx.getClientIp(), payload);
                     double durationMs = (System.nanoTime() - startNano) / 1_000_000.0;
 
-                    state.setClientHost(ctx.getClientIp());
-                    state.setRoute(uri.getPath());
-                    state.setMethod(method);
-                    state.setDurationMs(durationMs);
-                    if (engine.getStateStore() != null) {
-                        engine.saveExecutionState(state);
+                    // A replay leaves the stored job as it was (D32).
+                    if (!state.isReplayed()) {
+                        state.setClientHost(ctx.getClientIp());
+                        state.setRoute(uri.getPath());
+                        state.setMethod(method);
+                        state.setDurationMs(durationMs);
+                        if (engine.getStateStore() != null) {
+                            engine.saveExecutionState(state);
+                        }
                     }
 
                     exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
@@ -1074,14 +1090,21 @@ public class LiveHttpServer {
                     return;
                 }
 
+                Object bodyJobId = payload.get("job_id");
                 applyInjections(payload, ctx);
 
-                String jobId = extractOrCreateJobId(exchange, payload, ctx);
+                String jobId = extractOrCreateJobId(exchange, bodyJobId, ctx);
                 payload.put("job_id", jobId);
 
                 // The engine saves the job before the run starts; saving it
                 // here could overwrite what the run has saved since.
-                ExecutionState state = engine.initiateAsync(wfName, payload, uri.getPath(), method, ctx.getClientIp());
+                ExecutionState state;
+                try {
+                    state = engine.initiateAsync(wfName, payload, uri.getPath(), method, ctx.getClientIp());
+                } catch (JobIdRefusalException refusal) {
+                    sendJobIdRefusal(exchange, refusal);
+                    return;
+                }
 
                 exchange.getResponseHeaders().set("X-Job-ID", state.getJobId());
                 // 202 Accepted: the job runs on; the job records it (D29).
@@ -1210,6 +1233,13 @@ public class LiveHttpServer {
             long startNano,
             Exception ex
         ) throws IOException {
+            if (ex instanceof JobIdRefusalException refusal) {
+                sendJobIdRefusal(exchange, refusal);
+                return;
+            }
+            // A repeat of a failed job answers its failure again and leaves
+            // the stored job as it was (D32).
+            boolean replayed = ex instanceof ReplayedFailureException;
             double durationMs = (System.nanoTime() - startNano) / 1_000_000.0;
             exchange.getResponseHeaders().set("X-Job-ID", jobId);
             exchange.getResponseHeaders().set("X-Execution-Status", "FAILED");
@@ -1306,7 +1336,7 @@ public class LiveHttpServer {
                 failedState.setErrorCode(sc);
                 failedState.setStatusCode(sc);
 
-                if (engine.getStateStore() != null) {
+                if (engine.getStateStore() != null && !replayed) {
                     engine.saveExecutionState(failedState);
                 }
             }
@@ -1321,21 +1351,28 @@ public class LiveHttpServer {
             sendJson(exchange, sc, errBody);
         }
 
-        private String extractOrCreateJobId(HttpExchange exchange, Map<String, Object> payload, LiveRequestContext ctx) {
+        /** A repeated job ID refused (D32): 409 or 422, nothing of the job and no execution status. */
+        private void sendJobIdRefusal(HttpExchange exchange, JobIdRefusalException refusal) throws IOException {
+            exchange.getResponseHeaders().set("X-Job-ID", refusal.getJobId());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("error", refusal.getType());
+            body.put("detail", refusal.getDetail());
+            body.put("status_code", refusal.getCode());
+            body.put("job_id", refusal.getJobId());
+            body.put("status", null);
+            sendJson(exchange, refusal.getCode(), body);
+        }
+
+        /**
+         * The client's job ID (D32): X-Job-ID, then the body's job_id, else a
+         * new one. Never a tracing header (X-Request-ID, X-Correlation-ID),
+         * the CorrelationIdMiddleware's ID or ?job_id=, so bodyJobId is read
+         * from the JSON body alone, before query or path values are merged in.
+         */
+        private String extractOrCreateJobId(HttpExchange exchange, Object bodyJobId, LiveRequestContext ctx) {
             String jobId = exchange.getRequestHeaders().getFirst("X-Job-ID");
-            if (jobId == null || jobId.isBlank()) {
-                jobId = exchange.getRequestHeaders().getFirst("X-Request-ID");
-            }
-            if (jobId == null || jobId.isBlank()) {
-                jobId = exchange.getRequestHeaders().getFirst("X-Correlation-ID");
-            }
-            if ((jobId == null || jobId.isBlank()) && payload != null && payload.get("job_id") != null) {
-                jobId = payload.get("job_id").toString();
-            }
-            // A correlation ID from a custom header, or the one the
-            // CorrelationIdMiddleware generated (a job ID too, D16).
-            if ((jobId == null || jobId.isBlank()) && ctx != null && ctx.getCorrelationId() != null) {
-                jobId = ctx.getCorrelationId();
+            if ((jobId == null || jobId.isBlank()) && bodyJobId != null) {
+                jobId = bodyJobId.toString();
             }
             if (jobId == null || jobId.isBlank()) {
                 jobId = io.octopus.live.domain.services.JobIds.newJobId();
