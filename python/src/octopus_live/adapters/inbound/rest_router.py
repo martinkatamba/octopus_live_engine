@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
-from ...domain.services.answer_code import error_status_code, failure_code, settled_by as settle_trace
+from ...domain.services.answer_code import error_status_code, failure_code, is_job_id_refusal, settled_by as settle_trace
 from ...domain.services.job_ids import new_job_id
 from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
@@ -40,15 +40,32 @@ def create_live_router(
             if not hmac.compare_digest(req_key.encode("utf-8"), api_key.encode("utf-8")):
                 raise HTTPException(status_code=401, detail="Unauthorized API Key")
 
-    def extract_or_create_job_id(request: Request, payload: Optional[Dict[str, Any]] = None) -> str:
-        job_id = request.headers.get("X-Job-ID") or request.headers.get("X-Request-ID") or request.headers.get("X-Correlation-ID")
-        if not job_id and payload and isinstance(payload, dict):
-            job_id = payload.get("job_id")
-        if not job_id:
-            job_id = request.query_params.get("job_id")
-        if not job_id:
-            job_id = new_job_id()
-        return str(job_id)
+    def extract_or_create_job_id(request: Request, body: Optional[Dict[str, Any]] = None) -> str:
+        """The client's job ID (decision D32): `X-Job-ID`, then the body's
+        `job_id`, else a new one. Never a tracing header (`X-Request-ID`,
+        `X-Correlation-ID`) or `?job_id=`, so `body` is the JSON body alone,
+        before query or path parameters are merged in."""
+        job_id = request.headers.get("X-Job-ID")
+        if not job_id and isinstance(body, dict):
+            job_id = body.get("job_id")
+        return str(job_id) if job_id else new_job_id()
+
+    def job_id_refused(state: ExecutionState) -> Optional[JSONResponse]:
+        """A repeated job ID refused (decision D32): 409 or 422, nothing of
+        the job and no execution status."""
+        if not is_job_id_refusal(state):
+            return None
+        return JSONResponse(
+            {
+                "error": state.error_type,
+                "detail": state.error,
+                "status_code": state.error_code,
+                "job_id": state.job_id,
+                "status": None,
+            },
+            status_code=state.error_code,
+            headers={"X-Job-ID": state.job_id},
+        )
 
     guard = tooling_guard or ToolingGuard(api_key=api_key, allow_api_key_in_query=allow_api_key_in_query)
     tooling = [Depends(guard)]
@@ -325,6 +342,8 @@ def create_live_router(
                 start_time = time.perf_counter()
                 state = await workflow_use_case.execute_sync(w_name, payload, route=f"{pfx}/execute", method="POST")
                 duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                if (refused := job_id_refused(state)) is not None:
+                    return refused
 
                 response.headers["X-Job-ID"] = state.job_id
                 response.headers["X-Execution-Status"] = state.status.value
@@ -370,6 +389,8 @@ def create_live_router(
                 state = await workflow_use_case.initiate_async(
                     w_name, payload, route=request.url.path, method=request.method
                 )
+                if (refused := job_id_refused(state)) is not None:
+                    return refused
                 response.headers["X-Job-ID"] = state.job_id
                 return {
                     "status": "INITIATED",
@@ -563,13 +584,14 @@ def create_live_router(
                             payload.update(body.dict())
                         elif isinstance(body, dict):
                             payload.update(body)
+                        # The body's own job_id, before the query can set one (D32).
+                        job_id = extract_or_create_job_id(request, payload)
 
                         for k, v in request.query_params.items():
                             payload[k] = v
                         for k, v in request.path_params.items():
                             payload[k] = v
 
-                        job_id = extract_or_create_job_id(request, payload)
                         payload["job_id"] = job_id
                         extract_injections(request, payload)
 
@@ -582,6 +604,8 @@ def create_live_router(
                             method=ep_method
                         )
                         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                        if (refused := job_id_refused(state)) is not None:
+                            return refused
 
                         # The code the job was answered with: a settle step's
                         # own (decision D29), else the route's.
@@ -675,14 +699,15 @@ def create_live_router(
                                     payload.update(body_json)
                             except Exception:
                                 pass
-                        
+                        # The body's own job_id, before the query can set one (D32).
+                        job_id = extract_or_create_job_id(request, payload)
+
                         # Merge query params and path params
                         for k, v in request.query_params.items():
                             payload[k] = v
                         for k, v in request.path_params.items():
                             payload[k] = v
 
-                        job_id = extract_or_create_job_id(request, payload)
                         payload["job_id"] = job_id
                         extract_injections(request, payload)
 
@@ -695,6 +720,8 @@ def create_live_router(
                             method=ep_method
                         )
                         duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                        if (refused := job_id_refused(state)) is not None:
+                            return refused
 
                         # The code the job was answered with: a settle step's
                         # own (decision D29), else the route's.

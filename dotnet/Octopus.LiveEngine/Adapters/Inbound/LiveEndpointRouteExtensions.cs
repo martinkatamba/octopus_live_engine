@@ -38,25 +38,58 @@ public static class LiveEndpointRouteExtensions
                 context.Request.Headers["X-API-Key"].FirstOrDefault(),
                 context.Request.Query["api_key"].FirstOrDefault());
 
-        string ExtractOrCreateJobId(HttpContext context, Dictionary<string, object>? payload = null)
+        // The job ID a client sent (D32): X-Job-ID, then the body's job_id; null for none.
+        // Never a tracing header (X-Request-ID, X-Correlation-ID) or ?job_id=, so `body` is
+        // the JSON body alone, before query or route values are merged in.
+        static string? ClientJobId(HttpContext context, Dictionary<string, object>? body)
         {
-            var jobId = context.Request.Headers["X-Job-ID"].FirstOrDefault()
-                ?? context.Request.Headers["X-Request-ID"].FirstOrDefault()
-                ?? context.Request.Headers["X-Correlation-ID"].FirstOrDefault();
-
-            if (string.IsNullOrEmpty(jobId) && payload != null && payload.TryGetValue("job_id", out var jVal) && jVal != null)
+            var jobId = context.Request.Headers["X-Job-ID"].FirstOrDefault();
+            if (string.IsNullOrEmpty(jobId) && body != null && body.TryGetValue("job_id", out var jVal) && jVal != null)
             {
                 jobId = jVal.ToString();
             }
-            if (string.IsNullOrEmpty(jobId))
+            return string.IsNullOrEmpty(jobId) ? null : jobId;
+        }
+
+        // A repeat of a stored job (D32): the core replays it or refuses the request, and
+        // the route must not save over it. Only a client's own job ID can repeat one.
+        async Task<bool> IsRepeat(string? clientJobId) =>
+            clientJobId != null && await workflowUseCase.GetExecutionStateAsync(clientJobId) != null;
+
+        // A repeated job ID the core refused (D32): 409 or 422, nothing of the job and no
+        // execution status. Nothing is saved. A run's refusal comes with its unsaved
+        // state; /initiate's is an error whose message starts "<type>: ".
+        static IResult? JobIdRefusal(HttpContext context, Exception ex, string jobId)
+        {
+            if (ex is not OctopusCoreException core) return null;
+            static int RefusalCode(string? kind) => kind switch
             {
-                jobId = context.Request.Query["job_id"].FirstOrDefault();
-            }
-            if (string.IsNullOrEmpty(jobId))
+                "JobIdInUse" or "JobInProgress" => StatusCodes.Status409Conflict,
+                "JobIdReused" => StatusCodes.Status422UnprocessableEntity,
+                _ => 0,
+            };
+            string kind, detail;
+            if (core.State != null)
             {
-                jobId = JobIds.NewJobId();
+                if (RefusalCode(core.Kind) == 0 || core.State.ErrorCode != RefusalCode(core.Kind)) return null;
+                (kind, detail) = (core.Kind, core.Message);
             }
-            return jobId;
+            else
+            {
+                var sep = core.Message.IndexOf(": ", StringComparison.Ordinal);
+                if (sep <= 0 || RefusalCode(core.Message[..sep]) == 0) return null;
+                (kind, detail) = (core.Message[..sep], core.Message[(sep + 2)..]);
+            }
+            var code = RefusalCode(kind);
+            context.Response.Headers["X-Job-ID"] = jobId;
+            return Results.Json(new
+            {
+                error = kind,
+                detail,
+                status_code = code,
+                job_id = jobId,
+                status = (string?)null
+            }, statusCode: code);
         }
 
         // Who may use the tooling routes (the visualizer, history, streams, diagrams and
@@ -640,7 +673,9 @@ public static class LiveEndpointRouteExtensions
                 }
 
                 if (!CheckAuth(ctx)) return Results.Unauthorized();
-                var jobId = ExtractOrCreateJobId(ctx, payload);
+                var clientJobId = ClientJobId(ctx, payload);
+                var jobId = clientJobId ?? JobIds.NewJobId();
+                var repeat = await IsRepeat(clientJobId);
                 payload["job_id"] = jobId;
                 var clientIp = ExtractClientIp(ctx);
                 payload["client_ip"] = clientIp;
@@ -653,13 +688,17 @@ public static class LiveEndpointRouteExtensions
                     var state = await workflowUseCase.ExecuteSyncAsync(wfName, payload, ctx.RequestAborted);
                     sw.Stop();
 
-                    state.ClientHost = clientIp;
-                    state.Route = $"{prefix}/execute";
-                    state.Method = "POST";
-                    state.DurationMs = sw.Elapsed.TotalMilliseconds;
-                    if (engine.StateStore != null)
+                    // A replay leaves the stored job as it was (D32).
+                    if (!repeat)
                     {
-                        await engine.StateStore.SaveStateAsync(state);
+                        state.ClientHost = clientIp;
+                        state.Route = $"{prefix}/execute";
+                        state.Method = "POST";
+                        state.DurationMs = sw.Elapsed.TotalMilliseconds;
+                        if (engine.StateStore != null)
+                        {
+                            await engine.StateStore.SaveStateAsync(state);
+                        }
                     }
 
                     ctx.Response.Headers["X-Job-ID"] = state.JobId;
@@ -689,15 +728,20 @@ public static class LiveEndpointRouteExtensions
                 catch (Exception ex)
                 {
                     sw.Stop();
+                    if (JobIdRefusal(ctx, ex, jobId) is { } refused) return refused;
                     // The engine stored the failed run, with its traces and the blueprint's
                     // mapped code: add what the route knows rather than replace the job.
+                    // A replayed failure leaves it as it was (D32).
                     var job = await workflowUseCase.GetExecutionStateAsync(jobId);
                     if (job != null)
                     {
-                        job.Route = $"{prefix}/execute";
-                        job.Method = "POST";
-                        job.ClientHost = clientIp;
-                        job.DurationMs = sw.Elapsed.TotalMilliseconds;
+                        if (!repeat)
+                        {
+                            job.Route = $"{prefix}/execute";
+                            job.Method = "POST";
+                            job.ClientHost = clientIp;
+                            job.DurationMs = sw.Elapsed.TotalMilliseconds;
+                        }
                     }
                     else
                     {
@@ -718,7 +762,7 @@ public static class LiveEndpointRouteExtensions
                             Data = new Dictionary<string, object>(payload)
                         };
                     }
-                    if (engine.StateStore != null)
+                    if (engine.StateStore != null && !repeat)
                     {
                         await engine.StateStore.SaveStateAsync(job);
                     }
@@ -758,7 +802,7 @@ public static class LiveEndpointRouteExtensions
                 }
 
                 if (!CheckAuth(ctx)) return Results.Unauthorized();
-                var jobId = ExtractOrCreateJobId(ctx, payload);
+                var jobId = ClientJobId(ctx, payload) ?? JobIds.NewJobId();
                 payload["job_id"] = jobId;
                 var clientIp = ExtractClientIp(ctx);
                 payload["client_ip"] = clientIp;
@@ -766,8 +810,16 @@ public static class LiveEndpointRouteExtensions
                 InjectAuthContext(ctx, payload);
 
                 // The job records where it came from, as a declared route's does.
-                var state = await workflowUseCase.InitiateFromAsync(
-                    wfName, ctx.Request.Path.Value, ctx.Request.Method, payload, ctx.RequestAborted);
+                ExecutionState state;
+                try
+                {
+                    state = await workflowUseCase.InitiateFromAsync(
+                        wfName, ctx.Request.Path.Value, ctx.Request.Method, payload, ctx.RequestAborted);
+                }
+                catch (Exception ex) when (JobIdRefusal(ctx, ex, jobId) is { } refused)
+                {
+                    return refused;
+                }
                 ctx.Response.Headers["X-Job-ID"] = state.JobId;
                 // Accepted: the job runs on after the answer (D29).
                 return Results.Json(new
@@ -975,6 +1027,8 @@ public static class LiveEndpointRouteExtensions
                         }
                         catch { }
                     }
+                    // The body's own job_id, before the query can set one (D32).
+                    var clientJobId = ClientJobId(ctx, payload);
 
                     // Extract query params
                     foreach (var q in ctx.Request.Query)
@@ -987,7 +1041,8 @@ public static class LiveEndpointRouteExtensions
                         if (rv.Value != null) payload[rv.Key] = rv.Value.ToString()!;
                     }
 
-                    var jobId = ExtractOrCreateJobId(ctx, payload);
+                    var jobId = clientJobId ?? JobIds.NewJobId();
+                    var repeat = await IsRepeat(clientJobId);
                     payload["job_id"] = jobId;
                     var clientIp = ExtractClientIp(ctx);
                     payload["client_ip"] = clientIp;
@@ -1000,6 +1055,40 @@ public static class LiveEndpointRouteExtensions
                     try
                     {
                         state = await workflowUseCase.ExecuteEndpointSyncAsync(wfName, ep, epRoute, epMethod, payload, ctx.RequestAborted);
+                    }
+                    catch (Exception ex) when (JobIdRefusal(ctx, ex, jobId) is { } refused)
+                    {
+                        sw.Stop();
+                        if (pipeline != null)
+                        {
+                            var after = new ExecutionState { JobId = jobId, WorkflowName = wfName };
+                            var code = ((OctopusCoreException)ex).State?.ErrorCode ?? StatusCodes.Status409Conflict;
+                            await pipeline.ProcessPostAsync(ctx, "", code, sw.Elapsed.TotalMilliseconds, after);
+                        }
+                        return refused;
+                    }
+                    catch (Exception) when (repeat)
+                    {
+                        // A repeat of a failed job replays its failure (D32); the stored job
+                        // stays as it was.
+                        sw.Stop();
+                        var stored = await workflowUseCase.GetExecutionStateAsync(jobId);
+                        var statusCode = stored?.StatusCode is int sc and >= 400 and < 600 ? sc
+                            : stored?.ErrorCode is int ec and >= 400 and < 600 ? ec : 500;
+                        ctx.Response.Headers["X-Job-ID"] = jobId;
+                        ctx.Response.Headers["X-Execution-Status"] = stored?.Status.ToString() ?? "FAILED";
+                        if (pipeline != null)
+                        {
+                            var after = stored ?? new ExecutionState { JobId = jobId, WorkflowName = wfName };
+                            await pipeline.ProcessPostAsync(ctx, "", statusCode, sw.Elapsed.TotalMilliseconds, after);
+                        }
+                        return Results.Json(new
+                        {
+                            error = stored?.ErrorType ?? "WorkflowExecutionError",
+                            detail = stored?.Error,
+                            status_code = statusCode,
+                            details = new Dictionary<string, object>()
+                        }, statusCode: statusCode);
                     }
                     catch (OctopusMiddlewareException omEx)
                     {
@@ -1160,13 +1249,17 @@ public static class LiveEndpointRouteExtensions
                     }
 
                     sw.Stop();
-                    state.ClientHost = clientIp;
-                    state.Route = epRoute;
-                    state.Method = epMethod;
-                    state.DurationMs = sw.Elapsed.TotalMilliseconds;
-                    if (engine.StateStore != null)
+                    // A replay leaves the stored job as it was (D32).
+                    if (!repeat)
                     {
-                        await engine.StateStore.SaveStateAsync(state);
+                        state.ClientHost = clientIp;
+                        state.Route = epRoute;
+                        state.Method = epMethod;
+                        state.DurationMs = sw.Elapsed.TotalMilliseconds;
+                        if (engine.StateStore != null)
+                        {
+                            await engine.StateStore.SaveStateAsync(state);
+                        }
                     }
 
                     ctx.Response.Headers["X-Job-ID"] = state.JobId;
