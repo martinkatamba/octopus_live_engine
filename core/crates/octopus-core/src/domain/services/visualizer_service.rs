@@ -9,6 +9,7 @@ use crate::domain::ports::{IBlueprintRepository, IStateStore, IVisualizerCompile
 use crate::domain::services::condition_evaluator::ConditionEvaluator;
 use crate::domain::services::masking_service::mask_payload;
 use crate::domain::services::middleware::glob_match;
+use crate::domain::services::pipeline_manager::JOB_ORIGIN;
 use crate::domain::services::saga_manager::compensation_trace_id;
 use crate::json::{Value, ValueMap};
 use crate::vmap;
@@ -108,6 +109,14 @@ fn jump_edge_attrs(taken: bool, has_live_execution: bool) -> ValueMap {
             "opacity" => opacity,
         }),
     }
+}
+
+/// A payload as the visualizer shows it: masked, without the job's origin
+/// (D32), which only the engine reads.
+fn shown_payload(m: &ValueMap, fields: &[String], mask_val: &str) -> Value {
+    let mut out = mask_payload(m, fields, mask_val);
+    out.remove(JOB_ORIGIN);
+    Value::Object(out)
 }
 
 /// A `settle` step ends the job there, so its path doesn't go on to the
@@ -965,10 +974,10 @@ pub fn compile_diagram(
                 .or_else(|| output_map.get(&step.activity));
 
             let inp_masked = inp_raw
-                .map(|m| Value::Object(mask_payload(m, &fields, &mask_val)))
+                .map(|m| shown_payload(m, &fields, &mask_val))
                 .unwrap_or(Value::Null);
             let out_masked = out_raw
-                .map(|m| Value::Object(mask_payload(m, &fields, &mask_val)))
+                .map(|m| shown_payload(m, &fields, &mask_val))
                 .unwrap_or(Value::Null);
 
             let mut node_data = vmap! {
@@ -1858,12 +1867,12 @@ pub fn compile_diagram(
         let inp_masked = input_map
             .get(&exc_key)
             .or_else(|| input_map.get(exc_act_name))
-            .map(|m| Value::Object(mask_payload(m, &fields, &mask_val)))
+            .map(|m| shown_payload(m, &fields, &mask_val))
             .unwrap_or(Value::Null);
         let out_masked = output_map
             .get(&exc_key)
             .or_else(|| output_map.get(exc_act_name))
-            .map(|m| Value::Object(mask_payload(m, &fields, &mask_val)))
+            .map(|m| shown_payload(m, &fields, &mask_val))
             .unwrap_or(Value::Null);
 
         let mut exc_node = vmap! {

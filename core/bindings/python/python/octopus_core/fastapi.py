@@ -66,18 +66,16 @@ def create_app(engine: Engine, title: str = "OCTOPUS Live Engine (core)", run_in
                             status_code=400,
                         )
                     payload = parsed
+                # The body's own job_id, before the query can set one (D32).
+                body_job_id = payload.get("job_id") if isinstance(payload.get("job_id"), str) else ""
                 payload.update(request.query_params)
                 payload.update(request.path_params)
                 h = request.headers
                 req = {
                     "payload": payload,
-                    "job_id_candidates": [
-                        h.get("X-Job-ID", ""),
-                        h.get("X-Request-ID", ""),
-                        h.get("X-Correlation-ID", ""),
-                        payload.get("job_id") if isinstance(payload.get("job_id"), str) else "",
-                        request.query_params.get("job_id", ""),
-                    ],
+                    # X-Job-ID, then the body's job_id: never a tracing header
+                    # or ?job_id= (D32).
+                    "job_id_candidates": [h.get("X-Job-ID", ""), body_job_id],
                     "client_ip": request.client.host if request.client else "",
                     "raw": request.query_params.get("raw") in ("true", "1"),
                 }
