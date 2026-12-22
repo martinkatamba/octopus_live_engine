@@ -2750,7 +2750,9 @@ through the Python SDK.
         (`choose_job_id` and the security audit's dispatch); the caller
         (D30's `auth`, `client_id`, `user_id`) and the payload's SHA-256
         (canonical JSON, before injections) kept with the job, in a hidden
-        data key that answers and the visualizer leave out; the replay
+        data key that answers and the visualizer leave out, and that a
+        wait's `input` keeps (the tutorial's 34, below, is the same trap
+        for `_auth_claims`); the replay
         cache, then the store, checked before a run; `422 JobIdReused`,
         `409 JobIdInUse` and `409 JobInProgress`; a waiting job's paused
         `202` again; failed and rolled-back jobs replayed too (answer 3);
@@ -2769,9 +2771,12 @@ through the Python SDK.
         line, with the releases. A major in each SDK (Go stays v1): each
         "Upgrading to" says tracing headers and `?job_id=` no longer pick
         the job, and a repeat can now be refused.
-- [ ] Fix what the tutorial found (31 issues, found with
-      `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0; triaged
-      2026-12-21 against `main`, so all are still in Python 8.0.0). The
+- [ ] Fix what the tutorial found (34 issues). 1–31 were found with
+      `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
+      2026-12-21 against `main`, and checked again by the tutorial on
+      8.0.0, where each one its lessons pin still reproduces. 32–34 are
+      about signals, new in 8.0.0, found in its Lesson 17 and triaged
+      2026-12-22 by reading the code. The
       list is `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, in
       the tutorials folder next to this repo (not in it), with the lesson
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
@@ -2802,6 +2807,31 @@ through the Python SDK.
         17, a step's own `mask_value` is ignored; 24, a loop step's
         `compensation` never runs; 26, the engine's own auth refusals get
         an `X-Job-ID` but aren't in `/api/jobs`.
+      - **Signals (D24), the core, found in the code:**
+        - 32, a restart strands every paused job, even in SQLite: the job
+          record survives (`result/` still answers `202`), but its wait,
+          its timeout and any kept early webhook signal don't, so a signal
+          gets `404 NoSuspension`, the timeout never fires, and a late
+          webhook is accepted and dropped. The core and Go ship only an
+          in-memory suspension store (`MemorySuspensions`), no SDK sets a
+          durable one, and nothing calls `restore_suspensions` at start.
+          D24 keeps waits "in the suspension store", and the reference's
+          "with the in-memory stores, a restart loses every paused job" is
+          true of every store today. Needs suspensions and early signals
+          in each job store (SQLite, Postgres, MySQL, SQL Server, Redis),
+          re-armed at start; until then the reference should say waits
+          are lost on every store.
+        - 33, a signal's data isn't checked before the wait is taken: a
+          misspelled field (`{"aproved": true}`) is taken as the decision,
+          and a second signal gets `404 NoSuspension`. A model on the wait,
+          checked first, answering `422` and leaving the job waiting, needs
+          a decision.
+        - 34, with `input:` on a wait, whoever started the job gets `403`
+          from `result/` once it's done: `started_by` (`routes.rs`) reads
+          `_auth_claims` from the job's data, and the resumed job keeps
+          only the `input` fields and `job_id`. The `allow_self` check
+          reads the same. Fix: the wait's `input` keeps the engine's own
+          hidden keys (`_auth_claims`, D32's key), which D32 needs too.
       - **The Python SDK only:** 2, error bodies are `{"detail"}` where
         the core answers `{error, detail, status_code, job_id, status}`;
         3, an unregistered `input_model`/`output_model` checks nothing;
@@ -2817,9 +2847,11 @@ through the Python SDK.
         15's README sentence, unless the code changes.
       - **Unclear:** 20, a store set in code loses to the blueprint's,
         though the reference says the code's wins.
-      - Order: D32 first, then the rest of the security group, then the
+      - Order: D32 first, with 34 (the same hidden keys), then the rest of
+        the security group, then 32 (waits that a restart loses), then the
         wrong answers (1, 2, 11, 22, 23), then typos that load (3, 6, 7,
-        18: load refusals, so majors), then the docs.
+        18: load refusals, so majors), then the docs. 11 and 33 need
+        decisions first.
 - [ ] Draw jumps in the visualizer (found 2026-12-22 on the tutorial's
       shop, a `jump_to` in a `then` branch). The engine jumps, but no
       visualizer drew `jump_to`: the core's (so Rust, .NET and Python on
