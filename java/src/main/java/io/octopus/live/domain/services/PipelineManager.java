@@ -14,6 +14,9 @@ import io.octopus.live.domain.ports.IStateStore;
 import io.octopus.live.domain.services.middleware.ActivityTimeoutException;
 import io.octopus.live.domain.services.middleware.OctopusMiddlewareException;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.time.Instant;
@@ -22,7 +25,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +48,16 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     private final ConditionEvaluator conditionEvaluator;
     private final SagaManager sagaManager;
     private final IdempotencyManager idempotencyManager;
+    /** The job IDs running here (decision D32): claimed before a run, released when it ends. */
+    private final Set<String> claims = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The data key a job keeps who started it and what they sent (decision
+     * D32). Answers and the visualizer leave it out; activities see it.
+     */
+    public static final String JOB_ORIGIN = "_job_origin";
+    private static final ObjectMapper CANONICAL = new ObjectMapper()
+            .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
     /** Async outcomes by "jobId|stepId", oldest first; at most MAX_ASYNC_OUTCOMES. */
     private final LinkedHashMap<String, AsyncOutcome> asyncOutcomes = new LinkedHashMap<>();
@@ -88,12 +104,29 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             String method,
             Map<String, Object> payload
     ) {
-        return execute(workflowName, endpoint, route, method, payload, null, null);
+        return execute(workflowName, endpoint, route, method, payload, null, null, false);
+    }
+
+    /**
+     * Runs a job for a request that isn't a declared route (/execute),
+     * recording where it came from on it, so a repeat of the request is
+     * recognised (decision D32).
+     */
+    public ExecutionState executeFrom(String workflowName, String route, String method, String clientHost,
+                                      Map<String, Object> payload) {
+        return execute(workflowName, null, "", "", payload, new Origin(route, method, clientHost), null, false);
     }
 
     /** Where a job was started from, recorded on it instead of the route matched (/initiate). */
     private record Origin(String route, String method, String clientHost) {}
 
+    /**
+     * Runs a job. A job ID the engine already has replays or is refused
+     * (decision D32): a refusal throws {@link JobIdRefusalException}, a
+     * replayed failure {@link ReplayedFailureException}, and a replay comes
+     * back {@linkplain ExecutionState#isReplayed() marked}. {@code claimed}:
+     * the ID was checked and claimed already, as /initiate does before its run.
+     */
     private ExecutionState execute(
             String workflowName,
             WorkflowBlueprint.ApiEndpointConfig endpoint,
@@ -101,7 +134,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             String method,
             Map<String, Object> payload,
             Origin origin,
-            Integer answered
+            Integer answered,
+            boolean claimed
     ) {
         WorkflowBlueprint blueprint = blueprintRepo.getBlueprint(workflowName);
         if (blueprint == null) {
@@ -111,11 +145,179 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         String jobId = payload != null && payload.get("job_id") != null && !payload.get("job_id").toString().isBlank()
                 ? payload.get("job_id").toString()
                 : JobIds.newJobId();
-
-        ExecutionState cached = idempotencyManager.get(jobId);
-        if (cached != null) {
-            return cached;
+        String[] place = requestPlace(blueprint, endpoint, route, method, origin);
+        String idemKey = replayKey(workflowName, place[0], place[1], jobId);
+        Map<String, Object> jobOrigin = requestOrigin(payload);
+        if (!claimed) {
+            ExecutionState repeat = claimJobId(blueprint, jobId, idemKey, place[0], place[1], jobOrigin);
+            if (repeat != null) return repeat;
         }
+        Map<String, Object> runPayload = payload != null ? new HashMap<>(payload) : new HashMap<>();
+        runPayload.put("job_id", jobId);
+        runPayload.put(JOB_ORIGIN, jobOrigin);
+        try {
+            return runJob(blueprint, workflowName, endpoint, route, method, runPayload, origin, answered, idemKey);
+        } finally {
+            claims.remove(jobId);
+        }
+    }
+
+    private static String replayKey(String workflowName, String route, String method, String jobId) {
+        return workflowName + "|" + (method != null ? method.toUpperCase() : "") + "|" + (route != null ? route : "") + "|" + jobId;
+    }
+
+    /** The declared route a request matched, if any. */
+    private static WorkflowBlueprint.ApiEndpointConfig targetEndpoint(WorkflowBlueprint blueprint,
+            WorkflowBlueprint.ApiEndpointConfig endpoint, String route, String method) {
+        if (endpoint == null && route != null && !route.isBlank() && blueprint.getApi() != null) {
+            for (WorkflowBlueprint.ApiEndpointConfig ep : blueprint.getApi()) {
+                if (route.equalsIgnoreCase(ep.getRoute()) || route.endsWith(ep.getRoute()) || ep.getRoute().endsWith(route)) {
+                    if (method == null || method.isBlank() || ep.getMethod() == null || method.equalsIgnoreCase(ep.getMethod())) {
+                        return ep;
+                    }
+                }
+            }
+        }
+        return endpoint;
+    }
+
+    /** The route and method a job records: the request's, else its declared route's, else where it started. */
+    private static String[] requestPlace(WorkflowBlueprint blueprint, WorkflowBlueprint.ApiEndpointConfig endpoint,
+                                         String route, String method, Origin origin) {
+        WorkflowBlueprint.ApiEndpointConfig target = targetEndpoint(blueprint, endpoint, route, method);
+        String reqRoute = (route != null && !route.isBlank()) ? route : (target != null ? target.getRoute() : "");
+        String reqMethod = (method != null && !method.isBlank()) ? method : (target != null ? target.getMethod() : "");
+        if (origin != null) {
+            if (origin.route() != null) reqRoute = origin.route();
+            if (origin.method() != null) reqMethod = origin.method();
+        }
+        return new String[] {reqRoute, reqMethod};
+    }
+
+    /**
+     * Who sent a request and what (decision D32). The caller is what auth
+     * middleware recorded (D30): {@code _injected_auth},
+     * {@code _injected_client_id} and the verified claims' {@code sub} as
+     * {@code user_id}, each null when nobody authenticated. The fingerprint
+     * is the SHA-256 of the client's fields as JSON with sorted keys: every
+     * key but {@code job_id}, {@code client_ip}, {@code client_host} and
+     * those starting with {@code _}, which the engine and its middleware own.
+     */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> requestOrigin(Map<String, Object> payload) {
+        Map<String, Object> sent = new java.util.TreeMap<>();
+        Object userId = null;
+        Map<String, Object> caller = new LinkedHashMap<>();
+        if (payload != null) {
+            for (Map.Entry<String, Object> e : payload.entrySet()) {
+                String k = e.getKey();
+                if (k.startsWith("_") || "job_id".equals(k) || "client_ip".equals(k) || "client_host".equals(k)) continue;
+                sent.put(k, e.getValue());
+            }
+            if (payload.get("_auth_claims") instanceof Map<?, ?> claims) userId = claims.get("sub");
+            caller.put("auth", payload.get("_injected_auth"));
+            caller.put("client_id", payload.get("_injected_client_id"));
+        } else {
+            caller.put("auth", null);
+            caller.put("client_id", null);
+        }
+        caller.put("user_id", userId);
+        Map<String, Object> origin = new LinkedHashMap<>();
+        origin.put("caller", caller);
+        origin.put("sha256", sha256(canonical(sent)));
+        return origin;
+    }
+
+    private static String canonical(Object value) {
+        try {
+            return CANONICAL.writeValueAsString(value);
+        } catch (Exception e) {
+            return String.valueOf(value);
+        }
+    }
+
+    private static String sha256(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) hex.append(String.format("%02x", b));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Checks a job ID before a run (decision D32). A new ID is claimed for
+     * the run, which releases it when it ends, and null comes back. An ID the
+     * engine already has (running here, in the replay cache, or in the job
+     * store) is a repeat: the first answer for the same caller sending the
+     * same request, a refusal otherwise. Nothing is run or saved for a
+     * repeat, so a stored job is never overwritten.
+     */
+    private ExecutionState claimJobId(WorkflowBlueprint blueprint, String jobId, String idemKey,
+                                      String route, String method, Map<String, Object> origin) {
+        // Claimed before the store is read, so a second request meanwhile sees it.
+        boolean claimedNow = claims.add(jobId);
+        ExecutionState cached = idempotencyManager.get(idemKey);
+        ExecutionState existing = cached;
+        if (existing == null) {
+            try {
+                existing = stateStore.getState(jobId);
+            } catch (RuntimeException e) {
+                existing = null;
+            }
+        }
+        if (existing == null) {
+            if (claimedNow) return null;
+            throw new JobIdRefusalException(JobIdRefusalException.IN_PROGRESS, jobId);
+        }
+        if (claimedNow) claims.remove(jobId);
+
+        // Another workflow's or route's job, or one stored before D32 (no
+        // origin to compare): in use, and nothing about it is shown.
+        boolean samePlace = blueprint.getWorkflowName().equals(existing.getWorkflowName())
+                && Objects.equals(nullToEmpty(existing.getRoute()), nullToEmpty(route))
+                && nullToEmpty(existing.getMethod()).equalsIgnoreCase(nullToEmpty(method));
+        Object first = existing.getData() != null ? existing.getData().get(JOB_ORIGIN) : null;
+        if (!samePlace || !(first instanceof Map<?, ?> firstOrigin)
+                || !canonical(firstOrigin.get("caller")).equals(canonical(origin.get("caller")))) {
+            throw new JobIdRefusalException(JobIdRefusalException.IN_USE, jobId);
+        }
+        if (!Objects.equals(firstOrigin.get("sha256"), origin.get("sha256"))) {
+            throw new JobIdRefusalException(JobIdRefusalException.REUSED, jobId);
+        }
+        switch (existing.getStatus()) {
+            case COMPLETED -> {
+                // The first answer again (D6): from the replay cache with the
+                // real output, else from the store, masked.
+                ExecutionState replay = cached != null ? cached.copyWithoutRouteOutput() : returned(existing, blueprint);
+                if (cached != null) replay.setRouteOutput(cached.getRouteOutput());
+                replay.setReplayed(true);
+                return replay;
+            }
+            case FAILED, ROLLED_BACK, CANCELLED -> throw new ReplayedFailureException(snapshot(existing, blueprint));
+            default -> throw new JobIdRefusalException(JobIdRefusalException.IN_PROGRESS, jobId);
+        }
+    }
+
+    private static String nullToEmpty(String s) {
+        return s != null ? s : "";
+    }
+
+    private ExecutionState runJob(
+            WorkflowBlueprint blueprint,
+            String workflowName,
+            WorkflowBlueprint.ApiEndpointConfig endpoint,
+            String route,
+            String method,
+            Map<String, Object> payload,
+            Origin origin,
+            Integer answered,
+            String idemKey
+    ) {
+        String jobId = payload.get("job_id").toString();
 
         WorkflowBlueprint.ApiEndpointConfig targetEndpoint = endpoint;
         if (targetEndpoint == null && route != null && !route.isBlank() && blueprint.getApi() != null) {
@@ -395,7 +597,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         state.setDurationMs(Math.round((System.nanoTime() - startNanos) / 10000.0) / 100.0);
         state.recordAnswerCode();
         ExecutionState result = returned(state, blueprint);
-        idempotencyManager.set(jobId, result);
+        idempotencyManager.set(idemKey, result);
         save(state, blueprint);
 
         stateStore.publishEvent(jobId, new LiveEvent("workflow_completed", snapshot(state, blueprint)));
@@ -808,6 +1010,27 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         runPayload.put("job_id", jobId);
         Origin origin = new Origin(route, method, clientHost);
 
+        // The same check as a run's (decision D32); the run this starts only
+        // releases the claim. A refusal throws JobIdRefusalException.
+        WorkflowBlueprint checked = blueprintRepo.getBlueprint(workflowName);
+        boolean claimed = false;
+        if (checked != null) {
+            String[] place = requestPlace(checked, null, "", "", origin);
+            Map<String, Object> jobOrigin = requestOrigin(payload);
+            ExecutionState repeat;
+            try {
+                repeat = claimJobId(checked, jobId, replayKey(workflowName, place[0], place[1], jobId),
+                        place[0], place[1], jobOrigin);
+            } catch (ReplayedFailureException replayed) {
+                repeat = replayed.getState();
+                repeat.setReplayed(true);
+            }
+            if (repeat != null) return repeat;
+            runPayload.put(JOB_ORIGIN, jobOrigin);
+            claimed = true;
+        }
+        final boolean runClaimed = claimed;
+
         ExecutionState state = new ExecutionState();
         state.setJobId(jobId);
         state.setWorkflowName(workflowName);
@@ -830,7 +1053,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
         CompletableFuture.runAsync(() -> {
             try {
-                execute(workflowName, null, "", "", runPayload, origin, 202);
+                execute(workflowName, null, "", "", runPayload, origin, 202, runClaimed);
             } catch (Exception ignored) {}
         });
 

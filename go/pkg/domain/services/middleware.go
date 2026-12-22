@@ -349,14 +349,10 @@ func RespondMiddlewareError(
 				if disp != nil {
 					jobID, _ := c.Get("job_id")
 					jobIDStr, _ := jobID.(string)
+					// A client's job ID comes from X-Job-ID only, never a
+					// tracing header (D32).
 					if jobIDStr == "" {
 						jobIDStr = c.GetHeader("X-Job-ID")
-					}
-					if jobIDStr == "" {
-						jobIDStr = c.GetHeader("X-Request-ID")
-					}
-					if jobIDStr == "" {
-						jobIDStr = c.GetHeader("X-Correlation-ID")
 					}
 					if jobIDStr == "" {
 						jobIDStr = fmt.Sprintf("sec_audit_%d", time.Now().UnixNano())

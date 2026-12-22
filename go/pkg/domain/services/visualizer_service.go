@@ -87,7 +87,7 @@ func (v *VisualizerService) CompileX6Diagram(
 				statusMap[trace.StepID] = trace.Status
 				durationMap[trace.StepID] = trace.DurationMs
 				if trace.InputPayload != nil {
-					inputMap[trace.StepID] = trace.InputPayload
+					inputMap[trace.StepID] = withoutJobOrigin(trace.InputPayload)
 				}
 				if trace.OutputPayload != nil {
 					outputMap[trace.StepID] = trace.OutputPayload
@@ -102,7 +102,7 @@ func (v *VisualizerService) CompileX6Diagram(
 			if trace.ActivityName != "" && trace.StepID == "" {
 				statusMap[trace.ActivityName] = trace.Status
 				if trace.InputPayload != nil {
-					inputMap[trace.ActivityName] = trace.InputPayload
+					inputMap[trace.ActivityName] = withoutJobOrigin(trace.InputPayload)
 				}
 				if trace.OutputPayload != nil {
 					outputMap[trace.ActivityName] = trace.OutputPayload

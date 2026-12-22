@@ -155,7 +155,8 @@ class SettleCodeTest {
     void theRawViewAndARepeatedJobIdAnswerTheSame() throws Exception {
         serve();
         assertEquals(200, post("/api/v1/orders?raw=1", "{\"total\": 0}", "job_raw").statusCode());
-        HttpResponse<String> again = post("/api/v1/orders", "{\"total\": 0}", "job_raw");
+        // The same request again (D32: the query is part of the request).
+        HttpResponse<String> again = post("/api/v1/orders?raw=1", "{\"total\": 0}", "job_raw");
         assertEquals(200, again.statusCode(), "a repeated job id answers as the first request did");
     }
 

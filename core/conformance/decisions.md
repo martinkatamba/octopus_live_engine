@@ -253,6 +253,32 @@ The .NET, Rust and Python hosts on the core:
   They now take only `X-Job-ID` (not `X-Request-ID` or
   `X-Correlation-ID`) and store nothing when that job exists.
 
+### In the other engines (2026-12-22)
+
+Go, Python's own engine and Java, each in its own pipeline manager, as the
+core does it:
+
+- **Candidates**: `X-Job-ID`, then the body's `job_id`. Go and Java no
+  longer take `X-Request-ID`, `X-Correlation-ID` or Java's
+  `CorrelationIdMiddleware` ID; declared routes read the body's `job_id`
+  before query and path values are merged in. Go's security audit takes
+  `X-Job-ID` only.
+- **The origin**: the caller and the payload's SHA-256, computed as the
+  core does (canonical JSON without `job_id`, `client_ip`, `client_host`
+  and `_` keys), kept under `_job_origin`; answers and the visualizer
+  leave it out.
+- **The check**: a claim on the ID first, then the replay cache, then the
+  store, with the core's rules for the place, the caller, the request and
+  the job's status. Java's replay cache is now keyed by workflow, route,
+  method and job ID. `/initiate` checks before it starts the job.
+- **Refusals** are never saved. Java's routes and `/execute` save nothing
+  after a replay, its replayed failure or a refusal, and Java's
+  middleware refusals store nothing when the job `X-Job-ID` names exists.
+- **Waits**: Go's wait with `input` keeps `_auth_claims` and the origin
+  (the tutorial's 34). Java and Python's own engine have no waits yet.
+- **Query values** are part of the request, as everywhere: a repeat that
+  adds or drops one (`?raw=1` included) is `422 JobIdReused`.
+
 ## D31: roles for API keys, and keys from an activity
 
 **Decided 2026-12-19** (proposed the same day); the open questions were

@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 from .workflow_visualizer import render_x6_visualizer_html, blueprint_to_x6_graph
 from ...domain.models.models import ExecutionState, WorkflowBlueprint
+from ...domain.services.job_ids import without_job_origin
 from ...domain.services.masking_service import mask_payload
 
 
@@ -194,7 +195,7 @@ class VisualizerHtmlRenderer:
                     "activity_name": t.activity_name,
                     "status": t.status,
                     "duration_ms": t.duration_ms,
-                    "input": t.input_payload,
+                    "input": without_job_origin(t.input_payload),
                     "output": t.output_payload,
                     "error": t.error_message,
                     "started_at": t.started_at,

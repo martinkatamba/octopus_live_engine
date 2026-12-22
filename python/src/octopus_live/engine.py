@@ -50,7 +50,7 @@ from .domain.services.middleware import (
     ValidationMiddleware,
 )
 from .core_backend import CorePipelineManager, CoreStateStore, core_available, engine_choice, new_core_engine
-from .domain.services.job_ids import new_job_id
+from .domain.services.job_ids import JOB_ORIGIN, new_job_id, request_origin
 from .domain.services.pipeline_manager import PipelineManager
 from .domain.services.replication_manager import DurableReplicationManager
 
@@ -534,6 +534,14 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         # same origin, and the job is stored and returned masked (decision D5).
         data = dict(payload)
         data["job_id"] = data.get("job_id") or new_job_id()
+        pm = self.pipeline_manager
+        # The same check as a run's (decision D32); the run this starts only
+        # releases the claim. A refusal comes back as a failed, unsaved state.
+        origin = request_origin(data)
+        repeat = await pm.claim_job_id(bp, data["job_id"], route, method, origin)
+        if repeat is not None:
+            return repeat
+        data[JOB_ORIGIN] = origin
         initial_state = ExecutionState(
             job_id=data["job_id"],
             workflow_name=workflow_name,
@@ -545,9 +553,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             # /initiate answers 202 Accepted, and the job records it (D29).
             status_code=202,
         )
-        pm = self.pipeline_manager
         await pm._save(initial_state, bp)
-        pm._spawn(pm.execute(bp, dict(data), route=route, method=method, answered=202))
+        pm._spawn(pm.execute(bp, dict(data), route=route, method=method, answered=202, claimed=True))
         return pm._snapshot(initial_state, bp)
 
     # --- Waiting for a signal (decision D24): on the core only ---------------

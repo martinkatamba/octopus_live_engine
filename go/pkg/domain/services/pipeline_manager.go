@@ -22,6 +22,7 @@ type PipelineManager struct {
 	conditionEvaluator *ConditionEvaluator
 	sagaManager        *SagaManager
 	idempotencyManager *IdempotencyManager
+	claims             jobClaims // job IDs running here (D32)
 	options            models.EngineOptions
 
 	// saveMu serialises persisting states with recording async outcomes, so
@@ -66,6 +67,7 @@ func NewPipelineManagerWithDispatcher(
 		conditionEvaluator: NewConditionEvaluator(),
 		sagaManager:        NewSagaManager(executor),
 		idempotencyManager: NewIdempotencyManager(10000, 1*time.Hour),
+		claims:             jobClaims{ids: map[string]bool{}},
 		asyncOutcomes:      map[string]asyncOutcome{},
 		suspensions:        newMemorySuspensions(),
 		timers:             map[string]*time.Timer{},
@@ -105,11 +107,12 @@ func (p *PipelineManager) ExecuteEndpointSync(
 	method string,
 	payload map[string]interface{},
 ) (*models.ExecutionState, error) {
-	return p.runJob(ctx, workflowName, endpoint, route, method, payload, nil)
+	return p.runJob(ctx, workflowName, endpoint, route, method, payload, nil, false)
 }
 
 // runJob runs a job; answered is the code its request was already answered
-// with (202 for /initiate), nil when none was.
+// with (202 for /initiate), nil when none was. claimed: the job ID was
+// already checked and claimed (D32), as /initiate does before its run.
 func (p *PipelineManager) runJob(
 	ctx context.Context,
 	workflowName string,
@@ -118,6 +121,7 @@ func (p *PipelineManager) runJob(
 	method string,
 	payload map[string]interface{},
 	answered *int,
+	claimed bool,
 ) (*models.ExecutionState, error) {
 	pipelineStartTime := time.Now()
 	bp, err := p.blueprintRepo.GetBlueprint(ctx, workflowName)
@@ -138,9 +142,6 @@ func (p *PipelineManager) runJob(
 	if endpoint != nil {
 		idemKey = workflowName + "|" + strings.ToUpper(endpoint.Method) + "|" + endpoint.Route + "|" + jobID
 	}
-	if cached, ok := p.idempotencyManager.Get(idemKey); ok {
-		return p.returned(cached, bp), nil
-	}
 
 	stepsToRun := bp.Steps
 	if endpoint != nil && len(endpoint.Steps) > 0 {
@@ -157,6 +158,19 @@ func (p *PipelineManager) runJob(
 	if reqMethod == "" && endpoint != nil {
 		reqMethod = endpoint.Method
 	}
+
+	// A job ID the engine already has replays or is refused (D32).
+	origin := RequestOrigin(payload)
+	if !claimed {
+		if r := p.claimJobID(ctx, bp, jobID, idemKey, workflowName, reqRoute, reqMethod, origin); r != nil {
+			if r.refusal != nil {
+				return r.refusal.state(workflowName), r.refusal
+			}
+			return r.state, r.err
+		}
+	}
+	// Released when the run ends or pauses.
+	defer p.claims.release(jobID)
 
 	clientHost := clientHostOf(payload)
 
@@ -186,6 +200,7 @@ func (p *PipelineManager) runJob(
 		state.Data[k] = v
 	}
 	state.Data["job_id"] = jobID
+	state.Data[JobOrigin] = origin
 	// The job's own webhook URLs (D24), for activities that hand a provider
 	// its callback URL.
 	if paths := signalPaths(bp, jobID); len(paths) > 0 {
@@ -906,7 +921,18 @@ func (p *PipelineManager) InitiateAsyncFrom(
 	if jobID == "" {
 		jobID = NewJobID()
 	}
+	// The same check as a run's (D32); the run this starts only releases the
+	// claim. A refusal is the error, a *JobIDRefusal.
+	origin := RequestOrigin(data)
+	idemKey := workflowName + "|" + method + "|" + route + "|" + jobID
+	if r := p.claimJobID(ctx, bp, jobID, idemKey, workflowName, route, method, origin); r != nil {
+		if r.refusal != nil {
+			return nil, r.refusal
+		}
+		return p.snapshot(r.state, bp), nil
+	}
 	data["job_id"] = jobID
+	data[JobOrigin] = origin
 	accepted := 202 // /initiate answers 202 Accepted
 
 	state := &models.ExecutionState{
@@ -926,7 +952,7 @@ func (p *PipelineManager) InitiateAsyncFrom(
 	// (decision D29), so its saves keep them.
 	go func() {
 		code := accepted
-		_, _ = p.runJob(context.Background(), workflowName, nil, route, method, copyMap(data), &code)
+		_, _ = p.runJob(context.Background(), workflowName, nil, route, method, copyMap(data), &code, true)
 	}()
 	return p.snapshot(state, bp), nil
 }
@@ -1234,6 +1260,13 @@ func (p *PipelineManager) suspend(ctx context.Context, bp *models.WorkflowBluepr
 	data := state.Data
 	if len(step.Input) > 0 { // keep only what the rest of the flow needs
 		data = map[string]interface{}{"job_id": state.JobID}
+		// And who started the job (D30, D32), so a lookup after the wait
+		// still knows them.
+		for _, k := range []string{"_auth_claims", JobOrigin} {
+			if v, ok := state.Data[k]; ok {
+				data[k] = v
+			}
+		}
 		for _, k := range step.Input {
 			if v, ok := state.Data[k]; ok {
 				data[k] = v

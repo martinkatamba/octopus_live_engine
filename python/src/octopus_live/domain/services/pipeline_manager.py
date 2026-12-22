@@ -11,9 +11,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..models.models import SETTLE_ACTIVITY, ApiEndpointConfig, ExecutionState, ExecutionStatus, MiddlewareExceptionConfig, StepExecutionTrace, WorkflowBlueprint, WorkflowStep
 from ..ports.outbound import IActivityExecutor, IStateStore
 from .condition_evaluator import ConditionEvaluator
-from .answer_code import answer_code
+from .answer_code import JOB_ID_REFUSALS, answer_code
 from .idempotency_manager import IdempotencyManager
-from .job_ids import new_job_id
+from .job_ids import JOB_ORIGIN, new_job_id, refusal_message, request_origin, same_caller
 from .masking_service import mask_payload
 from .middleware import OctopusMiddlewareException
 from .saga_manager import SagaManager
@@ -34,6 +34,9 @@ class PipelineManager:
         self.state_store = state_store
         self.replication_manager = replication_manager
         self._replays = IdempotencyManager()
+        # The job IDs running here (decision D32): claimed before a run,
+        # released when it ends.
+        self._claims: set = set()
         # job_id|step_id -> (status, output, error, finished_at) of async steps
         self._async_outcomes: "collections.OrderedDict[str, Tuple[str, Dict[str, Any], Optional[str], str]]" = collections.OrderedDict()
         self._background: set = set()
@@ -163,6 +166,75 @@ class PipelineManager:
         fields, mask_val = blueprint.get_mask_config(step)
         return mask_payload(payload, fields, mask_val)
 
+    @staticmethod
+    def replay_key(workflow_name: str, route: Optional[str], method: Optional[str], job_id: str) -> str:
+        """The replay cache's key: scoped by workflow and route, so a reused ID
+        never replays another workflow's response (D6)."""
+        return f"{workflow_name}|{(method or '').upper()}|{route or ''}|{job_id}"
+
+    async def claim_job_id(
+        self,
+        blueprint: WorkflowBlueprint,
+        job_id: str,
+        route: Optional[str],
+        method: Optional[str],
+        origin: Dict[str, Any],
+    ) -> Optional[ExecutionState]:
+        """Checks a job ID before a run (decision D32). A new ID is claimed for
+        the run, which releases it when it ends, and None comes back. An ID
+        the engine already has (running here, in the replay cache, or in the
+        job store) is a repeat: the first answer for the same caller sending
+        the same request, else a refusal (a failed state with the refusal's
+        `error_type` and `error_code`, never saved). Nothing is run or saved
+        for a repeat, so a stored job is never overwritten."""
+        # Claimed before the store is read, so a second request for the same
+        # ID meanwhile sees it.
+        claimed_now = job_id not in self._claims
+        self._claims.add(job_id)
+        existing = self._replays.get(self.replay_key(blueprint.workflow_name, route, method, job_id))
+        if existing is None:
+            try:
+                existing = await self.state_store.get_state(job_id)
+            except Exception:
+                existing = None
+        if existing is None:
+            if claimed_now:
+                return None
+            return self._refusal(blueprint, job_id, "JobInProgress")
+        if claimed_now:
+            self._claims.discard(job_id)
+
+        # Another workflow's or route's job, or one stored before D32 (no
+        # origin to compare): in use, and nothing about it is shown.
+        same_place = (
+            existing.workflow_name == blueprint.workflow_name
+            and (existing.route or "") == (route or "")
+            and (existing.method or "").upper() == (method or "").upper()
+        )
+        first = (existing.data or {}).get(JOB_ORIGIN)
+        if not same_place or not same_caller(first, origin):
+            return self._refusal(blueprint, job_id, "JobIdInUse")
+        if first.get("sha256") != origin.get("sha256"):
+            return self._refusal(blueprint, job_id, "JobIdReused")
+        if existing.status in (
+            ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK, ExecutionStatus.CANCELLED,
+        ):
+            # The first answer again; a failure too (D32 answer 3): the client
+            # sends a new ID to try again.
+            return self._returned(existing, blueprint)
+        return self._refusal(blueprint, job_id, "JobInProgress")
+
+    @staticmethod
+    def _refusal(blueprint: WorkflowBlueprint, job_id: str, error_type: str) -> ExecutionState:
+        return ExecutionState(
+            job_id=job_id,
+            workflow_name=blueprint.workflow_name,
+            status=ExecutionStatus.FAILED,
+            error=refusal_message(error_type, job_id),
+            error_type=error_type,
+            error_code=JOB_ID_REFUSALS[error_type],
+        )
+
     async def execute(
         self,
         blueprint: WorkflowBlueprint,
@@ -171,10 +243,37 @@ class PipelineManager:
         route: Optional[str] = None,
         method: Optional[str] = None,
         answered: Optional[int] = None,
+        claimed: bool = False,
     ) -> ExecutionState:
         """Runs a job. `answered`: the code its request was already answered
-        with (202 for /initiate), else None."""
+        with (202 for /initiate), else None. A job ID the engine already has
+        replays or is refused (decision D32); `claimed`: it was checked and
+        claimed already, as /initiate does before its run."""
         job_id = payload.get("job_id") or new_job_id()
+        req_route = route or (endpoint.route if endpoint else None)
+        req_method = method or (endpoint.method if endpoint else None)
+        origin = request_origin(payload)
+        if not claimed:
+            repeat = await self.claim_job_id(blueprint, job_id, req_route, req_method, origin)
+            if repeat is not None:
+                return repeat
+        try:
+            return await self._run_job(
+                blueprint, {**payload, "job_id": job_id, JOB_ORIGIN: origin}, endpoint, route, method, answered
+            )
+        finally:
+            self._claims.discard(job_id)
+
+    async def _run_job(
+        self,
+        blueprint: WorkflowBlueprint,
+        payload: Dict[str, Any],
+        endpoint: Optional[ApiEndpointConfig],
+        route: Optional[str],
+        method: Optional[str],
+        answered: Optional[int],
+    ) -> ExecutionState:
+        job_id = payload["job_id"]
         exec_start_time = time.perf_counter()
         
         # Determine step sequence: endpoint-specific steps take precedence if present
@@ -183,13 +282,8 @@ class PipelineManager:
         req_method = method or (endpoint.method if endpoint else None)
         client_host = str(payload.get("_client_host") or payload.get("client_ip") or payload.get("client_host") or "127.0.0.1")
 
-        # Sending the same job_id again replays the first run's result; the
-        # steps do not run again (decision D6). Keys are scoped by workflow and
-        # route, so a reused id never replays another workflow's response.
-        replay_key = f"{blueprint.workflow_name}|{(req_method or '').upper()}|{req_route or ''}|{job_id}"
-        cached = self._replays.get(replay_key)
-        if cached is not None:
-            return self._returned(cached, blueprint)
+        # What a repeat of this job answers (decisions D6, D32).
+        replay_key = self.replay_key(blueprint.workflow_name, req_route, req_method, job_id)
 
         state = ExecutionState(
             job_id=job_id,

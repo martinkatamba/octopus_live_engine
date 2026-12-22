@@ -102,10 +102,6 @@ api:
         is_output: true
 """
 
-CORE = [pytest.param("core", marks=pytest.mark.skipif(
-    importlib.util.find_spec("octopus_core") is None, reason="octopus_core is not installed"))]
-
-
 def place(p):
     if p.get("item") == "boom":
         raise RuntimeError("out of stock")
@@ -146,7 +142,7 @@ def test_tracing_headers_and_the_query_never_name_a_job(mode, tmp_path):
     assert res.headers["X-Job-ID"] == "body-1"
 
 
-@pytest.mark.parametrize("mode", CORE)
+@pytest.mark.parametrize("mode", ENGINES)
 def test_a_repeated_job_id_replays_only_the_same_request(mode, tmp_path):
     """Decision D32: the same caller's same request replays; anything else is
     refused with nothing of the job, and the stored job is never overwritten."""
@@ -184,7 +180,7 @@ def test_a_repeated_job_id_replays_only_the_same_request(mode, tmp_path):
     assert after.finished_at == stored.finished_at and after.data == stored.data
 
 
-@pytest.mark.parametrize("mode", CORE)
+@pytest.mark.parametrize("mode", ENGINES)
 def test_a_failed_job_replays_its_failure(mode, tmp_path):
     """Decision D32: a failed job's repeat answers its failure again."""
     e, client = orders_app(mode, tmp_path)
@@ -231,3 +227,57 @@ def test_a_refused_request_leaves_the_named_job_alone(mode, tmp_path):
 
     after = asyncio.run(e.get_execution_state("order-9"))
     assert after.status.value == "COMPLETED"
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+def test_a_repeat_after_a_restart_is_found_in_the_store(mode, tmp_path):
+    """Decision D32: a restarted engine finds the repeat in the store, from
+    code as over HTTP, and never overwrites the stored job."""
+    from octopus_live.adapters.outbound.in_memory_store import InMemoryStateStore
+
+    store = InMemoryStateStore()
+    runs = []
+    bp_file = tmp_path / "orders.yaml"
+    bp_file.write_text(ORDERS)
+
+    def engine():
+        e = OctopusLiveEngine(engine=mode, state_store=store)
+        e.register_activity("Place", lambda p: runs.append(p.get("item")) or {"placed": p.get("item")})
+        e.load_blueprint_file(str(bp_file))
+        return e
+
+    first = engine()
+    asyncio.run(first.execute_sync("orders", {"job_id": "o-1", "item": "tea"}))
+    stored = asyncio.run(store.get_state("o-1"))
+
+    restarted = engine()
+    replay = asyncio.run(restarted.execute_sync("orders", {"job_id": "o-1", "item": "tea"}))
+    assert replay.status.value == "COMPLETED" and runs == ["tea"]
+    refused = asyncio.run(restarted.execute_sync("orders", {"job_id": "o-1", "item": "coffee"}))
+    assert refused.error_type == "JobIdReused" and refused.error_code == 422 and runs == ["tea"]
+    initiated = asyncio.run(restarted.initiate_async("orders", {"job_id": "o-1", "item": "coffee"}))
+    assert initiated.error_type == "JobIdReused"
+
+    after = asyncio.run(store.get_state("o-1"))
+    assert after.finished_at == stored.finished_at and after.data["item"] == "tea"
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+def test_another_callers_job_id_is_in_use(mode, tmp_path):
+    """Decision D32: the same request from another caller is refused, with
+    nothing of the job."""
+    e, _ = orders_app(mode, tmp_path)
+    app = e.create_api_app()
+
+    @app.middleware("http")
+    async def as_caller(request, call_next):
+        if sub := request.headers.get("X-Test-Sub"):
+            request.state.auth_claims = {"sub": sub}
+        return await call_next(request)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    alice = {"X-Job-ID": "o-9", "X-Test-Sub": "alice"}
+    assert client.post("/api/orders", json={"item": "tea"}, headers=alice).status_code == 200
+    bob = client.post("/api/orders", json={"item": "tea"}, headers={"X-Job-ID": "o-9", "X-Test-Sub": "bob"})
+    assert bob.status_code == 409 and bob.json()["error"] == "JobIdInUse" and "tea" not in bob.text
+    assert client.post("/api/orders", json={"item": "tea"}, headers=alice).status_code == 200

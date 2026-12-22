@@ -57,6 +57,12 @@ public class ExecutionState {
      */
     @JsonIgnore
     private Map<String, Object> routeOutput;
+    /**
+     * Whether execute answered a repeat of a stored job (decision D32): the
+     * host saves nothing over it. Never serialized or stored.
+     */
+    @JsonIgnore
+    private boolean replayed;
 
     public String getJobId() { return jobId; }
     public void setJobId(String jobId) { this.jobId = jobId; }
@@ -143,6 +149,10 @@ public class ExecutionState {
     public Map<String, Object> getRouteOutput() { return routeOutput; }
     @JsonIgnore
     public void setRouteOutput(Map<String, Object> routeOutput) { this.routeOutput = routeOutput; }
+    @JsonIgnore
+    public boolean isReplayed() { return replayed; }
+    @JsonIgnore
+    public void setReplayed(boolean replayed) { this.replayed = replayed; }
 
     /**
      * A copy of this state with its own trace list and trace objects, but
