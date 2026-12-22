@@ -36,6 +36,7 @@ from .domain.models.models import (
     WorkflowBlueprint,
 )
 from .domain.ports.outbound import IActivityExecutor, IStateStore
+from .domain.services.answer_code import JOB_ID_REFUSALS
 
 ENGINE_ENV = "OCTOPUS_LIVE_ENGINE"
 
@@ -362,18 +363,35 @@ class CorePipelineManager:
         route: Optional[str] = None,
         method: Optional[str] = None,
     ) -> ExecutionState:
+        import octopus_core
+
         self.sync_blueprint(blueprint)
         loop = asyncio.get_running_loop()
         self._bridge.loop = loop
+
+        def run():
+            try:
+                return state_from_core(
+                    self.core.initiate_async(blueprint.workflow_name, dict(payload), route=route, method=method)
+                )
+            except octopus_core.OctopusError as err:
+                # A repeated job ID refused (decision D32) comes back as the
+                # state `execute` gives for one: failed, unsaved, nothing of the job.
+                message = str(err.args[0]) if err.args else ""
+                error_type, _, detail = message.partition(": ")
+                if error_type not in JOB_ID_REFUSALS or not detail:
+                    raise
+                return ExecutionState(
+                    job_id=str(payload.get("job_id") or ""),
+                    workflow_name=blueprint.workflow_name,
+                    status=ExecutionStatus.FAILED,
+                    error=detail,
+                    error_type=error_type,
+                    error_code=JOB_ID_REFUSALS[error_type],
+                )
+
         # Off the loop: the core saves the job, maybe in a Python store.
-        return state_from_core(
-            await loop.run_in_executor(
-                None,
-                functools.partial(
-                    self.core.initiate_async, blueprint.workflow_name, dict(payload), route=route, method=method
-                ),
-            )
-        )
+        return await loop.run_in_executor(None, run)
 
 
     # --- Waiting for a signal (decision D24) ---------------------------------

@@ -70,8 +70,8 @@ D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
 .NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from its
 next release (8.0.0); Python's own engine and Java don't (042–050 stay
 pending for them).
-D32 is in the core (prepared 2026-12-22, not released); the hosts and the
-other engines follow.
+D32 is in the core and in the .NET, Rust and Python hosts on it (prepared
+2026-12-22, not released); Go, Python's own engine and Java follow.
 
 ## D32: job IDs and repeats
 
@@ -231,6 +231,27 @@ In `pipeline_manager.rs` (`claim_job_id`, `request_origin`) and
 - **A wait's `input`** keeps `_auth_claims` and `_job_origin`, which fixes
   the tutorial's issue 34 (the starter's lookup refused once the job was
   done).
+
+### In the hosts (2026-12-22)
+
+The .NET, Rust and Python hosts on the core:
+
+- **Candidates**: `X-Job-ID`, then the body's `job_id`, on `/execute`,
+  `/initiate` and declared routes. A declared route reads the body's
+  `job_id` before it merges in query and path values, so `?job_id=` or a
+  `{job_id}` path segment never names a job.
+- **`/initiate`** answers a refusal as the routes do: `409` or `422`,
+  `{error, detail, status_code, job_id, status: null}`, the job ID in
+  `X-Job-ID` and no `X-Execution-Status`. Python turns the core's error
+  into the same unsaved refusal state `execute` returns.
+- **.NET** re-saves a job after the core runs it (to add the route, the
+  client and the duration). It reads the store first when the client sent
+  a job ID, and saves nothing when that job exists: a replay, its replayed
+  failure and a refusal leave the stored job as it was.
+- **Middleware refusals**: .NET and Python stored a failed job for a
+  request their own middleware refused, under the job ID the client sent.
+  They now take only `X-Job-ID` (not `X-Request-ID` or
+  `X-Correlation-ID`) and store nothing when that job exists.
 
 ## D31: roles for API keys, and keys from an activity
 

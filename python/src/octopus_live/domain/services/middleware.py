@@ -347,7 +347,8 @@ class LiveMiddleware(BaseHTTPMiddleware):
                     logger.warning("Handler activity '%s' execution failed: %s", exc_cfg.activity, act_err)
 
         # Track execution failure state in state store
-        job_id = getattr(request.state, "job_id", None) or request.headers.get("X-Job-ID") or request.headers.get("x-correlation-id") or f"job-mw-{int(time.time()*1000)}"
+        # A client's job ID comes from X-Job-ID only, never a tracing header (D32).
+        job_id = getattr(request.state, "job_id", None) or request.headers.get("X-Job-ID") or f"job-mw-{int(time.time()*1000)}"
         if headers is None:
             headers = {}
         headers["X-Job-ID"] = job_id
@@ -403,10 +404,11 @@ class LiveMiddleware(BaseHTTPMiddleware):
                     finished_at=datetime.now(timezone.utc).isoformat(),
                     traces=mw_traces
                 )
-                if self.state_store:
-                    await self.state_store.save_state(mw_state)
-                if self.durable_store:
-                    await self.durable_store.save_state(mw_state)
+                # A stored job is never overwritten (D32): a refused request
+                # naming another's job leaves it as it was.
+                for store in (self.state_store, self.durable_store):
+                    if store and await store.get_state(job_id) is None:
+                        await store.save_state(mw_state)
             except Exception as st_err:
                 logger.debug("Failed saving middleware failure execution state: %s", st_err)
 

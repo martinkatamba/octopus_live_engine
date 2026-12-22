@@ -348,8 +348,8 @@ public static class MiddlewareErrorResponder
                     clientIp = fwd.FirstOrDefault()?.Split(',').FirstOrDefault()?.Trim() ?? clientIp;
                 }
 
+                // A client's job ID comes from X-Job-ID only, never a tracing header (D32).
                 var effJobId = jobId ?? context.Request.Headers["X-Job-ID"].FirstOrDefault()
-                                     ?? context.Request.Headers["X-Request-ID"].FirstOrDefault()
                                      ?? JobIds.NewJobId();
 
                 var actPayload = new Dictionary<string, object>
@@ -423,7 +423,6 @@ public static class MiddlewareErrorResponder
         }
 
         var effJobIdOut = jobId ?? context.Request.Headers["X-Job-ID"].FirstOrDefault()
-                                ?? context.Request.Headers["X-Request-ID"].FirstOrDefault()
                                 ?? JobIds.NewJobId();
 
         context.Response.Headers["X-Job-ID"] = effJobIdOut;
@@ -478,7 +477,16 @@ public static class MiddlewareErrorResponder
 
             _ = Task.Run(async () =>
             {
-                try { await stateStore.SaveStateAsync(failedState); } catch { }
+                try
+                {
+                    // A stored job is never overwritten (D32): a refused request naming
+                    // another's job leaves it as it was.
+                    if (await stateStore.GetStateAsync(failedState.JobId) == null)
+                    {
+                        await stateStore.SaveStateAsync(failedState);
+                    }
+                }
+                catch { }
             });
         }
 

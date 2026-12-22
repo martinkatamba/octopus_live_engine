@@ -419,3 +419,119 @@ fn test_visualizer_does_not_build_script_from_data() {
         assert!(html.contains(good), "visualizer missing {:?}", good);
     }
 }
+
+fn client_ids_engine() -> Router {
+    new_security_engine(
+        "",
+        EngineOptions {
+            allow_client_job_ids: true,
+            ..Default::default()
+        },
+        Vec::new(),
+    )
+}
+
+/// D32: a job ID comes from `X-Job-ID` or the body's `job_id` only; tracing
+/// headers and `?job_id=` never name a job.
+#[test]
+fn test_job_ids_come_only_from_x_job_id_or_the_body() {
+    let r = client_ids_engine();
+    let echo = "/api/v1.0.0/acct/echo";
+
+    let w = do_req(
+        &r,
+        "POST",
+        echo,
+        r#"{"value":"a","job_id":"body-1"}"#,
+        "",
+        &[],
+    );
+    assert_eq!(w.header("X-Job-ID"), "body-1");
+
+    for header in ["X-Request-ID", "X-Correlation-ID"] {
+        let w = do_req(
+            &r,
+            "POST",
+            echo,
+            r#"{"value":"a"}"#,
+            "",
+            &[(header, "trace-1")],
+        );
+        assert_eq!(w.code, 200, "{}", w.body_string());
+        let id = w.header("X-Job-ID");
+        assert!(
+            id != "trace-1" && id.starts_with("job_"),
+            "{} named the job",
+            header
+        );
+    }
+
+    let w = do_req(
+        &r,
+        "POST",
+        &format!("{}?job_id=query-1", echo),
+        r#"{"value":"a"}"#,
+        "",
+        &[],
+    );
+    assert_eq!(w.code, 200, "{}", w.body_string());
+    assert!(w.header("X-Job-ID").starts_with("job_"));
+
+    let w = do_req(
+        &r,
+        "POST",
+        "/api/v1.0.0/acct/initiate",
+        r#"{"value":"a"}"#,
+        "",
+        &[("X-Request-ID", "trace-2")],
+    );
+    assert_ne!(w.header("X-Job-ID"), "trace-2");
+}
+
+/// D32: a repeat replays only the same request; a changed one is 422, another
+/// route's job 409, with nothing of the stored job.
+#[test]
+fn test_a_repeated_job_id_replays_only_the_same_request() {
+    let r = client_ids_engine();
+    let echo = "/api/v1.0.0/acct/echo";
+    let id = [("X-Job-ID", "order-7")];
+
+    let first = do_req(&r, "POST", echo, r#"{"value":"ada"}"#, "", &id);
+    assert_eq!(first.code, 200);
+    let again = do_req(&r, "POST", echo, r#"{"value":"ada"}"#, "", &id);
+    assert_eq!(again.code, 200);
+    assert!(again.body_string().contains("ada"));
+
+    let changed = do_req(&r, "POST", echo, r#"{"value":"bob"}"#, "", &id);
+    assert_eq!(changed.code, 422, "{}", changed.body_string());
+    let body = changed.body_string();
+    assert!(body.contains("JobIdReused"), "{}", body);
+    assert!(!body.contains("ada") && !body.contains("bob"), "{}", body);
+    assert_eq!(changed.header("X-Execution-Status"), "");
+
+    let other = do_req(&r, "GET", "/api/v1.0.0/acct/me", "", "", &id);
+    assert_eq!(other.code, 409, "{}", other.body_string());
+    assert!(other.body_string().contains("JobIdInUse"));
+
+    let initiated = do_req(
+        &r,
+        "POST",
+        "/api/v1.0.0/acct/initiate",
+        r#"{"value":"ada"}"#,
+        "",
+        &id,
+    );
+    assert_eq!(initiated.code, 409, "{}", initiated.body_string());
+    let body = initiated.body_string();
+    assert!(
+        body.contains("JobIdInUse") && !body.contains("ada"),
+        "{}",
+        body
+    );
+    assert_eq!(initiated.header("X-Job-ID"), "order-7");
+
+    // The stored job is the first one, untouched.
+    let replay = do_req(&r, "POST", echo, r#"{"value":"ada"}"#, "", &id);
+    assert_eq!(replay.code, 200);
+    assert!(replay.body_string().contains("ada"));
+}

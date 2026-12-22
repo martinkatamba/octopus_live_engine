@@ -2766,9 +2766,15 @@ through the Python SDK.
         `initiate_checks_a_repeated_job_id_too`,
         `a_wait_that_keeps_only_its_input_still_knows_who_started_it` (the
         tutorial's 34, fixed with it).
-  - [ ] .NET, Rust and Python on the core: their hosts' ID choice
-        (`ExtractOrCreateJobId`, `job_id_candidates`, the Python router)
-        and the caller passed through.
+  - [x] .NET, Rust and Python on the core (prepared 2026-12-22; see "In
+        the hosts" under D32): `X-Job-ID` and the body's `job_id` only,
+        read before query and path values are merged in; `/initiate`
+        answers a refusal as the routes do; .NET's routes save nothing
+        over a replayed or refused job, and .NET's and Python's middleware
+        refusals no longer store a failed job over the one `X-Job-ID`
+        names. Tests: Rust `test_job_ids_come_only_from_x_job_id_or_the_body`
+        and `test_a_repeated_job_id_replays_only_the_same_request`; .NET
+        `JobIdTests`; Python `test_job_ids.py`.
   - [ ] Go, the Python engine and Java, each in its own pipeline manager;
         Java's cache scoped by workflow, method and route; Java's
         `CorrelationIdMiddleware` ID no longer a job ID.

@@ -8,9 +8,9 @@ use crate::crypto::constant_time_eq;
 use crate::domain::models::{EngineOptions, WorkflowBlueprint};
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
-    apply_caller, apply_injections, choose_job_id, decide_tooling_access, job_list_item,
-    result_answer, run_declared_route, run_execute, signal_answer, webhook_answer, Caller,
-    DeclaredRoute, RouteAnswer, RouteMatcher, RouteRequest, ToolingDecision,
+    apply_caller, apply_injections, choose_job_id, decide_tooling_access, job_id_refusal_of,
+    job_list_item, result_answer, run_declared_route, run_execute, signal_answer, webhook_answer,
+    Caller, DeclaredRoute, RouteAnswer, RouteMatcher, RouteRequest, ToolingDecision,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
@@ -59,24 +59,27 @@ fn check_auth(c: &mut HttpContext, api_key: &str, opts: &EngineOptions) -> bool 
     true
 }
 
-fn job_id_candidates(c: &HttpContext, payload: &ValueMap) -> Vec<String> {
-    let mut candidates = vec![
-        c.get_header("X-Job-ID"),
-        c.get_header("X-Request-ID"),
-        c.get_header("X-Correlation-ID"),
-    ];
-    if let Some(j) = payload.get("job_id").and_then(|v| v.as_str()) {
+/// The client's job ID candidates (D32): the `X-Job-ID` header, then the
+/// body's `job_id`. Never a tracing header (`X-Request-ID`,
+/// `X-Correlation-ID`) or `?job_id=`; `body` is the JSON body alone, before
+/// query or path parameters are merged in.
+fn job_id_candidates(c: &HttpContext, body: &ValueMap) -> Vec<String> {
+    let mut candidates = vec![c.get_header("X-Job-ID")];
+    if let Some(j) = body.get("job_id").and_then(|v| v.as_str()) {
         candidates.push(j.to_string());
     }
-    candidates.push(c.query("job_id"));
     candidates
 }
 
 /// The call as the core's route answers read it: the payload, the job ID
 /// candidates and what middleware stored on the request.
-fn route_request(c: &HttpContext, payload: ValueMap) -> RouteRequest {
+fn route_request(
+    c: &HttpContext,
+    payload: ValueMap,
+    job_id_candidates: Vec<String>,
+) -> RouteRequest {
     RouteRequest {
-        job_id_candidates: job_id_candidates(c, &payload),
+        job_id_candidates,
         payload,
         client_ip: c.client_ip(),
         injections: c.get("workflow_injections").cloned(),
@@ -661,8 +664,13 @@ pub fn register_live_routes_with_config(
                     let Some(payload) = bind_json(c) else {
                         return;
                     };
-                    let answer =
-                        run_execute(wf_uc.as_ref(), &bp_obj, &opts, route_request(c, payload));
+                    let candidates = job_id_candidates(c, &payload);
+                    let answer = run_execute(
+                        wf_uc.as_ref(),
+                        &bp_obj,
+                        &opts,
+                        route_request(c, payload, candidates),
+                    );
                     write_answer(c, answer);
                 },
             );
@@ -763,7 +771,7 @@ pub fn register_live_routes_with_config(
                         return;
                     };
                     let job_id = choose_job_id(&opts, &job_id_candidates(c, &payload));
-                    payload.insert("job_id".to_string(), Value::String(job_id));
+                    payload.insert("job_id".to_string(), Value::String(job_id.clone()));
                     let mut client_ip = c.client_ip();
                     if client_ip.is_empty() {
                         client_ip = "127.0.0.1".to_string();
@@ -798,9 +806,27 @@ pub fn register_live_routes_with_config(
                                 }),
                             );
                         }
-                        Err(e) => {
-                            c.json(500, Value::Object(vmap! { "error" => e }));
-                        }
+                        Err(e) => match job_id_refusal_of(&e) {
+                            // A repeated job ID refused (D32): nothing of the job.
+                            Some((error_type, code)) => {
+                                let detail = e
+                                    .strip_prefix(&format!("{}: ", error_type))
+                                    .unwrap_or(&e)
+                                    .to_string();
+                                c.header("X-Job-ID", &job_id);
+                                c.json(
+                                    code,
+                                    Value::Object(vmap! {
+                                        "error" => error_type,
+                                        "detail" => detail,
+                                        "status_code" => code as i64,
+                                        "job_id" => job_id.clone(),
+                                        "status" => Value::Null,
+                                    }),
+                                );
+                            }
+                            None => c.json(500, Value::Object(vmap! { "error" => e })),
+                        },
                     }
                 },
             );
@@ -1018,6 +1044,8 @@ pub fn register_live_routes_with_config(
                         };
                         payload = bound;
                     }
+                    // The body's own job_id, before the query can set one (D32).
+                    let candidates = job_id_candidates(c, &payload);
 
                     // Ingest query params
                     for (k, vals) in &c.query_params {
@@ -1035,7 +1063,7 @@ pub fn register_live_routes_with_config(
                         &bp_obj,
                         &declared,
                         &opts,
-                        route_request(c, payload),
+                        route_request(c, payload, candidates),
                     );
                     write_answer(c, answer);
                 }),

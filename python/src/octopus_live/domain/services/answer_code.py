@@ -24,6 +24,20 @@ def error_status_code(error: Optional[str]) -> int:
     return 500
 
 
+#: The refusals of a repeated job ID (decision D32), with their codes.
+JOB_ID_REFUSALS = {"JobIdInUse": 409, "JobIdReused": 422, "JobInProgress": 409}
+
+
+def is_job_id_refusal(state: ExecutionState) -> bool:
+    """A request refused for its repeated job ID (decision D32): it holds
+    nothing of the job it named, and it is never stored."""
+    return (
+        state.status == ExecutionStatus.FAILED
+        and state.error_type in JOB_ID_REFUSALS
+        and state.error_code == JOB_ID_REFUSALS[state.error_type]
+    )
+
+
 def failure_code(state: ExecutionState) -> int:
     """A failed job's answer: its error code, else one from its message."""
     return state.error_code if state.error_code is not None else error_status_code(state.error)
