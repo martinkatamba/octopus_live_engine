@@ -2852,3 +2852,24 @@ through the Python SDK.
         wrong answers (1, 2, 11, 22, 23), then typos that load (3, 6, 7,
         18: load refusals, so majors), then the docs. 11 and 33 need
         decisions first.
+- [ ] Draw jumps in the visualizer (found 2026-12-22 on the tutorial's
+      shop, a `jump_to` in a `then` branch). The engine jumps, but no
+      visualizer drew `jump_to`: the core's (so Rust, .NET and Python on
+      the core) drew the jump step as an ordinary step linked to the next
+      one, and dimmed it, since a step that only jumps leaves no trace. So
+      the lit path stopped at the branch and started again at the target.
+      Python's own engine reads `jump_to_step` (no such key) and
+      `jump_to_step_index`; Go's and Java's pages only register the jump
+      shape.
+      - [x] The core (prepared 2026-12-22): a step with `jump_to`,
+            `jump_to_step_index` or `rewind_to_step_index` (resolved as the
+            engine does; a missing target is no jump) gets a dashed edge to
+            its target, also back to an earlier step, and none to the next
+            step. A step that only jumps is drawn with the jump shape, with
+            `jump_to` in its data, and counts as run when the step before
+            it ran and the job reached the target. A step with a condition
+            or `settle` never jumps, as in the engine. Tests:
+            `a_jump_is_drawn_to_its_target_and_lit_when_taken`,
+            `a_jump_back_and_a_jump_to_nowhere_are_drawn_as_the_engine_runs_them`.
+            No answers change: ships in each SDK's next minor.
+      - [ ] Go's, Java's and the Python engine's pages, the same way.

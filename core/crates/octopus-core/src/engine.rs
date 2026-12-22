@@ -1692,6 +1692,160 @@ api:
         );
     }
 
+    fn edge_stroke(graph: &ValueMap, id: &str) -> Option<String> {
+        graph_part(graph, "edges", id)?
+            .get("attrs")?
+            .get("line")?
+            .get("stroke")?
+            .as_str()
+            .map(str::to_string)
+    }
+
+    #[test]
+    fn a_jump_is_drawn_to_its_target_and_lit_when_taken() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: shop
+version: "1.0.0"
+api:
+  - route: /api/v1/cart/quote
+    method: POST
+    steps:
+      - id: step_price
+        activity: Price
+      - id: step_gift_cards_only
+        condition:
+          field: needs_shipping
+          operator: is_false
+        then:
+          - {id: step_email_delivery, activity: EmailDelivery}
+          - id: step_skip_shipping
+            jump_to: step_fraud_check
+      - id: step_shipping
+        activity: Shipping
+      - id: step_fraud_check
+        activity: FraudCheck
+      - id: step_quote
+        activity: Quote
+        is_output: true
+"#,
+            )
+            .unwrap();
+        for activity in ["Price", "EmailDelivery", "Shipping", "FraudCheck", "Quote"] {
+            engine.register_activity_func(activity, Arc::new(|_: &ValueMap| Ok(ValueMap::new())));
+        }
+        let route = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/v1/cart/quote")
+            .unwrap();
+        let quote = |needs_shipping: bool| {
+            let mut payload = ValueMap::new();
+            payload.insert("needs_shipping".into(), Value::Bool(needs_shipping));
+            let answer = engine.call_route(
+                &route,
+                RouteRequest {
+                    payload,
+                    client_ip: "127.0.0.1".into(),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(answer.status, 200);
+            let job = answer.headers["X-Job-ID"].clone();
+            engine
+                .compile_diagram("shop", Some(&job), Some("/api/v1/cart/quote"), Some("POST"))
+                .unwrap()
+        };
+
+        let skip = "node__step_gift_cards_only_then__step_skip_shipping";
+        let email = "node__step_gift_cards_only_then__step_email_delivery";
+        let jump_edge = format!("edge_{}_to_node__step_fraud_check", skip);
+        let green = Some("#10b981".to_string());
+
+        // Gift cards only: the jump ran (it leaves no trace of its own),
+        // and the path goes from it to the fraud check, past shipping.
+        let graph = quote(false);
+        assert_eq!(graph_flag(&graph, skip, "type").as_str(), Some("jump"));
+        assert_eq!(
+            graph_flag(&graph, skip, "jump_to").as_str(),
+            Some("step_fraud_check")
+        );
+        assert_eq!(graph_flag(&graph, skip, "executed").as_bool(), Some(true));
+        assert_eq!(
+            edge_stroke(&graph, &format!("edge_{}_to_{}", email, skip)),
+            green
+        );
+        assert_eq!(edge_stroke(&graph, &jump_edge), green);
+        assert!(graph_part(
+            &graph,
+            "edges",
+            &format!("edge_{}_to_node__step_shipping", skip)
+        )
+        .is_none());
+        assert_eq!(
+            graph_flag(&graph, "node__step_shipping", "executed").as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            graph_flag(&graph, "node__step_fraud_check", "executed").as_bool(),
+            Some(true)
+        );
+
+        // Something to ship: the branch and its jump didn't run, and the
+        // jump's edge stays dim.
+        let graph = quote(true);
+        assert_eq!(graph_flag(&graph, skip, "executed").as_bool(), Some(false));
+        assert!(graph_part(&graph, "edges", &jump_edge).is_some());
+        assert_ne!(edge_stroke(&graph, &jump_edge), green);
+        assert_eq!(
+            graph_flag(&graph, "node__step_shipping", "executed").as_bool(),
+            Some(true)
+        );
+
+        // The blueprint alone shows the jump in its own colour.
+        let graph = engine
+            .compile_diagram("shop", None, Some("/api/v1/cart/quote"), Some("POST"))
+            .unwrap();
+        assert_eq!(edge_stroke(&graph, &jump_edge), Some("#06b6d4".to_string()));
+    }
+
+    #[test]
+    fn a_jump_back_and_a_jump_to_nowhere_are_drawn_as_the_engine_runs_them() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: loops
+version: "1.0.0"
+steps:
+  - id: a
+    activity: A
+  - id: b
+    activity: B
+  - id: again
+    jump_to_step_index: 0
+  - id: typo
+    jump_to: no_such_step
+  - id: c
+    activity: C
+"#,
+            )
+            .unwrap();
+        let graph = engine.compile_diagram("loops", None, None, None).unwrap();
+        // Back to the first step, and not on to the next one.
+        assert!(graph_part(&graph, "edges", "edge_node__again_to_node__a").is_some());
+        assert!(graph_part(&graph, "edges", "edge_node__again_to_node__typo").is_none());
+        // A jump to a step that doesn't exist isn't one: the engine goes on
+        // with the next step, so the diagram does.
+        assert_eq!(
+            graph_flag(&graph, "node__typo", "type").as_str(),
+            Some("activity")
+        );
+        assert!(graph_part(&graph, "edges", "edge_node__typo_to_node__c").is_some());
+    }
+
     #[test]
     fn a_settled_job_goes_through_the_egress_guards_to_its_end() {
         let mut engine = Engine::new("");

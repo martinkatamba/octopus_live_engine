@@ -19,6 +19,95 @@ struct PrevItem {
     label: String,
     color: String,
     executed: bool,
+    /// The head is a `jump_to` step's: its edge is drawn as a jump.
+    jump: bool,
+}
+
+/// A `jump_to` (or `jump_to_step_index`) step continues at its target, not
+/// at the next step, so its path waits until the target is drawn.
+struct PendingJump {
+    head: PrevItem,
+    target: String,
+}
+
+/// What the step lists share about jumps: the ones waiting for their
+/// target, and each step drawn so far (its node and whether it ran), for a
+/// jump back to an earlier step.
+#[derive(Default)]
+struct JumpBook {
+    pending: Vec<PendingJump>,
+    drawn: HashMap<String, (String, bool)>,
+}
+
+/// The step a jump continues at, resolved as the engine does: the index
+/// (`jump_to_step_index`, then `rewind_to_step_index`) in the route's step
+/// list, then `jump_to` by id. A target that doesn't exist is no jump: the
+/// engine goes on with the next step.
+fn jump_target(
+    step: &WorkflowStep,
+    top_steps: &[WorkflowStep],
+    known_ids: &HashSet<String>,
+) -> Option<String> {
+    for idx in [step.jump_to_step_index, step.rewind_to_step_index]
+        .into_iter()
+        .flatten()
+    {
+        if let Some(t) = top_steps.get(idx) {
+            return Some(if t.id.is_empty() {
+                format!("step_{}", idx)
+            } else {
+                t.id.clone()
+            });
+        }
+    }
+    if !step.jump_to.is_empty() && known_ids.contains(&step.jump_to) {
+        return Some(step.jump_to.clone());
+    }
+    None
+}
+
+/// Every step id in a list and its branches.
+fn collect_step_ids(steps: &[WorkflowStep], ids: &mut HashSet<String>) {
+    for (idx, s) in steps.iter().enumerate() {
+        ids.insert(if s.id.is_empty() {
+            format!("step_{}", idx)
+        } else {
+            s.id.clone()
+        });
+        collect_step_ids(&s.get_then_steps(), ids);
+        collect_step_ids(&s.get_else_steps(), ids);
+    }
+}
+
+/// A jump's edge: dashed, green when the job took it.
+fn jump_edge_attrs(taken: bool, has_live_execution: bool) -> ValueMap {
+    let (stroke, width, opacity, filter) = if taken {
+        (
+            "#10b981",
+            3.5f64,
+            1.0f64,
+            "drop-shadow(0 0 8px rgba(16, 185, 129, 0.53))",
+        )
+    } else if has_live_execution {
+        ("#1e293b", 1.5f64, 0.25f64, "none")
+    } else {
+        ("#06b6d4", 2.0f64, 1.0f64, "none")
+    };
+    vmap! {
+        "line" => Value::Object(vmap! {
+            "stroke" => stroke,
+            "strokeWidth" => width,
+            "strokeDasharray" => "6 4",
+            "targetMarker" => Value::Object(vmap! {
+                "name" => "block",
+                "width" => 10i64,
+                "height" => 8i64,
+                "fill" => stroke,
+            }),
+            "filter" => filter,
+            "opacity" => opacity,
+        }),
+    }
 }
 
 /// A `settle` step ends the job there, so its path doesn't go on to the
@@ -689,6 +778,7 @@ pub fn compile_diagram(
         }));
 
         vec![PrevItem {
+            jump: false,
             id: "node__ingress_guards".to_string(),
             label: "✅ Quota & Security OK".to_string(),
             color: "#10b981".to_string(),
@@ -696,6 +786,7 @@ pub fn compile_diagram(
         }]
     } else {
         vec![PrevItem {
+            jump: false,
             id: "node__start".to_string(),
             label: String::new(),
             color: "#6366f1".to_string(),
@@ -749,6 +840,9 @@ pub fn compile_diagram(
         scope_prefix: &str,
         has_live_execution: bool,
         settled: &mut Vec<SettledHead>,
+        top_steps: &[WorkflowStep],
+        known_ids: &HashSet<String>,
+        jumps: &mut JumpBook,
     ) -> Vec<PrevItem> {
         let mut curr_prev = prev_heads;
 
@@ -763,6 +857,16 @@ pub fn compile_diagram(
             } else {
                 format!("node__{}__{}", scope_prefix, raw_step_id)
             };
+
+            // Jumps to this step arrive as more predecessors.
+            let mut i = 0;
+            while i < jumps.pending.len() {
+                if jumps.pending[i].target == raw_step_id {
+                    curr_prev.push(jumps.pending.remove(i).head);
+                } else {
+                    i += 1;
+                }
+            }
 
             let (mut step_status, mut executed) = if let Some(st) = status_map.get(&raw_step_id) {
                 classify_trace_status(st)
@@ -824,6 +928,34 @@ pub fn compile_diagram(
                 node_label = format!("⏳ {}\n[waits for {}]", raw_step_id, step.await_signal);
             }
 
+            // The engine jumps after the step's own work; a step with a
+            // condition never reaches its jump, and a settle step ends first.
+            let jump_to = if has_branches || is_settle {
+                None
+            } else {
+                jump_target(step, top_steps, known_ids)
+            };
+            let runs_work = !step.activity.is_empty() || is_loop;
+            if let Some(target) = &jump_to {
+                if !runs_work {
+                    shape = "octopus-jump-node";
+                    type_str = "jump";
+                    node_label = format!("⤑ {}\n[jump to {}]", raw_step_id, target);
+                    // A step that only jumps leaves no trace: it ran when
+                    // the step before it did and the job went on at the
+                    // target.
+                    if !executed && curr_prev.iter().any(|p| p.executed) {
+                        let target_ran = status_map
+                            .get(target)
+                            .is_some_and(|st| classify_trace_status(st).1);
+                        if target_ran {
+                            executed = true;
+                            step_status = "COMPLETED".to_string();
+                        }
+                    }
+                }
+            }
+
             let (fields, mask_val) = bp.get_mask_config(Some(step));
             let inp_raw = input_map
                 .get(&raw_step_id)
@@ -846,6 +978,7 @@ pub fn compile_diagram(
                 "status" => step_status.clone(),
                 "executed" => executed,
                 "type" => type_str,
+                "jump_to" => jump_to.clone().unwrap_or_default(),
                 "is_loop" => is_loop,
                 "loop" => step.r#loop.as_ref().map(|m| Value::Object(m.clone())).unwrap_or(Value::Null),
                 "for_each" => step.for_each.as_ref().map(|m| Value::Object(m.clone())).unwrap_or(Value::Null),
@@ -1139,10 +1272,16 @@ pub fn compile_diagram(
             }
 
             nodes.push(Value::Object(node));
+            jumps
+                .drawn
+                .entry(raw_step_id.clone())
+                .or_insert((node_id.clone(), executed));
 
             // Connect predecessors to this node
             for p in &curr_prev {
-                let edge_attrs = if p.executed && executed {
+                let edge_attrs = if p.jump {
+                    jump_edge_attrs(p.executed && executed, has_live_execution)
+                } else if p.executed && executed {
                     vmap! {
                         "line" => Value::Object(vmap! {
                             "stroke" => "#10b981",
@@ -1248,6 +1387,7 @@ pub fn compile_diagram(
                         format!("{}_{}_then", scope_prefix, raw_step_id)
                     };
                     let then_heads = vec![PrevItem {
+                        jump: false,
                         id: node_id.clone(),
                         label: "TRUE (Match)".to_string(),
                         color: "#10b981".to_string(),
@@ -1268,6 +1408,9 @@ pub fn compile_diagram(
                         &then_scope,
                         has_live_execution,
                         settled,
+                        top_steps,
+                        known_ids,
+                        jumps,
                     );
                     branch_outs.extend(then_ends);
                 }
@@ -1278,6 +1421,7 @@ pub fn compile_diagram(
                         format!("{}_{}_else", scope_prefix, raw_step_id)
                     };
                     let else_heads = vec![PrevItem {
+                        jump: false,
                         id: node_id.clone(),
                         label: "FALSE (Else)".to_string(),
                         color: "#38bdf8".to_string(),
@@ -1298,11 +1442,15 @@ pub fn compile_diagram(
                         &else_scope,
                         has_live_execution,
                         settled,
+                        top_steps,
+                        known_ids,
+                        jumps,
                     );
                     branch_outs.extend(else_ends);
                 }
                 if then_steps.is_empty() {
                     branch_outs.push(PrevItem {
+                        jump: false,
                         id: node_id.clone(),
                         label: "TRUE (Skip)".to_string(),
                         color: "#94a3b8".to_string(),
@@ -1311,6 +1459,7 @@ pub fn compile_diagram(
                 }
                 if else_steps.is_empty() {
                     branch_outs.push(PrevItem {
+                        jump: false,
                         id: node_id.clone(),
                         label: "FALSE (Skip)".to_string(),
                         color: "#94a3b8".to_string(),
@@ -1323,6 +1472,7 @@ pub fn compile_diagram(
                 // never reached from it.
                 settled.push(SettledHead {
                     head: PrevItem {
+                        jump: false,
                         id: node_id,
                         label: "SETTLED".to_string(),
                         color: "#10b981".to_string(),
@@ -1333,8 +1483,40 @@ pub fn compile_diagram(
                     status_code: step.status_code.map(|c| c as u16),
                 });
                 curr_prev = Vec::new();
+            } else if let Some(target) = jump_to {
+                // The path goes on at the target, never at the next step.
+                let head = PrevItem {
+                    jump: true,
+                    id: node_id.clone(),
+                    label: "⤑ jump".to_string(),
+                    color: "#06b6d4".to_string(),
+                    executed,
+                };
+                if let Some((target_node, target_ran)) = jumps.drawn.get(&target).cloned() {
+                    // Back to a step already drawn.
+                    edges.push(Value::Object(vmap! {
+                        "id" => format!("edge_{}_to_{}", node_id, target_node),
+                        "source" => node_id,
+                        "target" => target_node,
+                        "attrs" => Value::Object(jump_edge_attrs(executed && target_ran, has_live_execution)),
+                        "labels" => Value::Array(vec![Value::Object(vmap! {
+                            "attrs" => Value::Object(vmap! {
+                                "text" => Value::Object(vmap! {
+                                    "text" => head.label.clone(),
+                                    "fill" => if executed && target_ran { "#10b981" } else { "#06b6d4" },
+                                    "fontSize" => 11i64,
+                                    "fontWeight" => "bold",
+                                }),
+                            }),
+                        })]),
+                    }));
+                } else {
+                    jumps.pending.push(PendingJump { head, target });
+                }
+                curr_prev = Vec::new();
             } else {
                 curr_prev = vec![PrevItem {
+                    jump: false,
                     id: node_id,
                     label: String::new(),
                     color: "#64748b".to_string(),
@@ -1347,6 +1529,9 @@ pub fn compile_diagram(
     }
 
     let mut settled_heads: Vec<SettledHead> = Vec::new();
+    let mut known_ids = HashSet::new();
+    collect_step_ids(&steps_to_visualize, &mut known_ids);
+    let mut jump_book = JumpBook::default();
     let mut final_heads = process_step_list(
         bp,
         state,
@@ -1362,6 +1547,9 @@ pub fn compile_diagram(
         "",
         has_live_execution,
         &mut settled_heads,
+        &steps_to_visualize,
+        &known_ids,
+        &mut jump_book,
     );
 
     // 3. Exception Handlers & Failure Terminal Nodes
@@ -2064,6 +2252,7 @@ pub fn compile_diagram(
         }
 
         final_heads = vec![PrevItem {
+            jump: false,
             id: "node__egress_guards".to_string(),
             label: String::new(),
             color: "#10b981".to_string(),
