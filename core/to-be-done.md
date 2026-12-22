@@ -2746,7 +2746,8 @@ through the Python SDK.
       body; and after a restart the same ID runs again and overwrites the
       stored job. Done when "Implement D32" below is.
 - [ ] Implement D32, in this order:
-  - [ ] The core: job IDs from `X-Job-ID` and the body's `job_id` only
+  - [x] The core (prepared 2026-12-22; see "Implemented in the core"
+        under D32): job IDs from `X-Job-ID` and the body's `job_id` only
         (`choose_job_id` and the security audit's dispatch); the caller
         (D30's `auth`, `client_id`, `user_id`) and the payload's SHA-256
         (canonical JSON, before injections) kept with the job, in a hidden
@@ -2757,7 +2758,14 @@ through the Python SDK.
         `409 JobIdInUse` and `409 JobInProgress`; a waiting job's paused
         `202` again; failed and rolled-back jobs replayed too (answer 3);
         a stored job never overwritten. The same from code (`execute` /
-        `initiate` with a `job_id`), with no caller.
+        `initiate` with a `job_id`), with no caller. Tests in `engine.rs`:
+        `a_repeated_job_id_replays_only_for_the_same_caller_and_request`,
+        `a_repeat_after_a_restart_is_found_in_the_store_and_never_overwrites_it`,
+        `a_failed_job_replays_its_failure`,
+        `a_running_job_id_is_refused_and_a_paused_one_answers_202_again`,
+        `initiate_checks_a_repeated_job_id_too`,
+        `a_wait_that_keeps_only_its_input_still_knows_who_started_it` (the
+        tutorial's 34, fixed with it).
   - [ ] .NET, Rust and Python on the core: their hosts' ID choice
         (`ExtractOrCreateJobId`, `job_id_candidates`, the Python router)
         and the caller passed through.
@@ -2832,6 +2840,7 @@ through the Python SDK.
           only the `input` fields and `job_id`. The `allow_self` check
           reads the same. Fix: the wait's `input` keeps the engine's own
           hidden keys (`_auth_claims`, D32's key), which D32 needs too.
+          Fixed in the core with D32 (prepared 2026-12-22).
       - **The Python SDK only:** 2, error bodies are `{"detail"}` where
         the core answers `{error, detail, status_code, job_id, status}`;
         3, an unregistered `input_model`/`output_model` checks nothing;

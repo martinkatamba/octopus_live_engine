@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::crypto::{format_rfc3339_nano, new_job_id, now_utc};
+use crate::crypto::{format_rfc3339_nano, new_job_id, now_utc, sha256};
 use crate::domain::models::{
     step_retry_policy, to_int, APIEndpointConfig, CompensationRecord, EngineOptions,
     ExecutionState, ExecutionStatus, LiveEvent, MiddlewareExceptionConfig, RetryPolicy, SignalWait,
@@ -27,6 +27,86 @@ use crate::vmap;
 
 pub const ERR_NO_SUSPENSION: &str = "no workflow is awaiting a signal for this job";
 pub const ERR_SIGNAL_MISMATCH: &str = "the workflow is waiting for a different signal";
+
+/// Where a job keeps who started it and what they sent (D32): `{caller:
+/// {auth, client_id, user_id}, sha256}`. Answers leave it out
+/// (`routes::public_data`), and a wait's `input` keeps it.
+pub const JOB_ORIGIN: &str = "_job_origin";
+
+/// D32's refusals of a repeated job ID, as `(error type, code)`.
+pub const JOB_ID_IN_USE: (&str, u16) = ("JobIdInUse", 409);
+pub const JOB_ID_REUSED: (&str, u16) = ("JobIdReused", 422);
+pub const JOB_IN_PROGRESS: (&str, u16) = ("JobInProgress", 409);
+
+/// Who sent a request and what (D32). The caller is what auth middleware
+/// recorded (D30): `_injected_auth`, `_injected_client_id`, and the verified
+/// claims' `sub` as `user_id`; each null when nobody authenticated, so every
+/// such caller is the same one. The fingerprint is the SHA-256 of the
+/// client's fields as canonical JSON (sorted keys, no spaces): every key
+/// but `job_id`, `client_ip`, `client_host` and those starting with `_`,
+/// which the engine and its middleware own.
+pub fn request_origin(payload: &ValueMap) -> Value {
+    let sent: ValueMap = payload
+        .iter()
+        .filter(|(k, _)| {
+            !k.starts_with('_') && !matches!(k.as_str(), "job_id" | "client_ip" | "client_host")
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let hash: String = sha256(Value::Object(sent).to_json_string().as_bytes())
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
+    let user_id = payload
+        .get("_auth_claims")
+        .and_then(|c| c.get("sub"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let field = |k: &str| payload.get(k).cloned().unwrap_or(Value::Null);
+    Value::Object(vmap! {
+        "caller" => Value::Object(vmap! {
+            "auth" => field("_injected_auth"),
+            "client_id" => field("_injected_client_id"),
+            "user_id" => user_id,
+        }),
+        "sha256" => hash,
+    })
+}
+
+/// A refusal of a repeated job ID (D32), as a run's error: a state that is
+/// never saved, carrying the error's type and code and nothing of the job.
+fn job_id_refusal(
+    job_id: &str,
+    workflow_name: &str,
+    (error_type, code): (&str, u16),
+) -> (Option<ExecutionState>, String) {
+    let msg = match error_type {
+        "JobIdReused" => format!(
+            "Job ID '{}' was already used for a different request.",
+            job_id
+        ),
+        "JobInProgress" => format!("Job '{}' is still running.", job_id),
+        _ => format!("Job ID '{}' is already in use.", job_id),
+    };
+    let st = ExecutionState {
+        job_id: job_id.to_string(),
+        workflow_name: workflow_name.to_string(),
+        status: ExecutionStatus::Failed,
+        error: Some(msg.clone()),
+        error_code: Some(code as i32),
+        error_type: Some(error_type.to_string()),
+        ..Default::default()
+    };
+    (Some(st), msg)
+}
+
+/// What a request with a job ID the engine already has gets (D32).
+enum Repeat {
+    /// The first answer again (D6), or the paused answer of a job waiting
+    /// for a signal (D24).
+    Answer(Box<Result<ExecutionState, (Option<ExecutionState>, String)>>),
+    Refuse((&'static str, u16)),
+}
 
 #[derive(Clone)]
 struct AsyncOutcome {
@@ -160,6 +240,10 @@ pub struct PipelineManager {
     save_mu: Mutex<()>,
     outcomes_mu: RwLock<(HashMap<String, AsyncOutcome>, Vec<String>)>,
     self_weak: RwLock<std::sync::Weak<PipelineManager>>,
+    /// Job IDs this process is starting or running (D32), held from the
+    /// repeat check until the run ends or pauses, so two requests with one
+    /// ID can't both run.
+    claims: Mutex<HashSet<String>>,
 }
 
 impl PipelineManager {
@@ -193,6 +277,7 @@ impl PipelineManager {
             save_mu: Mutex::new(()),
             outcomes_mu: RwLock::new((HashMap::new(), Vec::new())),
             self_weak: RwLock::new(std::sync::Weak::new()),
+            claims: Mutex::new(HashSet::new()),
         });
         *p.self_weak.write().unwrap() = Arc::downgrade(&p);
         if let Some(d) = dispatcher {
@@ -1548,9 +1633,16 @@ impl PipelineManager {
         let mut data = state.data.clone();
         if !step.input.is_empty() {
             let mut filtered = vmap! { "job_id" => state.job_id.clone() };
-            for k in &step.input {
+            // The engine's own keys stay: who started the job, which the
+            // lookup and `allow_self` read, and its origin (D32).
+            for k in step
+                .input
+                .iter()
+                .map(String::as_str)
+                .chain(["_auth_claims", JOB_ORIGIN])
+            {
                 if let Some(v) = state.data.get(k) {
-                    filtered.insert(k.clone(), v.clone());
+                    filtered.insert(k.to_string(), v.clone());
                 }
             }
             data = filtered;
@@ -1776,7 +1868,9 @@ impl PipelineManager {
     /// Runs a job to its end or its first pause. `answered` is the code
     /// the request that started it was already answered with (202 for
     /// `/initiate`); otherwise a declared route's request records the code
-    /// it answers (D29).
+    /// it answers (D29). `claimed`: the caller already checked the job ID
+    /// and claimed it (`/initiate`), so this run only releases it.
+    #[allow(clippy::too_many_arguments)]
     fn run_job(
         &self,
         workflow_name: &str,
@@ -1785,6 +1879,7 @@ impl PipelineManager {
         method: &str,
         payload: ValueMap,
         answered: Option<i32>,
+        claimed: bool,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
         let pipeline_start_time = Instant::now();
         let bp = self
@@ -1816,8 +1911,36 @@ impl PipelineManager {
             format!("{}|{}|{}|{}", workflow_name, method, route, job_id)
         };
 
-        if let Some(cached) = self.idempotency_manager.get(&idem_key) {
-            return Ok(self.returned(&cached, &bp));
+        let req_route = if !route.is_empty() {
+            route.to_string()
+        } else if let Some(ep) = endpoint {
+            ep.route.clone()
+        } else {
+            String::new()
+        };
+
+        let req_method = if !method.is_empty() {
+            method.to_string()
+        } else if let Some(ep) = endpoint {
+            ep.method.clone()
+        } else {
+            String::new()
+        };
+
+        let origin = request_origin(&payload);
+        if !claimed {
+            if let Some(repeat) = self.claim_job_id(
+                &bp,
+                &job_id,
+                &idem_key,
+                (workflow_name, &req_route, &req_method),
+                &origin,
+            ) {
+                return match repeat {
+                    Repeat::Answer(answer) => *answer,
+                    Repeat::Refuse(refusal) => Err(job_id_refusal(&job_id, workflow_name, refusal)),
+                };
+            }
         }
 
         let steps_to_run = if let Some(ep) = endpoint {
@@ -1838,26 +1961,11 @@ impl PipelineManager {
             Vec::new()
         };
 
-        let req_route = if !route.is_empty() {
-            route.to_string()
-        } else if let Some(ep) = endpoint {
-            ep.route.clone()
-        } else {
-            String::new()
-        };
-
-        let req_method = if !method.is_empty() {
-            method.to_string()
-        } else if let Some(ep) = endpoint {
-            ep.method.clone()
-        } else {
-            String::new()
-        };
-
         let client_host = client_host_of(&payload);
 
         let mut data = payload;
         data.insert("job_id".to_string(), Value::String(job_id.clone()));
+        data.insert(JOB_ORIGIN.to_string(), origin);
         // The job's own webhook URLs (D24), for activities that hand a
         // provider its callback URL.
         let paths: ValueMap = bp
@@ -1913,12 +2021,76 @@ impl PipelineManager {
             pipeline_start_time,
             &idem_key,
         );
+        // Ended or paused: a repeat now finds the stored job.
+        self.claims.lock().unwrap().remove(&job_id);
         let final_state = self.returned(&final_state, &bp);
         if let Some(err) = err_opt {
             Err((Some(final_state), err))
         } else {
             Ok(final_state)
         }
+    }
+
+    /// Checks a job ID before a run (D32). A new ID is claimed for the run,
+    /// which releases it when it ends or pauses, and `None` comes back. An
+    /// ID the engine already has (running here, in the replay cache, or in
+    /// the job store) is a repeat: the first answer for the same caller
+    /// sending the same request, a refusal otherwise. Nothing is run or
+    /// saved for a repeat, so a stored job is never overwritten.
+    fn claim_job_id(
+        &self,
+        bp: &WorkflowBlueprint,
+        job_id: &str,
+        idem_key: &str,
+        (workflow_name, route, method): (&str, &str, &str),
+        origin: &Value,
+    ) -> Option<Repeat> {
+        let mut claims = self.claims.lock().unwrap();
+        let running_here = claims.contains(job_id);
+        let existing = self
+            .idempotency_manager
+            .get(idem_key)
+            .or_else(|| self.state_store.read().unwrap().get_state(job_id).ok());
+        let Some(existing) = existing else {
+            if running_here {
+                // Claimed, not saved yet.
+                return Some(Repeat::Refuse(JOB_IN_PROGRESS));
+            }
+            claims.insert(job_id.to_string());
+            return None;
+        };
+        drop(claims);
+
+        // Another workflow's or route's job, or one stored before D32 (no
+        // origin to compare): in use, and nothing about it is shown.
+        let same_place = existing.workflow_name == workflow_name
+            && existing.route == route
+            && existing.method.eq_ignore_ascii_case(method);
+        let Some(first) = existing.data.get(JOB_ORIGIN).filter(|_| same_place) else {
+            return Some(Repeat::Refuse(JOB_ID_IN_USE));
+        };
+        if first.get("caller") != origin.get("caller") {
+            return Some(Repeat::Refuse(JOB_ID_IN_USE));
+        }
+        if first.get("sha256") != origin.get("sha256") {
+            return Some(Repeat::Refuse(JOB_ID_REUSED));
+        }
+        Some(match existing.status {
+            ExecutionStatus::Completed => {
+                Repeat::Answer(Box::new(Ok(self.returned(&existing, bp))))
+            }
+            // The paused answer again, as `result/<job_id>` gives it (D24).
+            ExecutionStatus::AwaitingSignal => {
+                Repeat::Answer(Box::new(Ok(self.returned(&existing, bp))))
+            }
+            // A failure is replayed too (D32 answer 3): the client sends a
+            // new ID to try again.
+            ExecutionStatus::Failed | ExecutionStatus::RolledBack | ExecutionStatus::Cancelled => {
+                let err = existing.error.clone().unwrap_or_default();
+                Repeat::Answer(Box::new(Err((Some(self.returned(&existing, bp)), err))))
+            }
+            _ => Repeat::Refuse(JOB_IN_PROGRESS),
+        })
     }
 }
 
@@ -1960,7 +2132,7 @@ impl IWorkflowEngine for PipelineManager {
         method: &str,
         payload: ValueMap,
     ) -> Result<ExecutionState, (Option<ExecutionState>, String)> {
-        self.run_job(workflow_name, endpoint, route, method, payload, None)
+        self.run_job(workflow_name, endpoint, route, method, payload, None, false)
     }
 
     fn initiate_async_from(
@@ -1982,7 +2154,31 @@ impl IWorkflowEngine for PipelineManager {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .unwrap_or_else(new_job_id);
+
+        // The same check as a run's (D32); the run this starts only
+        // releases the claim.
+        let origin = request_origin(&data);
+        let idem_key = format!("{}|{}|{}|{}", workflow_name, method, route, job_id);
+        if let Some(repeat) = self.claim_job_id(
+            &bp,
+            &job_id,
+            &idem_key,
+            (workflow_name, route, method),
+            &origin,
+        ) {
+            return match repeat {
+                Repeat::Answer(answer) => match *answer {
+                    Ok(st) | Err((Some(st), _)) => Ok(self.snapshot(&st, &bp)),
+                    Err((None, err)) => Err(err),
+                },
+                Repeat::Refuse(refusal) => {
+                    let (_, msg) = job_id_refusal(&job_id, workflow_name, refusal);
+                    Err(format!("{}: {}", refusal.0, msg))
+                }
+            };
+        }
         data.insert("job_id".to_string(), Value::String(job_id.clone()));
+        data.insert(JOB_ORIGIN.to_string(), origin);
 
         let state = ExecutionState {
             job_id,
@@ -2016,7 +2212,7 @@ impl IWorkflowEngine for PipelineManager {
         // The run records the same origin and the 202 this request answers
         // (D29), so its saves keep them.
         crate::workers::spawn(move || {
-            let _ = pm_clone.run_job(&wf, None, &route, &method, data, Some(202));
+            let _ = pm_clone.run_job(&wf, None, &route, &method, data, Some(202), true);
         });
 
         Ok(snap)

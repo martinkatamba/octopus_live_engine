@@ -27,8 +27,8 @@ impl ToolingAccess {
 /// each `allow_*`/`expose_*` field opts back into older behaviour.
 #[derive(Clone, Debug, Default)]
 pub struct EngineOptions {
-    /// Trusts X-Job-ID / X-Request-ID / X-Correlation-ID headers, ?job_id= and
-    /// body job_id as the execution id.
+    /// Trusts the `X-Job-ID` header and the body's `job_id` as the execution
+    /// id; never a tracing header or `?job_id=` (D32).
     pub allow_client_job_ids: bool,
     /// Accepts ?api_key= in addition to the X-API-Key header.
     pub allow_api_key_in_query: bool,

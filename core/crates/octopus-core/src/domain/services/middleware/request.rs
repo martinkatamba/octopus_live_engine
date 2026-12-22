@@ -179,10 +179,9 @@ impl ErrorResponder {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string();
-                            for hdr in ["X-Job-ID", "X-Request-ID", "X-Correlation-ID"] {
-                                if job_id.is_empty() {
-                                    job_id = req.header(hdr);
-                                }
+                            // Never a tracing header (D32).
+                            if job_id.is_empty() {
+                                job_id = req.header("X-Job-ID");
                             }
                             if job_id.is_empty() {
                                 job_id = format!("sec_audit_{}", unix_nanos());

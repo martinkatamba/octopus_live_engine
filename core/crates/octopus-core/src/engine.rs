@@ -710,7 +710,7 @@ impl IActivityExecutor for ListedActivities {
 mod tests {
     use super::*;
     use crate::domain::models::{ExecutionStatus, ToolingAccess};
-    use crate::domain::services::{job_list_item, RequestMeta};
+    use crate::domain::services::{job_list_item, RequestMeta, JOB_ORIGIN};
     use crate::vmap;
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
@@ -3076,5 +3076,251 @@ steps:
             .execute_sync("orders", vmap! { "applicant" => "a-8" })
             .unwrap();
         assert_eq!(other.status, ExecutionStatus::AwaitingSignal);
+    }
+
+    // --- D32: job IDs and repeats ---
+
+    const ORDERS: &str = r#"
+workflow_name: orders
+version: "1.0.0"
+api:
+  - route: /orders
+    method: POST
+    steps:
+      - id: place
+        activity: Place
+        is_output: true
+"#;
+
+    /// An engine that trusts client job IDs, whose `Place` counts its calls,
+    /// answers the email it got, and fails for `fail@example.com`.
+    fn orders_engine(store: Option<Arc<dyn IStateStore>>) -> (Engine, Arc<Mutex<usize>>) {
+        let mut engine = Engine::new("");
+        if let Some(store) = store {
+            engine.set_state_store(store);
+        }
+        engine.set_options(EngineOptions {
+            allow_client_job_ids: true,
+            ..Default::default()
+        });
+        engine.register_blueprint_yaml(ORDERS).unwrap();
+        let calls = Arc::new(Mutex::new(0usize));
+        let counted = Arc::clone(&calls);
+        engine.register_activity_func(
+            "Place",
+            Arc::new(move |input: &ValueMap| {
+                *counted.lock().unwrap() += 1;
+                let email = input.get("email").cloned().unwrap_or(Value::Null);
+                if email.as_str() == Some("fail@example.com") {
+                    return Err("the warehouse is closed".to_string());
+                }
+                Ok(vmap! { "email" => email, "placed" => true })
+            }),
+        );
+        (engine, calls)
+    }
+
+    fn place(engine: &Engine, email: &str, job_id: &str, sub: Option<&str>) -> RouteAnswer {
+        let route = engine.declared_routes().remove(0);
+        engine.call_route(
+            &route,
+            RouteRequest {
+                payload: vmap! { "email" => email },
+                job_id_candidates: vec![job_id.to_string()],
+                auth_claims: sub.map(|s| Value::Object(vmap! { "sub" => s })),
+                client_ip: "10.0.0.1".into(),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_repeated_job_id_replays_only_for_the_same_caller_and_request() {
+        let (engine, calls) = orders_engine(None);
+        let first = place(&engine, "ada@example.com", "t-1", Some("ada"));
+        assert_eq!(first.status, 200);
+        assert_eq!(body_of(&first, "email").as_str(), Some("ada@example.com"));
+
+        // The same caller and request: the first answer, nothing runs (D6).
+        let again = place(&engine, "ada@example.com", "t-1", Some("ada"));
+        assert_eq!(again.status, 200);
+        assert_eq!(again.body, first.body);
+        assert_eq!(*calls.lock().unwrap(), 1);
+
+        // The same caller, another request: 422, and nothing of the job.
+        let changed = place(&engine, "zed@example.com", "t-1", Some("ada"));
+        assert_eq!(changed.status, 422);
+        assert_eq!(body_of(&changed, "error").as_str(), Some("JobIdReused"));
+        assert_eq!(body_of(&changed, "status"), Value::Null);
+        assert!(!changed.headers.contains_key("X-Execution-Status"));
+        assert!(!changed.body.to_json_string().contains("ada@example.com"));
+
+        // Another caller, or none: 409, and nothing of the job.
+        for sub in [Some("zed"), None] {
+            let other = place(&engine, "ada@example.com", "t-1", sub);
+            assert_eq!(other.status, 409);
+            assert_eq!(body_of(&other, "error").as_str(), Some("JobIdInUse"));
+            assert_eq!(body_of(&other, "status"), Value::Null);
+            assert!(!other.body.to_json_string().contains("ada@example.com"));
+        }
+        assert_eq!(*calls.lock().unwrap(), 1);
+
+        // The stored job is still the first one, and answers leave out its
+        // origin.
+        let st = engine.get_execution_state("t-1").unwrap();
+        assert_eq!(st.data["email"].as_str(), Some("ada@example.com"));
+        assert!(st.data.contains_key(JOB_ORIGIN));
+        assert!(!first.body.to_json_string().contains(JOB_ORIGIN));
+    }
+
+    #[test]
+    fn a_repeat_after_a_restart_is_found_in_the_store_and_never_overwrites_it() {
+        let store: Arc<dyn IStateStore> = InMemoryStateStore::new();
+        let (before, _) = orders_engine(Some(Arc::clone(&store)));
+        assert_eq!(place(&before, "ada@example.com", "t-1", None).status, 200);
+
+        // A new engine on the same store: no replay cache, no claims.
+        let (after, calls) = orders_engine(Some(Arc::clone(&store)));
+        let replay = place(&after, "ada@example.com", "t-1", None);
+        assert_eq!(replay.status, 200);
+        assert_eq!(body_of(&replay, "email").as_str(), Some("ada@example.com"));
+        assert_eq!(place(&after, "bob@example.com", "t-1", None).status, 422);
+        assert_eq!(*calls.lock().unwrap(), 0);
+        let st = after.get_execution_state("t-1").unwrap();
+        assert_eq!(st.data["email"].as_str(), Some("ada@example.com"));
+    }
+
+    #[test]
+    fn a_failed_job_replays_its_failure() {
+        let (engine, calls) = orders_engine(None);
+        let failed = place(&engine, "fail@example.com", "t-2", None);
+        assert_eq!(failed.status, 500);
+        let again = place(&engine, "fail@example.com", "t-2", None);
+        assert_eq!(again.status, 500);
+        assert_eq!(again.body, failed.body);
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_running_job_id_is_refused_and_a_paused_one_answers_202_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut engine = Engine::new("");
+        engine.set_options(EngineOptions {
+            allow_client_job_ids: true,
+            ..Default::default()
+        });
+        engine.register_blueprint_yaml(ORDERS).unwrap();
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(AtomicBool::new(false));
+        let (s, r) = (Arc::clone(&started), Arc::clone(&release));
+        engine.register_activity_func(
+            "Place",
+            Arc::new(move |_: &ValueMap| {
+                s.store(true, Ordering::SeqCst);
+                while !r.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(vmap! { "placed" => true })
+            }),
+        );
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| place(&engine, "ada@example.com", "t-3", None));
+            while !started.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let during = place(&engine, "ada@example.com", "t-3", None);
+            assert_eq!(during.status, 409);
+            assert_eq!(body_of(&during, "error").as_str(), Some("JobInProgress"));
+            release.store(true, Ordering::SeqCst);
+            assert_eq!(first.join().unwrap().status, 200);
+        });
+        assert_eq!(place(&engine, "ada@example.com", "t-3", None).status, 200);
+
+        // A job waiting for a signal answers its paused 202 again.
+        let (mut engine, calls) = waiting_engine("", PERSON);
+        engine.set_options(EngineOptions {
+            allow_client_job_ids: true,
+            ..Default::default()
+        });
+        let start = || {
+            engine.call_execute(
+                "expenses",
+                RouteRequest {
+                    job_id_candidates: vec!["w-1".into()],
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(start().status, 202);
+        let again = start();
+        assert_eq!(again.status, 202);
+        assert_eq!(
+            body_of(&again, "waiting_for").as_str(),
+            Some("manager_approval")
+        );
+        assert_eq!(*calls.lock().unwrap(), vec!["Before"]);
+    }
+
+    #[test]
+    fn initiate_checks_a_repeated_job_id_too() {
+        let (engine, calls) = orders_engine(None);
+        let job = |email: &str| vmap! { "email" => email, "job_id" => "i-1" };
+        let first = engine
+            .initiate_async_from("orders", "/orders/initiate", "POST", job("ada@example.com"))
+            .unwrap();
+        assert_eq!(first.job_id, "i-1");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while engine.get_execution_state("i-1").unwrap().status != ExecutionStatus::Completed {
+            assert!(Instant::now() < deadline, "the job never finished");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let again = engine
+            .initiate_async_from("orders", "/orders/initiate", "POST", job("ada@example.com"))
+            .unwrap();
+        assert_eq!(again.status, ExecutionStatus::Completed);
+        let err = engine
+            .initiate_async_from("orders", "/orders/initiate", "POST", job("bob@example.com"))
+            .unwrap_err();
+        assert_eq!(
+            crate::domain::services::routes::job_id_refusal_of(&err),
+            Some(("JobIdReused", 422))
+        );
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_wait_that_keeps_only_its_input_still_knows_who_started_it() {
+        // Tutorial issue 34: `input` used to drop `_auth_claims`, so the
+        // starter's lookup was refused once the job was done.
+        let yaml = PERSON
+            .replace(
+                "await_signal: manager_approval",
+                "await_signal: {name: manager_approval, roles: [finance]}",
+            )
+            .replace(
+                "    timeout_seconds: 600\n",
+                "    timeout_seconds: 600\n    input: [before]\n",
+            );
+        let (engine, _) = waiting_engine("k", &yaml);
+        let started = engine.call_execute(
+            "expenses",
+            RouteRequest {
+                auth_claims: Some(Value::Object(vmap! { "sub" => "alice" })),
+                ..Default::default()
+            },
+        );
+        let job_id = started.headers["X-Job-ID"].clone();
+        let signal = |c: &Caller| {
+            engine
+                .call_signal("expenses", &job_id, "manager_approval", ValueMap::new(), c)
+                .status
+        };
+        // Still self-approval for the starter.
+        assert_eq!(signal(&person("alice", &["finance"])), 403);
+        assert_eq!(signal(&person("carol", &["finance"])), 200);
+        let done = engine.call_result("expenses", &job_id, &person("alice", &[]));
+        assert_eq!(done.status, 200, "{}", done.body.to_json_string());
+        let st = engine.get_execution_state(&job_id).unwrap();
+        assert!(st.data.contains_key(JOB_ORIGIN));
     }
 }

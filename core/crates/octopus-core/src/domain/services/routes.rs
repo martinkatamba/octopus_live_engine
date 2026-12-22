@@ -13,7 +13,8 @@ use crate::domain::models::{
 use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
 use crate::domain::services::pipeline_manager::{
-    correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH,
+    correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH, JOB_ID_IN_USE, JOB_ID_REUSED,
+    JOB_IN_PROGRESS, JOB_ORIGIN,
 };
 use crate::json::{Value, ValueMap};
 use crate::vmap;
@@ -28,9 +29,11 @@ pub fn is_valid_client_job_id(id: &str) -> bool {
 }
 
 /// The first valid client-supplied ID when the options trust them, otherwise
-/// a new one. `candidates` are in priority order: the `X-Job-ID`,
-/// `X-Request-ID` and `X-Correlation-ID` headers, the body's `job_id`, then
-/// `?job_id=`.
+/// a new one. `candidates` are in priority order: the `X-Job-ID` header,
+/// then the body's `job_id`. Tracing headers (`X-Request-ID`,
+/// `X-Correlation-ID`) and `?job_id=` are never candidates (D32): a gateway
+/// passes one tracing value along a whole chain of calls, and URLs end up in
+/// logs.
 pub fn choose_job_id(opts: &EngineOptions, candidates: &[String]) -> String {
     if opts.allow_client_job_ids {
         if let Some(id) = candidates.iter().find(|id| is_valid_client_job_id(id)) {
@@ -90,8 +93,28 @@ pub fn apply_caller(
 pub fn public_data(bp: &WorkflowBlueprint, data: &ValueMap) -> ValueMap {
     let (fields, mask_val) = bp.all_mask_fields();
     let mut out = mask_payload(data, &fields, &mask_val);
-    out.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims" && k != SIGNAL_PATHS);
+    out.retain(|k, _| {
+        !k.starts_with("_injected_") && k != "_auth_claims" && k != SIGNAL_PATHS && k != JOB_ORIGIN
+    });
     out
+}
+
+/// Whether a failed run is a refusal of a repeated job ID (D32), which says
+/// nothing about the job: no status in the body or headers.
+pub fn is_job_id_refusal(state: Option<&ExecutionState>) -> bool {
+    let refusals = [JOB_ID_IN_USE.0, JOB_ID_REUSED.0, JOB_IN_PROGRESS.0];
+    state
+        .and_then(|s| s.error_type.as_deref())
+        .is_some_and(|t| refusals.contains(&t))
+}
+
+/// The error type and code of a refusal of a repeated job ID (D32) that
+/// `/initiate` returns as its error (`"<type>: <message>"`), for hosts that
+/// answer it.
+pub fn job_id_refusal_of(err: &str) -> Option<(&'static str, u16)> {
+    [JOB_ID_IN_USE, JOB_ID_REUSED, JOB_IN_PROGRESS]
+        .into_iter()
+        .find(|(t, _)| err.starts_with(&format!("{}: ", t)))
 }
 
 /// Where activities find a job's own webhook URLs (D24), as paths:
@@ -129,7 +152,9 @@ pub fn failure_body(
 
     if let Some(st) = state {
         job_id = st.job_id.clone();
-        status_val = Value::String(st.status.as_str().to_string());
+        if !is_job_id_refusal(Some(st)) {
+            status_val = Value::String(st.status.as_str().to_string());
+        }
         if let Some(ref et) = st.error_type {
             if !et.is_empty() {
                 err_type = et.clone();
@@ -394,10 +419,12 @@ pub fn run_declared_route(
     let mut headers = BTreeMap::new();
     let mut job_headers = |st: &ExecutionState| {
         headers.insert("X-Job-ID".to_string(), st.job_id.clone());
-        headers.insert(
-            "X-Execution-Status".to_string(),
-            st.status.as_str().to_string(),
-        );
+        if !is_job_id_refusal(Some(st)) {
+            headers.insert(
+                "X-Execution-Status".to_string(),
+                st.status.as_str().to_string(),
+            );
+        }
         headers.insert(
             "X-Execution-Duration-Ms".to_string(),
             format!("{:.2}", duration_ms),
@@ -495,10 +522,12 @@ pub fn run_execute(
     let mut headers = BTreeMap::new();
     let mut job_headers = |st: &ExecutionState| {
         headers.insert("X-Job-ID".to_string(), st.job_id.clone());
-        headers.insert(
-            "X-Execution-Status".to_string(),
-            st.status.as_str().to_string(),
-        );
+        if !is_job_id_refusal(Some(st)) {
+            headers.insert(
+                "X-Execution-Status".to_string(),
+                st.status.as_str().to_string(),
+            );
+        }
         headers.insert(
             "X-Execution-Duration-Ms".to_string(),
             format!("{:.2}", duration_ms),

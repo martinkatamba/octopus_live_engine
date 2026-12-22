@@ -70,7 +70,8 @@ D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
 .NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from its
 next release (8.0.0); Python's own engine and Java don't (042–050 stay
 pending for them).
-D32 is decided but not yet implemented anywhere.
+D32 is in the core (prepared 2026-12-22, not released); the hosts and the
+other engines follow.
 
 ## D32: job IDs and repeats
 
@@ -194,6 +195,42 @@ tests cover the rest.
 Versions: a request carrying only a tracing header now runs instead of
 replaying, and a repeat can be refused, so the release that carries D32
 is a major in each SDK (Go stays v1).
+
+### Implemented in the core (2026-12-22)
+
+In `pipeline_manager.rs` (`claim_job_id`, `request_origin`) and
+`routes.rs`. Details the rules left open:
+
+- **The origin** is kept under `_job_origin` in the job's data:
+  `{caller: {auth, client_id, user_id}, sha256}`. The caller comes from
+  what the host injected (`_injected_auth`, `_injected_client_id`, the
+  verified claims' `sub`). The fingerprint covers the client's fields:
+  every key but `job_id`, `client_ip`, `client_host` and those starting
+  with `_`, which the engine and its middleware own, so the same request
+  from another address still replays. `public_data` and the visualizer's
+  payloads leave it out; activities see it, as they see `_auth_claims`.
+- **The check** runs before every run, under a lock: the job IDs this
+  process is running (claimed until the run ends or pauses), then the
+  replay cache, then the store. So it costs one store read per request
+  (by key), also for a new ID. A stored job from another workflow or
+  route, or one stored before D32 (no origin), is `409 JobIdInUse`.
+- **A refusal** saves nothing. Its answer has the `job_id` the client sent
+  and no `status` (body) or `X-Execution-Status` (header)
+  (`is_job_id_refusal`). `/initiate` gets it as its error,
+  `"<type>: <message>"`; `job_id_refusal_of` gives hosts the type and
+  code.
+- **A replay from the store** (after a restart) answers what the store
+  has, masked fields masked; the replay cache, within a process, keeps the
+  real output (D5).
+- **A job left `RUNNING` in the store** by a process that stopped is
+  `409 JobInProgress` from then on; a client uses a new ID.
+- **Candidates**: `choose_job_id` still takes the first valid candidate;
+  hosts now pass only `X-Job-ID` and the body's `job_id` (the core's
+  FastAPI helper and its runner do; the SDKs' hosts are the next step).
+  The security audit's dispatch no longer reads tracing headers.
+- **A wait's `input`** keeps `_auth_claims` and `_job_origin`, which fixes
+  the tutorial's issue 34 (the starter's lookup refused once the job was
+  done).
 
 ## D31: roles for API keys, and keys from an activity
 
