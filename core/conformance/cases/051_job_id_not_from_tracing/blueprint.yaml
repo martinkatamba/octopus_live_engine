@@ -1,0 +1,14 @@
+workflow_name: conf_job_id_not_tracing
+version: "1.0.0"
+middlewares:
+  - name: CorrelationIdMiddleware
+steps:
+  - id: step_charge
+    activity: Charge
+api:
+  - route: /api/v1/conf_job_id_not_tracing/orders
+    method: POST
+    steps:
+      - id: step_charge
+        activity: Charge
+        is_output: true

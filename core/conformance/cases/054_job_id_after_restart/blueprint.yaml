@@ -1,0 +1,12 @@
+workflow_name: conf_job_id_restart
+version: "1.0.0"
+steps:
+  - id: step_charge
+    activity: Charge
+api:
+  - route: /api/v1/conf_job_id_restart/orders
+    method: POST
+    steps:
+      - id: step_charge
+        activity: Charge
+        is_output: true

@@ -18,7 +18,11 @@ import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 import java.io.File;
 import java.io.PrintStream;
+import java.net.URI;
 import java.net.URL;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -68,35 +72,60 @@ public class Runner {
         ArrayNode runs = MAPPER.createArrayNode();
         Calls calls = new Calls();
         LiveEngine engine = null;
+        Live live = null;
 
-        for (Object runObj : (List<Object>) testCase.get("runs")) {
-            Map<String, Object> run = (Map<String, Object>) runObj;
-            if (engine == null || !shared) {
-                engine = null;
-                calls = new Calls();
-                try {
-                    engine = newEngine(dir, testCase, calls);
-                } catch (Throwable e) {
-                    ObjectNode r = MAPPER.createObjectNode();
-                    r.put("load_error", e.getClass().getSimpleName() + ": " + e.getMessage());
-                    runs.add(r);
-                    continue;
+        try {
+            for (Object runObj : (List<Object>) testCase.get("runs")) {
+                Map<String, Object> run = (Map<String, Object>) runObj;
+                if (live == null || !shared) {
+                    if (live != null) live.close();
+                    live = null;
+                    calls = new Calls();
+                    try {
+                        live = new Live(dir, testCase, calls);
+                    } catch (Throwable e) {
+                        ObjectNode r = MAPPER.createObjectNode();
+                        r.put("load_error", e.getClass().getSimpleName() + ": " + e.getMessage());
+                        runs.add(r);
+                        continue;
+                    }
                 }
+                runOne(live, run, workflow, calls, runs);
             }
+        } finally {
+            if (live != null) live.close();
+        }
+        return runs;
+    }
+
+    @SuppressWarnings("unchecked")
+    static void runOne(Live live, Map<String, Object> run, String workflow, Calls calls, ArrayNode runs) throws Exception {
+        LiveEngine engine = live.engine;
+        {
 
             if (Boolean.TRUE.equals(run.get("diagram"))) {
                 ObjectNode r = MAPPER.createObjectNode();
                 r.set("diagram", diagram(engine, workflow));
                 runs.add(r);
-                continue;
+                return;
             }
 
             if (run.get("request") != null) {
-                // Requests and actions (D24) aren't wired into this runner yet.
+                // The job starts through the SDK's HTTP server, as a client would start it.
+                ArrayNode before = actAll(live, run, "before", "", calls);
+                ObjectNode http = live.send((Map<String, Object>) run.get("request"), "");
+                String job = answeredJob(http);
                 ObjectNode r = MAPPER.createObjectNode();
-                r.put("unsupported", "request");
+                r.set("http", http);
+                r.putNull("state");
+                r.set("stored", job.isEmpty() ? null : storedState(live.engine, job, false));
+                r.putNull("error");
+                calls.writeTo(r);
+                if (before != null) r.set("before", before);
+                ArrayNode then = actAll(live, run, "then", job, calls);
+                if (then != null) r.set("then", then);
                 runs.add(r);
-                continue;
+                return;
             }
 
             Map<String, Object> input = new HashMap<>();
@@ -164,14 +193,181 @@ public class Runner {
             r.set("stored", stored);
             if (error == null) r.putNull("error"); else r.put("error", error);
             calls.writeTo(r);
+            String thenJob = !stateJobId.isEmpty() ? stateJobId : (givenJobId != null ? givenJobId : "");
+            if (run.containsKey("before") || run.containsKey("then")) {
+                // Signals and the clock (D24) aren't in the Java SDK yet; requests and restarts are.
+                ArrayNode then = actAll(live, run, "then", thenJob, calls);
+                if (then != null) r.set("then", then);
+            }
             runs.add(r);
         }
-        return runs;
+    }
+
+    /** A run's `before` or `then` actions, in order (README: "Signals, time and HTTP"). */
+    @SuppressWarnings("unchecked")
+    static ArrayNode actAll(Live live, Map<String, Object> run, String key, String jobId, Calls calls) throws Exception {
+        if (!(run.get(key) instanceof List)) return null;
+        ArrayNode out = MAPPER.createArrayNode();
+        for (Object a : (List<Object>) run.get(key)) {
+            out.add(act(live, (Map<String, Object>) a, jobId, calls));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    static ObjectNode act(Live live, Map<String, Object> action, String jobId, Calls calls) throws Exception {
+        ObjectNode r = MAPPER.createObjectNode();
+        if (Boolean.TRUE.equals(action.get("restart"))) {
+            try {
+                live.restart();
+            } catch (Throwable e) {
+                r.put("load_error", e.getClass().getSimpleName() + ": " + e.getMessage());
+                return r;
+            }
+            r.putNull("state");
+        } else if (action.get("request") instanceof Map) {
+            r.set("http", live.send((Map<String, Object>) action.get("request"), jobId));
+            r.putNull("state");
+        } else {
+            r.put("unsupported", action.containsKey("signal") ? "signal"
+                    : action.containsKey("advance_clock_s") ? "advance_clock_s" : "this action");
+            return r;
+        }
+        r.set("stored", jobId.isEmpty() ? null : storedState(live.engine, jobId, false));
+        r.putNull("error");
+        calls.writeTo(r);
+        return r;
+    }
+
+    /** The job an answer names in X-Job-ID. */
+    static String answeredJob(ObjectNode http) {
+        JsonNode headers = http.get("headers");
+        for (java.util.Iterator<String> it = headers.fieldNames(); it.hasNext(); ) {
+            String k = it.next();
+            if (k.equalsIgnoreCase("x-job-id")) return headers.get(k).asText();
+        }
+        return "";
+    }
+
+    /** `{job_id}` replaced in every string. */
+    @SuppressWarnings("unchecked")
+    static Object withJobId(Object node, String jobId) {
+        if (node instanceof String) return ((String) node).replace("{job_id}", jobId);
+        if (node instanceof Map) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            ((Map<String, Object>) node).forEach((k, v) -> out.put(k, withJobId(v, jobId)));
+            return out;
+        }
+        if (node instanceof List) {
+            List<Object> out = new ArrayList<>();
+            for (Object v : (List<Object>) node) out.add(withJobId(v, jobId));
+            return out;
+        }
+        return node;
+    }
+
+    /**
+     * The run's engine and its HTTP server on a loopback port, started at the
+     * first request. A restart replaces the engine with a new one on the same
+     * state store, as after a process restart: no replay cache, no claims;
+     * call counts carry on.
+     */
+    static final class Live {
+        final Path dir;
+        final Map<String, Object> testCase;
+        final Calls calls;
+        LiveEngine engine;
+        boolean serving;
+        final HttpClient client = HttpClient.newHttpClient();
+
+        Live(Path dir, Map<String, Object> testCase, Calls calls) {
+            this.dir = dir;
+            this.testCase = testCase;
+            this.calls = calls;
+            this.engine = newEngine(dir, testCase, calls);
+        }
+
+        void restart() {
+            var store = engine.getStateStore();
+            close();
+            LiveEngine next = newEngine(dir, testCase, calls);
+            next.setStateStore(store);
+            engine = next;
+        }
+
+        void close() {
+            if (serving) {
+                engine.stopServer();
+                serving = false;
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        ObjectNode send(Map<String, Object> template, String jobId) throws Exception {
+            if (!serving) {
+                engine.startServer(0);
+                serving = true;
+            }
+            Map<String, Object> req = (Map<String, Object>) withJobId(template, jobId);
+            StringBuilder url = new StringBuilder("http://127.0.0.1:" + engine.getServerPort());
+            url.append(req.get("path") == null ? "/" : (String) req.get("path"));
+            if (req.get("query") instanceof Map) {
+                String sep = url.indexOf("?") < 0 ? "?" : "&";
+                for (Map.Entry<String, Object> q : ((Map<String, Object>) req.get("query")).entrySet()) {
+                    url.append(sep).append(enc(q.getKey())).append('=').append(enc(text(q.getValue())));
+                    sep = "&";
+                }
+            }
+            String method = req.get("method") == null ? "GET" : ((String) req.get("method")).toUpperCase();
+            HttpRequest.BodyPublisher body = HttpRequest.BodyPublishers.noBody();
+            boolean json = false;
+            if (req.get("raw_body") instanceof String) {
+                body = HttpRequest.BodyPublishers.ofString((String) req.get("raw_body"), StandardCharsets.UTF_8);
+            } else if (req.containsKey("body")) {
+                body = HttpRequest.BodyPublishers.ofString(MAPPER.writeValueAsString(req.get("body")), StandardCharsets.UTF_8);
+                json = true;
+            }
+            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url.toString())).method(method, body);
+            boolean typed = false;
+            if (req.get("headers") instanceof Map) {
+                for (Map.Entry<String, Object> h : ((Map<String, Object>) req.get("headers")).entrySet()) {
+                    b.header(h.getKey(), text(h.getValue()));
+                    typed |= h.getKey().equalsIgnoreCase("content-type");
+                }
+            }
+            if (json && !typed) b.header("Content-Type", "application/json");
+            HttpResponse<String> res = client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            ObjectNode http = MAPPER.createObjectNode();
+            http.put("status", res.statusCode());
+            ObjectNode headers = MAPPER.createObjectNode();
+            res.headers().map().forEach((k, v) -> { if (!v.isEmpty()) headers.put(k, v.get(0)); });
+            http.set("headers", headers);
+            String text = res.body();
+            if (text == null || text.isEmpty()) {
+                http.putNull("body");
+            } else {
+                try {
+                    http.set("body", MAPPER.readTree(text));
+                } catch (Exception e) {
+                    http.put("body", text);
+                }
+            }
+            return http;
+        }
+
+        static String text(Object v) throws Exception {
+            return v instanceof String ? (String) v : MAPPER.writeValueAsString(v);
+        }
+
+        static String enc(String s) {
+            return java.net.URLEncoder.encode(s, StandardCharsets.UTF_8);
+        }
     }
 
     @SuppressWarnings("unchecked")
     static LiveEngine newEngine(Path dir, Map<String, Object> testCase, Calls calls) {
-        LiveEngine engine = new LiveEngine();
+        LiveEngine engine = testCase.get("api_key") instanceof String
+                ? new LiveEngine((String) testCase.get("api_key")) : new LiveEngine();
         Map<String, Object> activities = (Map<String, Object>) testCase.get("activities");
         for (Map.Entry<String, Object> a : activities.entrySet()) {
             String name = a.getKey();

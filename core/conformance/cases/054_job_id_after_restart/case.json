@@ -1,0 +1,142 @@
+{
+  "description": "A repeat after a restart is found in the store (D32): a new engine on the same store, with no replay cache, answers the same request as the first time without running it, refuses a changed one with `422 JobIdReused`, and never overwrites the stored job.",
+  "workflow": "conf_job_id_restart",
+  "options": {
+    "allow_client_job_ids": true
+  },
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-1"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-2"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-3"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-4"
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_restart/execute",
+        "headers": {
+          "X-Job-ID": "conf-job-054"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "receipt": "R-1"
+          }
+        }
+      },
+      "then": [
+        {
+          "restart": true,
+          "expect": {
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "receipt": "R-1"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_job_id_restart/execute",
+            "headers": {
+              "X-Job-ID": "conf-job-054"
+            },
+            "body": {
+              "amount": 5
+            }
+          },
+          "expect": {
+            "http_status": 200,
+            "http_headers": {
+              "X-Job-ID": "conf-job-054"
+            },
+            "calls": {
+              "Charge": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "charged": 5,
+                "receipt": "R-1"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_job_id_restart/execute",
+            "headers": {
+              "X-Job-ID": "conf-job-054"
+            },
+            "body": {
+              "amount": 6
+            }
+          },
+          "expect": {
+            "http_status": 422,
+            "http_body": {
+              "error": "JobIdReused",
+              "status_code": 422,
+              "job_id": "conf-job-054",
+              "status": null
+            },
+            "calls": {
+              "Charge": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "charged": 5,
+                "receipt": "R-1"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

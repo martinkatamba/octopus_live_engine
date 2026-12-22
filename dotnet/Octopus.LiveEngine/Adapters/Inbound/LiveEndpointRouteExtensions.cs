@@ -685,7 +685,10 @@ public static class LiveEndpointRouteExtensions
                 var sw = Stopwatch.StartNew();
                 try
                 {
-                    var state = await workflowUseCase.ExecuteSyncAsync(wfName, payload, ctx.RequestAborted);
+                    // The core records the route and method itself, so a repeat after a
+                    // restart, read from the store, is matched against the same place (D32).
+                    var state = await workflowUseCase.ExecuteEndpointSyncAsync(
+                        wfName, null, $"{prefix}/execute", "POST", payload, ctx.RequestAborted);
                     sw.Stop();
 
                     // A replay leaves the stored job as it was (D32).

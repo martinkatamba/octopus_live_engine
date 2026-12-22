@@ -1,0 +1,16 @@
+workflow_name: conf_job_id_other_caller
+version: "1.0.0"
+middlewares:
+  - name: ApiKeyAuthMiddleware
+    config:
+      api_keys: {conf_app_a: conf-key-a, conf_app_b: conf-key-b}
+steps:
+  - id: step_charge
+    activity: Charge
+api:
+  - route: /api/v1/conf_job_id_other_caller/orders
+    method: POST
+    steps:
+      - id: step_charge
+        activity: Charge
+        is_output: true

@@ -1,0 +1,171 @@
+{
+  "description": "A repeated job ID replays only the same request (D32). The same body again answers as the first time and runs nothing; a changed body is `422 JobIdReused`; the same ID on another route is `409 JobIdInUse`. A refusal answers `{error, detail, status_code, job_id, status: null}` with the job ID in `X-Job-ID`, and the stored job stays as it was.",
+  "workflow": "conf_job_id_changed",
+  "options": {
+    "allow_client_job_ids": true
+  },
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-1"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-2"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-3"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-4"
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_changed/execute",
+        "headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_changed/execute",
+        "headers": {
+          "X-Job-ID": "conf-job-052",
+          "X-Forwarded-For": "10.9.9.9"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_changed/execute",
+        "headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "body": {
+          "amount": 6
+        }
+      },
+      "expect": {
+        "http_status": 422,
+        "http_headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "http_body": {
+          "error": "JobIdReused",
+          "status_code": 422,
+          "job_id": "conf-job-052",
+          "status": null
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conf_job_id_changed/orders",
+        "headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 409,
+        "http_headers": {
+          "X-Job-ID": "conf-job-052"
+        },
+        "http_body": {
+          "error": "JobIdInUse",
+          "status_code": 409,
+          "job_id": "conf-job-052",
+          "status": null
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    }
+  ]
+}
