@@ -1,0 +1,155 @@
+{
+  "description": "A job's ID comes only from `X-Job-ID` or the body's `job_id` (D32). `X-Request-ID`, `X-Correlation-ID`, the correlation middleware's ID and `?job_id=` never name a job: a request carrying only those gets a new job ID each time, and runs each time.",
+  "workflow": "conf_job_id_not_tracing",
+  "options": {
+    "allow_client_job_ids": true
+  },
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-1"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-2"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-3"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-4"
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_not_tracing/execute",
+        "headers": {
+          "X-Request-ID": "conf-trace-051",
+          "X-Correlation-ID": "conf-trace-051"
+        },
+        "body": {
+          "amount": 5
+        },
+        "query": {
+          "job_id": "conf-query-051"
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers_match": {
+          "X-Job-ID": "job_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_not_tracing/execute",
+        "headers": {
+          "X-Request-ID": "conf-trace-051",
+          "X-Correlation-ID": "conf-trace-051"
+        },
+        "body": {
+          "amount": 5
+        },
+        "query": {
+          "job_id": "conf-query-051"
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers_match": {
+          "X-Job-ID": "job_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+        },
+        "calls": {
+          "Charge": 2
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "receipt": "R-2"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conf_job_id_not_tracing/orders",
+        "headers": {
+          "X-Request-ID": "conf-trace-051"
+        },
+        "body": {
+          "amount": 5,
+          "job_id": "conf-body-051"
+        },
+        "query": {
+          "job_id": "conf-query-051"
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-body-051"
+        },
+        "calls": {
+          "Charge": 3
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_not_tracing/execute",
+        "headers": {
+          "X-Job-ID": "conf-job-051",
+          "X-Request-ID": "conf-trace-051"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-job-051"
+        },
+        "calls": {
+          "Charge": 4
+        }
+      }
+    }
+  ]
+}

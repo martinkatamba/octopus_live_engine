@@ -1,0 +1,153 @@
+{
+  "description": "Another caller's job ID is `409 JobIdInUse` (D32): the caller who started the job gets its answer again, a caller with another key is refused without seeing it, and a request the middleware refuses leaves the stored job as it was.",
+  "workflow": "conf_job_id_other_caller",
+  "options": {
+    "allow_client_job_ids": true
+  },
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-1"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-2"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-3"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-4"
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_other_caller/execute",
+        "headers": {
+          "X-API-Key": "conf-key-a",
+          "X-Job-ID": "conf-job-053"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "receipt": "R-1"
+          }
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_job_id_other_caller/execute",
+            "headers": {
+              "X-API-Key": "conf-key-a",
+              "X-Job-ID": "conf-job-053"
+            },
+            "body": {
+              "amount": 5
+            }
+          },
+          "expect": {
+            "http_status": 200,
+            "calls": {
+              "Charge": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "receipt": "R-1"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_job_id_other_caller/execute",
+            "headers": {
+              "X-API-Key": "conf-key-b",
+              "X-Job-ID": "conf-job-053"
+            },
+            "body": {
+              "amount": 5
+            }
+          },
+          "expect": {
+            "http_status": 409,
+            "http_headers": {
+              "X-Job-ID": "conf-job-053"
+            },
+            "http_body": {
+              "error": "JobIdInUse",
+              "status_code": 409,
+              "job_id": "conf-job-053",
+              "status": null
+            },
+            "text_absent": [
+              "R-1"
+            ],
+            "calls": {
+              "Charge": 1
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_job_id_other_caller/execute",
+            "headers": {
+              "X-Job-ID": "conf-job-053"
+            },
+            "body": {
+              "amount": 5
+            }
+          },
+          "expect": {
+            "http_status": 401,
+            "calls": {
+              "Charge": 1
+            },
+            "stored": {
+              "status": "COMPLETED",
+              "data": {
+                "receipt": "R-1"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

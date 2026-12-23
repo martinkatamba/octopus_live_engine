@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Octopus.LiveEngine;
+using Octopus.LiveEngine.Adapters.Outbound;
 using Octopus.LiveEngine.Core;
 using Octopus.LiveEngine.Domain.Models;
 
@@ -77,23 +78,30 @@ static class Runner
         }
         var runs = new JsonArray();
         var calls = new Calls();
-        OctopusLiveEngine? engine = null;
-        HttpHost? host = null;
+        Live? live = null;
+        // A case that restarts keeps its jobs in a store of the runner's, which
+        // the next engine is given.
+        var restarts = testCase["runs"]!.AsArray().Any(r =>
+            new[] { "before", "then" }.Any(k => r?[k] is JsonArray a && a.Any(x => x?["restart"] != null)));
 
         foreach (var runNode in testCase["runs"]!.AsArray())
         {
             var run = runNode!.AsObject();
-            if (engine == null || !shared)
+            if (live == null || !shared)
             {
-                if (host != null) await host.DisposeAsync();
-                host = null;
-                engine?.Dispose();
-                engine = null;
+                if (live != null) await live.DisposeAsync();
+                live = null;
                 calls = new Calls();
+                var runCalls = calls;
+                var store = restarts ? new InMemoryStateStore() : null;
                 try
                 {
-                    engine = NewEngine(dir, testCase, calls);
-                    host = new HttpHost(engine);
+                    live = new Live(() =>
+                    {
+                        var e = NewEngine(dir, testCase, runCalls);
+                        if (store != null) e.SetStateStore(store);
+                        return e;
+                    });
                 }
                 catch (Exception e)
                 {
@@ -101,6 +109,8 @@ static class Runner
                     continue;
                 }
             }
+            var engine = live.Engine;
+            var host = live.Host;
 
             if (run["diagram"]?.GetValue<bool>() == true)
             {
@@ -111,7 +121,7 @@ static class Runner
             if (run["request"] is JsonObject startRequest)
             {
                 // The job starts through the HTTP host, as a client would start it.
-                var beforeStart = await ActAll(engine, host!, run, "before", "", calls);
+                var beforeStart = await ActAll(live, run, "before", "", calls);
                 var http = await host!.Send(startRequest, "");
                 var job = AnsweredJob(http);
                 var startResult = new JsonObject
@@ -123,14 +133,14 @@ static class Runner
                 };
                 calls.WriteTo(startResult);
                 if (beforeStart != null) startResult["before"] = beforeStart;
-                if (await ActAll(engine, host, run, "then", job, calls) is { } thenStart) startResult["then"] = thenStart;
+                if (await ActAll(live, run, "then", job, calls) is { } thenStart) startResult["then"] = thenStart;
                 runs.Add(startResult);
                 continue;
             }
 
             var input = Plain.Object(run["input"]?.AsObject());
             var inputJobId = input.TryGetValue("job_id", out var ij) ? ij?.ToString() ?? "" : "";
-            var before = await ActAll(engine, host!, run, "before", inputJobId, calls);
+            var before = await ActAll(live, run, "before", inputJobId, calls);
             JsonArray? events = null;
             Task? listener = null;
             using var stopListening = new CancellationTokenSource();
@@ -185,29 +195,80 @@ static class Runner
             calls.WriteTo(result);
             if (before != null) result["before"] = before;
             var runJob = string.IsNullOrEmpty(stateJobId) ? inputJobId : stateJobId;
-            if (await ActAll(engine, host!, run, "then", runJob, calls) is { } then) result["then"] = then;
+            if (await ActAll(live, run, "then", runJob, calls) is { } then) result["then"] = then;
             runs.Add(result);
         }
-        if (host != null) await host.DisposeAsync();
-        engine?.Dispose();
+        if (live != null) await live.DisposeAsync();
         return runs;
     }
 
+    /// <summary>
+    /// The run's engine and HTTP host. A restart replaces them with a new engine on the
+    /// same state store, as after a process restart: no replay cache, no claims; call
+    /// counts carry on.
+    /// </summary>
+    sealed class Live : IAsyncDisposable
+    {
+        private readonly Func<OctopusLiveEngine> _make;
+        public OctopusLiveEngine Engine { get; private set; }
+        public HttpHost Host { get; private set; }
+
+        public Live(Func<OctopusLiveEngine> make)
+        {
+            _make = make;
+            Engine = make();
+            Host = new HttpHost(Engine);
+        }
+
+        public async Task Restart()
+        {
+            await DisposeAsync();
+            Engine = _make();
+            Host = new HttpHost(Engine);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Host.DisposeAsync();
+            Engine.Dispose();
+        }
+    }
+
     /// <summary>A run's <c>before</c> or <c>then</c> actions, in order (README: "Signals, time and HTTP").</summary>
-    static async Task<JsonArray?> ActAll(OctopusLiveEngine engine, HttpHost host, JsonObject run, string key, string jobId, Calls calls)
+    static async Task<JsonArray?> ActAll(Live live, JsonObject run, string key, string jobId, Calls calls)
     {
         if (run[key] is not JsonArray actions) return null;
         var results = new JsonArray();
         foreach (var action in actions)
         {
-            results.Add(await Act(engine, host, action!.AsObject(), jobId, calls));
+            results.Add(await Act(live, action!.AsObject(), jobId, calls));
         }
         return results;
     }
 
-    static async Task<JsonObject> Act(OctopusLiveEngine engine, HttpHost host, JsonObject action, string jobId, Calls calls)
+    static async Task<JsonObject> Act(Live live, JsonObject action, string jobId, Calls calls)
     {
         JsonObject result;
+        if (action["restart"]?.GetValue<bool>() == true)
+        {
+            try
+            {
+                await live.Restart();
+            }
+            catch (Exception e)
+            {
+                return new JsonObject { ["load_error"] = $"{e.GetType().Name}: {e.Message}" };
+            }
+            result = new JsonObject
+            {
+                ["state"] = null,
+                ["stored"] = jobId == "" ? null : await StoredState(live.Engine, jobId, false),
+                ["error"] = null,
+            };
+            calls.WriteTo(result);
+            return result;
+        }
+        var (engine, host) = (live.Engine, live.Host);
         if (action["request"] is JsonObject request)
         {
             var http = await host.Send(request, jobId);

@@ -41,7 +41,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 | D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
 | D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
-| D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged); new cases planned | all |
+| D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–054 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -186,11 +186,14 @@ the Python SDK's router chooses the ID itself, for both engines. Go, Java
 and the Python engine do the same in their own pipeline managers. Java's
 cache gets the workflow and route scoping.
 
-Cases: 021 still holds (one caller, one request, twice). New cases, where
-the runner can send headers and a caller (the HTTP contract D24 added):
-a tracing header that doesn't become the job ID, a changed body (`422`),
-another caller (`409`), and a repeat after a restart. Each SDK's own
-tests cover the rest.
+Cases: 021 still holds (one caller, one request, twice). New cases send
+requests through each engine's HTTP host (the contract D24 added): 051,
+tracing headers, the correlation middleware and `?job_id=` never name a
+job; 052, the same body replays, a changed one is `422` and another route
+`409`; 053, another API key's caller is `409`, and a request the
+middleware refuses leaves the job alone; 054, a repeat after a restart
+(the `restart` action) is found in the store. Each SDK's own tests cover
+the rest.
 
 Versions: a request carrying only a tracing header now runs instead of
 replaying, and a repeat can be refused, so the release that carries D32
@@ -252,6 +255,11 @@ The .NET, Rust and Python hosts on the core:
   request their own middleware refused, under the job ID the client sent.
   They now take only `X-Job-ID` (not `X-Request-ID` or
   `X-Correlation-ID`) and store nothing when that job exists.
+- **.NET's `/execute`** hands the core its route and method (as Python
+  does), so the core records them itself. It used to add them after the
+  run, so after a restart the stored job's route didn't match the one the
+  core compares and the client's own repeat was `409 JobIdInUse`; case
+  054 found it (2026-12-23).
 
 ### In the other engines (2026-12-22)
 

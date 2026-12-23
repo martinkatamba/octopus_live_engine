@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use octopus_core::domain::services::{Caller, RouteAnswer, RouteRequest};
+use octopus_core::domain::services::{Caller, RequestMeta, RouteAnswer, RouteRequest};
 use octopus_core::json::parse;
 use octopus_core::{Engine, Value, ValueMap};
 
@@ -210,6 +210,79 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         )]),
     };
 
+    // The blueprints' middleware chain, before the route, as a host runs it:
+    // each middleware answers or adds to the request's context.
+    let multi_query: BTreeMap<String, Vec<String>> = query
+        .iter()
+        .map(|(k, v)| (k.clone(), vec![v.clone()]))
+        .collect();
+    let mut context = ValueMap::new();
+    let mut extra_headers: BTreeMap<String, String> = BTreeMap::new();
+    for link in engine.middleware_chain().iter() {
+        let Some(mw) = &link.middleware else { continue };
+        let decision = mw.before(&RequestMeta {
+            method: &method,
+            path: &path,
+            headers: &headers,
+            query: &multi_query,
+            client_ip: "127.0.0.1",
+            body: &raw,
+            context: &context,
+        });
+        extra_headers.extend(decision.headers);
+        context.extend(decision.context);
+        if let Some(r) = decision.respond {
+            let body = parse(&String::from_utf8_lossy(&r.body))
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&r.body).into_owned()));
+            return answer_value(RouteAnswer {
+                status: r.status,
+                headers: extra_headers,
+                body,
+            });
+        }
+    }
+    let route_request = |payload: ValueMap| RouteRequest {
+        payload,
+        job_id_candidates: {
+            let mut candidates = vec![header("X-Job-ID")];
+            candidates.extend(
+                body.get("job_id")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+            );
+            candidates
+        },
+        client_ip: "127.0.0.1".into(),
+        injections: context.get("workflow_injections").cloned(),
+        auth_claims: context.get("auth_claims").cloned(),
+        auth: context.get("auth").cloned(),
+        client_id: context.get("client_id").cloned(),
+        roles: context.get("roles").cloned(),
+        raw: matches!(query.get("raw").map(String::as_str), Some("1" | "true")),
+    };
+
+    // A declared `api:` route: the body, then query, then path values.
+    for route in engine.declared_routes() {
+        let Some(params) = route_params(&route.route, &path) else {
+            continue;
+        };
+        if route.method != method {
+            continue;
+        }
+        let mut payload = body.clone();
+        payload.extend(
+            query
+                .iter()
+                .map(|(k, v)| (k.clone(), Value::String(v.clone()))),
+        );
+        payload.extend(params);
+        let mut answer = engine.call_route(&route, route_request(payload));
+        for (k, v) in &extra_headers {
+            answer.headers.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        return answer_value(answer);
+    }
+
     let mut answer = not_found();
     for bp in engine.list_blueprints() {
         let wf = bp.workflow_name.clone();
@@ -223,23 +296,7 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         };
         answer = match (method.as_str(), parts.as_slice()) {
             ("POST", ["execute"]) if !api_key_ok => unauthorized(),
-            ("POST", ["execute"]) => {
-                let mut candidates = vec![header("X-Job-ID")];
-                candidates.extend(
-                    body.get("job_id")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string),
-                );
-                engine.call_execute(
-                    &wf,
-                    RouteRequest {
-                        payload: body.clone(),
-                        job_id_candidates: candidates,
-                        raw: matches!(query.get("raw").map(String::as_str), Some("1" | "true")),
-                        ..Default::default()
-                    },
-                )
-            }
+            ("POST", ["execute"]) => engine.call_execute(&wf, route_request(body.clone())),
             ("GET", ["result", id]) => engine.call_result(&wf, id, &caller),
             ("POST", ["signal", id]) => {
                 let name = query
@@ -261,6 +318,33 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         };
         break;
     }
+    for (k, v) in extra_headers {
+        answer.headers.entry(k).or_insert(v);
+    }
+    answer_value(answer)
+}
+
+/// A declared route's path values when `path` matches its pattern
+/// (`/orders/{id}`), else `None`.
+fn route_params(pattern: &str, path: &str) -> Option<ValueMap> {
+    let want: Vec<&str> = pattern.trim_end_matches('/').split('/').collect();
+    let got: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    if want.len() != got.len() {
+        return None;
+    }
+    let mut params = ValueMap::new();
+    for (w, g) in want.iter().zip(&got) {
+        if let Some(name) = w.strip_prefix('{').and_then(|n| n.strip_suffix('}')) {
+            params.insert(name.to_string(), Value::String(g.to_string()));
+        } else if w != g {
+            return None;
+        }
+    }
+    Some(params)
+}
+
+/// An answer as the runner reports it: `{status, headers, body}`.
+fn answer_value(answer: RouteAnswer) -> Value {
     obj(vec![
         ("status", Value::Int(answer.status as i64)),
         (
@@ -289,7 +373,30 @@ fn answered_job(http: &Value) -> String {
 
 /// One `before` or `then` action on the run's job (README: "Signals, time
 /// and HTTP").
-fn act(engine: &Engine, action: &Value, job_id: &str, calls: &Calls) -> Value {
+fn act(live: &mut Live, action: &Value, job_id: &str, calls: &Calls) -> Value {
+    if action
+        .get("restart")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        if let Err(e) = live.restart() {
+            return obj(vec![("load_error", Value::String(e))]);
+        }
+        let stored = if job_id.is_empty() {
+            Value::Null
+        } else {
+            stored_state(&live.engine, job_id, false)
+        };
+        let (counts, sequence) = tally(calls);
+        return obj(vec![
+            ("state", Value::Null),
+            ("stored", stored),
+            ("error", Value::Null),
+            ("calls", counts),
+            ("sequence", sequence),
+        ]);
+    }
+    let engine = &live.engine;
     if let Some(request) = action.get("request") {
         let http = send(engine, request, job_id);
         let settle = action
@@ -348,14 +455,59 @@ fn act(engine: &Engine, action: &Value, job_id: &str, calls: &Calls) -> Value {
 }
 
 /// A run's `before` or `then` actions, in order.
-fn act_all(engine: &Engine, run: &Value, key: &str, job_id: &str, calls: &Calls) -> Option<Value> {
+fn act_all(live: &mut Live, run: &Value, key: &str, job_id: &str, calls: &Calls) -> Option<Value> {
     let actions = run.get(key)?.as_array()?.clone();
     Some(Value::Array(
         actions
             .iter()
-            .map(|a| act(engine, a, job_id, calls))
+            .map(|a| act(live, a, job_id, calls))
             .collect(),
     ))
+}
+
+/// The run's engine, which a `restart` replaces with a new engine on the
+/// same state store, as after a process restart: no replay cache, no
+/// claims; call counts carry on.
+struct Live {
+    engine: Engine,
+    dir: PathBuf,
+    activities: ValueMap,
+    calls: Calls,
+    api_key: String,
+    allow_client_job_ids: bool,
+}
+
+impl Live {
+    fn start(
+        dir: &Path,
+        activities: &ValueMap,
+        calls: &Calls,
+        api_key: &str,
+        allow_client_job_ids: bool,
+    ) -> Result<Live, String> {
+        Ok(Live {
+            engine: new_engine(dir, activities, calls, api_key, allow_client_job_ids)?,
+            dir: dir.to_path_buf(),
+            activities: activities.clone(),
+            calls: Arc::clone(calls),
+            api_key: api_key.to_string(),
+            allow_client_job_ids,
+        })
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        let store = Arc::clone(&self.engine.state_store);
+        let mut engine = new_engine(
+            &self.dir,
+            &self.activities,
+            &self.calls,
+            &self.api_key,
+            self.allow_client_job_ids,
+        )?;
+        engine.set_state_store(store);
+        self.engine = engine;
+        Ok(())
+    }
 }
 
 fn new_engine(
@@ -363,8 +515,14 @@ fn new_engine(
     activities: &ValueMap,
     calls: &Calls,
     api_key: &str,
+    allow_client_job_ids: bool,
 ) -> Result<Engine, String> {
     let mut engine = Engine::new(api_key);
+    if allow_client_job_ids {
+        let mut opts = engine.options();
+        opts.allow_client_job_ids = true;
+        engine.set_options(opts);
+    }
     engine.load_blueprint_file(&dir.join("blueprint.yaml").to_string_lossy())?;
     for (name, script) in activities {
         let script = script.as_array().cloned().unwrap_or_default();
@@ -395,6 +553,11 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
         .and_then(|v| v.as_str())
         .unwrap_or_default()
         .to_string();
+    let allow_client_job_ids = case
+        .get("options")
+        .and_then(|o| o.get("allow_client_job_ids"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     for (k, v) in case
         .get("env")
         .and_then(|v| v.as_object())
@@ -405,45 +568,45 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
     }
     let mut runs = Vec::new();
     let mut calls: Calls = Arc::default();
-    let mut engine: Option<Engine> = None;
+    let mut live: Option<Live> = None;
     for run in case
         .get("runs")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default()
     {
-        if engine.is_none() || !shared {
+        if live.is_none() || !shared {
             calls = Arc::default();
-            match new_engine(dir, &activities, &calls, &api_key) {
-                Ok(e) => engine = Some(e),
+            match Live::start(dir, &activities, &calls, &api_key, allow_client_job_ids) {
+                Ok(l) => live = Some(l),
                 Err(e) => {
                     runs.push(obj(vec![("load_error", Value::String(e))]));
-                    engine = None;
+                    live = None;
                     continue;
                 }
             }
         }
-        let engine = engine.as_ref().unwrap();
+        let l = live.as_mut().unwrap();
         if run
             .get("diagram")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
         {
-            runs.push(obj(vec![("diagram", diagram(engine, &workflow))]));
+            runs.push(obj(vec![("diagram", diagram(&l.engine, &workflow))]));
             continue;
         }
         if let Some(request) = run.get("request") {
             // The job starts through the routes, as a client would start it.
-            let before = act_all(engine, &run, "before", "", &calls);
-            let http = send(engine, request, "");
+            let before = act_all(l, &run, "before", "", &calls);
+            let http = send(&l.engine, request, "");
             let job = answered_job(&http);
             let stored = if job.is_empty() {
                 Value::Null
             } else {
-                stored_state(engine, &job, false)
+                stored_state(&l.engine, &job, false)
             };
             let (counts, sequence) = tally(&calls);
-            let then = act_all(engine, &run, "then", &job, &calls);
+            let then = act_all(l, &run, "then", &job, &calls);
             let mut entry = vec![
                 ("http", http),
                 ("state", Value::Null),
@@ -467,14 +630,14 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        let before = act_all(engine, &run, "before", &job_id, &calls);
+        let before = act_all(l, &run, "before", &job_id, &calls);
         let events = run
             .get("events")
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
-            .then(|| engine.subscribe_events(&job_id).ok())
+            .then(|| l.engine.subscribe_events(&job_id).ok())
             .flatten();
-        let (state, error) = match engine.execute_sync(&workflow, input) {
+        let (state, error) = match l.engine.execute_sync(&workflow, input) {
             Ok(st) => (Some(st), Value::Null),
             Err((st, e)) => (st, Value::String(e)),
         };
@@ -483,7 +646,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let stored = match &state {
-            Some(st) if !st.job_id.is_empty() => stored_state(engine, &st.job_id, wait_async),
+            Some(st) if !st.job_id.is_empty() => stored_state(&l.engine, &st.job_id, wait_async),
             _ => Value::Null,
         };
 
@@ -503,7 +666,7 @@ fn run_case(dir: &Path) -> Result<Vec<Value>, String> {
             })
             .unwrap_or(Value::Null);
         let state = state.map(|s| s.to_value()).unwrap_or(Value::Null);
-        let then = act_all(engine, &run, "then", &run_job, &calls);
+        let then = act_all(l, &run, "then", &run_job, &calls);
         let mut entry = vec![
             ("events", events),
             ("state", state),

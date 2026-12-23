@@ -88,8 +88,8 @@ async def stored_state(engine, job_id, wait_async):
 ENGINE = "python"
 
 
-def new_engine(case_dir, case, calls, sequence):
-    engine = OctopusLiveEngine(engine=ENGINE)
+def new_engine(case_dir, case, calls, sequence, store=None):
+    engine = OctopusLiveEngine(engine=ENGINE, state_store=store) if store is not None else OctopusLiveEngine(engine=ENGINE)
     if engine.engine_backend != ENGINE:
         raise SystemExit(f"asked for the {ENGINE} engine, got {engine.engine_backend}: is octopus_core installed?")
     engine.load_blueprint_file(str(case_dir / "blueprint.yaml"))
@@ -168,14 +168,45 @@ async def settled_state(engine, job_id):
         await asyncio.sleep(0.02)
 
 
-async def act_all(engine, host, run, key, job_id, calls, sequence):
+class Live:
+    """The run's engine and HTTP host, which a `restart` replaces."""
+
+    def __init__(self, case_dir, case, calls, sequence, store):
+        self.case_dir, self.case, self.calls, self.sequence, self.store = case_dir, case, calls, sequence, store
+        self.engine = new_engine(case_dir, case, calls, sequence, store)
+        self.host = HttpHost(self.engine, case.get("api_key"))
+
+    async def restart(self):
+        """A new engine on the same state store, as after a process restart:
+        no replay cache, no claims; call counts carry on."""
+        await self.host.close()
+        self.engine = new_engine(self.case_dir, self.case, self.calls, self.sequence, self.store)
+        self.host = HttpHost(self.engine, self.case.get("api_key"))
+
+
+def restarts(case):
+    """Whether any action in the case is a `restart` (its engines then share a store)."""
+    return any("restart" in a for run in case["runs"] for key in ("before", "then") for a in run.get(key, []))
+
+
+async def act_all(live, run, key, job_id, calls, sequence):
     """A run's `before` or `then` actions, in order (README: "Signals, time and HTTP")."""
     if key not in run:
         return None
-    return [await act(engine, host, action, job_id, calls, sequence) for action in run[key]]
+    return [await act(live, action, job_id, calls, sequence) for action in run[key]]
 
 
-async def act(engine, host, action, job_id, calls, sequence):
+async def act(live, action, job_id, calls, sequence):
+    if "restart" in action:
+        try:
+            await live.restart()
+        except Exception as e:  # noqa: BLE001
+            return {"load_error": f"{type(e).__name__}: {e}"}
+        stored = await stored_state(live.engine, job_id, False) if job_id else None
+        result = {"state": None, "stored": stored, "error": None}
+        result.update({"calls": dict(calls), "sequence": list(sequence)})
+        return result
+    engine, host = live.engine, live.host
     if "request" in action:
         http = await host.send(action["request"], job_id)
         if not job_id:
@@ -210,38 +241,42 @@ async def run_case(case_dir):
         os.environ[name] = value
     runs = []
     calls, sequence = {}, []
-    engine, host = None, None
+    live = None
     for run in case["runs"]:
-        if engine is None or not case.get("shared_engine"):
-            if host is not None:
-                await host.close()
+        if live is None or not case.get("shared_engine"):
+            if live is not None:
+                await live.host.close()
             calls, sequence = {}, []
+            store = None
+            if restarts(case):
+                from octopus_live.adapters.outbound.in_memory_store import InMemoryStateStore
+                store = InMemoryStateStore()
             try:
-                engine = new_engine(case_dir, case, calls, sequence)
-                host = HttpHost(engine, case.get("api_key"))
+                live = Live(case_dir, case, calls, sequence, store)
             except Exception as e:  # noqa: BLE001
                 runs.append({"load_error": f"{type(e).__name__}: {e}"})
-                engine, host = None, None
+                live = None
                 continue
+        engine, host = live.engine, live.host
         if run.get("diagram"):
             runs.append({"diagram": diagram(engine, case["workflow"])})
             continue
         if "request" in run:
             # The job starts through the HTTP app, as a client would start it.
-            before = await act_all(engine, host, run, "before", "", calls, sequence)
+            before = await act_all(live, run, "before", "", calls, sequence)
             http = await host.send(run["request"], "")
             job = answered_job(http)
             result = {"http": http, "state": None, "stored": await stored_state(engine, job, False) if job else None,
                       "error": None, "calls": dict(calls), "sequence": list(sequence)}
             if before is not None:
                 result["before"] = before
-            then = await act_all(engine, host, run, "then", job, calls, sequence)
+            then = await act_all(live, run, "then", job, calls, sequence)
             if then is not None:
                 result["then"] = then
             runs.append(result)
             continue
         input_job = str(run.get("input", {}).get("job_id") or "")
-        before = await act_all(engine, host, run, "before", input_job, calls, sequence)
+        before = await act_all(live, run, "before", input_job, calls, sequence)
         events, listener = None, None
         if run.get("events"):
             events = []
@@ -262,12 +297,12 @@ async def run_case(case_dir):
         result = {"events": events, "state": state, "stored": stored, "error": error, "calls": dict(calls), "sequence": list(sequence)}
         if before is not None:
             result["before"] = before
-        then = await act_all(engine, host, run, "then", (state or {}).get("job_id") or input_job, calls, sequence)
+        then = await act_all(live, run, "then", (state or {}).get("job_id") or input_job, calls, sequence)
         if then is not None:
             result["then"] = then
         runs.append(result)
-    if host is not None:
-        await host.close()
+    if live is not None:
+        await live.host.close()
     return runs
 
 

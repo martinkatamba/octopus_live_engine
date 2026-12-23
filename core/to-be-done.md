@@ -2784,9 +2784,14 @@ through the Python SDK.
         Python engine have no waits). Tests: Go `d32_job_ids_test.go`;
         Python `test_job_ids.py`, now on both engines; Java
         `D32JobIdTest`.
-  - [ ] Cases where the runner can send headers and a caller: a tracing
-        header that isn't the job ID, a changed body (`422`), another
-        caller (`409`), a repeat after a restart. 021 stays.
+  - [x] Cases where the runner can send headers and a caller (prepared
+        2026-12-23): 051, a tracing header that isn't the job ID; 052, a
+        changed body (`422`) and another route (`409`); 053, another
+        caller (`409`); 054, a repeat after a restart. 021 stays. The
+        runners gained the `restart` action and the `options` case key;
+        the core runner runs middleware and declared routes, and the Java
+        runner sends requests. 054 found .NET's `/execute` recording its
+        route after the run (fixed with it).
   - [ ] The public docs, `blueprint-reference.md` and the README's job ID
         line, with the releases. A major in each SDK (Go stays v1): each
         "Upgrading to" says tracing headers and `?job_id=` no longer pick

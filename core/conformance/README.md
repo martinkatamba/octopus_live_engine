@@ -151,16 +151,27 @@ order, on the run's engine, and act on the run's job.
   `"settle": true` on the action, the runner then reads the job once it is
   no longer `AWAITING_SIGNAL` (up to 5 s), for a signal that resumes the
   job in the background.
+- `restart`: `true` starts a new engine on the same state store, as after
+  a process restart: the blueprint loaded and the activities registered
+  again, with no replay cache, no claimed job IDs and a new HTTP host.
+  Call counts carry on. Its entry has `state: null` and the run's job as
+  `stored`. A runner gives the engines of a case that restarts a store
+  of its own (an SDK's in-memory store) where the engine's own can't be
+  handed on.
 
 A run can also start with a `request` instead of `input`: the job then
 starts through the HTTP host, as a client would start it.
 
 The core has no HTTP host: its runner sends a request to the engine's route
-answers (`Engine::call_execute`, `call_result`, `call_signal`,
-`call_webhook`), which the hosts build on, checking the API key as a host
-would. The Rust and Go runners send it through the SDK's router, in
-process; the .NET runner through the SDK's ASP.NET routes, on a loopback
-port.
+answers (`Engine::call_execute`, `call_route` for a declared `api:` route,
+`call_result`, `call_signal`, `call_webhook`), which the hosts build on,
+checking the API key and running the blueprints' middleware chain
+(`Middleware::before`) as a host would, and handing the route what the
+middleware recorded about the caller. The Rust and Go runners send it
+through the SDK's router, in process; the .NET and Java runners through
+the SDK's own HTTP server, on a loopback port. The Java SDK has no
+signals yet (D24), so its runner reports `signal` and `advance_clock_s`
+as unsupported.
 
 **`{job_id}`.** In a request's `path`, `headers`, `query` and body, and in
 any expected string, `{job_id}` stands for the run's job: the `job_id` its
@@ -170,6 +181,10 @@ answer's `X-Job-ID`). An action in `before` needs the job ID from `input`.
 **Case keys.** `api_key` is the engine API key, for routes that need it.
 `env` lists environment variables the runner sets before the engine loads,
 for `verify.secret_env` (the values are test secrets, nothing real).
+`options` sets engine options before it loads; the one used so far is
+`{"allow_client_job_ids": true}`, which the Go, Rust and core runners
+turn on (`AllowClientJobIDs`, `allow_client_job_ids`) so their engines
+take a client's `X-Job-ID`, as Python, .NET and Java do by default (D32).
 
 **Expectations** for a `request`, besides the usual keys (`stored` reads
 the job back as usual):

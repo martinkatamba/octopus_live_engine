@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	octopus "github.com/martinkatamba/octopus_live_engine/go/pkg"
 	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/models"
+	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/ports"
 	"github.com/martinkatamba/octopus_live_engine/go/pkg/domain/services"
 )
 
@@ -33,12 +34,15 @@ type entry struct {
 }
 
 type caseFile struct {
-	Workflow     string             `json:"workflow"`
-	SharedEngine bool               `json:"shared_engine"`
-	APIKey       string             `json:"api_key"`
-	Env          map[string]string  `json:"env"`
-	Activities   map[string][]entry `json:"activities"`
-	Runs         []struct {
+	Workflow     string `json:"workflow"`
+	SharedEngine bool   `json:"shared_engine"`
+	APIKey       string `json:"api_key"`
+	Options      struct {
+		AllowClientJobIDs bool `json:"allow_client_job_ids"`
+	} `json:"options"`
+	Env        map[string]string  `json:"env"`
+	Activities map[string][]entry `json:"activities"`
+	Runs       []struct {
 		Input     map[string]interface{} `json:"input"`
 		Request   map[string]interface{} `json:"request"`
 		WaitAsync bool                   `json:"wait_async"`
@@ -62,6 +66,23 @@ type action struct {
 	// Settle: after a request, the stored job is read once it no longer
 	// waits (a webhook resumes it in the background).
 	Settle bool `json:"settle"`
+	// Restart: a new engine on the same state store, as after a process
+	// restart (no replay cache, no claims); call counts carry on.
+	Restart bool `json:"restart"`
+}
+
+// live is the run's engine and routes, which a restart replaces.
+type live struct {
+	engine *octopus.OctopusLiveEngine
+	router *gin.Engine
+	start  func(store ports.IStateStore) (*octopus.OctopusLiveEngine, error)
+}
+
+// serve makes the engine's own routes, served in process.
+func (l *live) serve(engine *octopus.OctopusLiveEngine) {
+	l.engine = engine
+	l.router = gin.New()
+	engine.MountRoutes(l.router)
 }
 
 // withJobID is v with {job_id} replaced in every string.
@@ -178,8 +199,22 @@ func settledState(engine *octopus.OctopusLiveEngine, jobID string) interface{} {
 }
 
 // act runs one action on the run's job.
-func act(engine *octopus.OctopusLiveEngine, router http.Handler, a action, jobID string, tally func() (map[string]int, []string)) map[string]interface{} {
+func act(l *live, a action, jobID string, tally func() (map[string]int, []string)) map[string]interface{} {
 	res := map[string]interface{}{}
+	if a.Restart {
+		engine, err := l.start(l.engine.StateStore)
+		if err != nil {
+			return map[string]interface{}{"load_error": err.Error()}
+		}
+		l.serve(engine)
+		res["state"], res["stored"] = nil, nil
+		if jobID != "" {
+			res["stored"] = storedState(engine, jobID, false)
+		}
+		res["calls"], res["sequence"] = tally()
+		return res
+	}
+	engine, router := l.engine, l.router
 	switch {
 	case a.Signal != nil:
 		data, by := a.Signal.Data, a.Signal.By
@@ -218,10 +253,18 @@ func act(engine *octopus.OctopusLiveEngine, router http.Handler, a action, jobID
 	return res
 }
 
-func newEngine(dir string, c *caseFile, mu *sync.Mutex, calls map[string]int, sequence *[]string) (*octopus.OctopusLiveEngine, error) {
+func newEngine(dir string, c *caseFile, mu *sync.Mutex, calls map[string]int, sequence *[]string, store ports.IStateStore) (*octopus.OctopusLiveEngine, error) {
 	engine := octopus.NewOctopusLiveEngine(c.APIKey)
 	if err := engine.LoadBlueprintsFromDirectory(dir); err != nil {
 		return nil, err
+	}
+	if store != nil {
+		engine.SetStateStore(store)
+	}
+	if c.Options.AllowClientJobIDs {
+		opts := engine.Options()
+		opts.AllowClientJobIDs = true
+		engine.SetOptions(opts)
 	}
 	for name, script := range c.Activities {
 		name, script := name, script
@@ -294,6 +337,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 	var runs []map[string]interface{}
 	var engine *octopus.OctopusLiveEngine
 	var router *gin.Engine
+	var l *live
 	var mu sync.Mutex
 	calls := map[string]int{}
 	sequence := []string{}
@@ -301,16 +345,19 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		if engine == nil || !c.SharedEngine {
 			calls = map[string]int{}
 			sequence = []string{}
-			engine, err = newEngine(dir, &c, &mu, calls, &sequence)
+			calls, sequence := calls, &sequence
+			l = &live{start: func(store ports.IStateStore) (*octopus.OctopusLiveEngine, error) {
+				return newEngine(dir, &c, &mu, calls, sequence, store)
+			}}
+			engine, err = l.start(nil)
 			if err != nil {
 				runs = append(runs, map[string]interface{}{"load_error": err.Error()})
 				engine = nil
 				continue
 			}
-			// The engine's own routes, served in process.
-			router = gin.New()
-			engine.MountRoutes(router)
+			l.serve(engine)
 		}
+		engine, router = l.engine, l.router
 		if run.Diagram {
 			runs = append(runs, map[string]interface{}{"diagram": diagram(engine, c.Workflow)})
 			continue
@@ -328,7 +375,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 			// The job starts through the routes, as a client would start it.
 			var before []interface{}
 			for _, a := range run.Before {
-				before = append(before, act(engine, router, a, "", tally))
+				before = append(before, act(l, a, "", tally))
 			}
 			answer := send(router, run.Request, "")
 			job := answeredJob(answer)
@@ -343,7 +390,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 			if run.Then != nil {
 				then := []interface{}{}
 				for _, a := range run.Then {
-					then = append(then, act(engine, router, a, job, tally))
+					then = append(then, act(l, a, job, tally))
 				}
 				res["then"] = then
 			}
@@ -357,7 +404,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		jobID, _ := input["job_id"].(string)
 		var before []interface{}
 		for _, a := range run.Before {
-			before = append(before, act(engine, router, a, jobID, tally))
+			before = append(before, act(l, a, jobID, tally))
 		}
 		var events <-chan models.LiveEvent
 		if run.Events {
@@ -399,7 +446,7 @@ func runCase(dir string) ([]map[string]interface{}, error) {
 		if run.Then != nil {
 			then := []interface{}{}
 			for _, a := range run.Then {
-				then = append(then, act(engine, router, a, jobID, tally))
+				then = append(then, act(l, a, jobID, tally))
 			}
 			res["then"] = then
 		}
