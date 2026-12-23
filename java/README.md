@@ -21,11 +21,9 @@ Java 17 or later. Add the dependency:
 
 Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:8.0.0")`.
 
-> **8.0.0 isn't on Maven Central yet, and neither are 7.0.0 and 6.0.0.**
-> Until 8.0.0 is, the latest published version is 5.0.0: use
-> `<version>5.0.0</version>`. 5.0.0 has none of their changes (see
-> [Upgrading to 8.0.0](#upgrading-to-800), [7.0.0](#upgrading-to-700) and
-> [6.0.0](#upgrading-to-600)).
+6.0.0 and 7.0.0 were never published to Maven Central: 8.0.0 carries their
+changes. From 5.0.0, read [Upgrading to 8.0.0](#upgrading-to-800),
+[7.0.0](#upgrading-to-700) and [6.0.0](#upgrading-to-600).
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -84,6 +82,7 @@ What's new:
 - `LiveEngine.executeFrom` runs a job for a request that isn't a declared
   route, recording its route, method and client.
 
+### Upgrading to 7.0.0
 
 From 5.0.0, read [Upgrading to 6.0.0](#upgrading-to-600) as well: 6.0.0
 isn't on Maven Central. What can break (decision D31):
