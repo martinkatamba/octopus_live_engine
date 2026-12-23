@@ -41,7 +41,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D29 | **Decided 2026-12-17.** A `settle` step may set `status_code`: the HTTP code a declared route answers when the job settles there. Without it the route's own `status_code` applies (200 by default), as today. Only 2xx codes are allowed: `settle` means the job completed, so any other code is refused when the blueprint loads, naming the step. Also refused at load: `status_code` on a step that doesn't settle, and a `settle` step with a condition or branches (the engine settles before checking them, so they never took effect). The visualizer's end for that step shows the code. The stored job records the HTTP code its request was answered with (202 for a job that waited for a signal, kept when it resumes), and every SDK's job list reports that code instead of working it out. Added 2026-12-18: `POST /initiate` answers 202 Accepted in every SDK (it answered 200), the code its job records. See [D29 in detail](#d29-a-status-code-for-settle). | — (needs the HTTP-level runner contract; each SDK's own tests) | all |
 | D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
 | D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
-| D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–054 | all |
+| D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–055 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -70,8 +70,12 @@ D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
 .NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from
 8.0.0; Python's own engine and Java don't (042–050 stay pending for them).
 D32 is in every engine from the D32 release (core 0.10.0, Python 9.0.0,
-.NET 8.0.0, Rust 7.0.0, Java 8.0.0, `go/v1.8.0`), by cases 051–054 and each
-SDK's own tests.
+.NET 8.0.0, Rust 7.0.0, Java 8.0.0, `go/v1.8.0`), by cases 051–055 and each
+SDK's own tests. Core 0.10.0, .NET 8.0.0, Rust 7.0.0 and `go/v1.8.0` took a
+token's claims, copied into the data, into the request's fingerprint, so a
+retry with a refreshed token was `422` (the tutorial's issue 36); core
+0.10.1, .NET 8.0.1, Rust 7.0.1 and `go/v1.8.1` leave them out, as Python
+9.0.0 and Java 8.0.0 do (case 055).
 
 ## D32: job IDs and repeats
 
@@ -277,7 +281,13 @@ core does it:
 - **The origin**: the caller and the payload's SHA-256, computed as the
   core does (canonical JSON without `job_id`, `client_ip`, `client_host`
   and `_` keys), kept under `_job_origin`; answers and the visualizer
-  leave it out.
+  leave it out. "Before anything is injected" is read from the data: a key
+  holding what middleware recorded for it, under `_injected_<key>` or in
+  `_auth_claims`, is left out too, so the claims a bearer middleware
+  copies under their bare names (`iat` and `exp` among them) don't make a
+  retry with a refreshed token another request (from core 0.10.1; the
+  tutorial's issue 36, case 055). A field the client sent that differs
+  from what middleware recorded still counts.
 - **The check**: a claim on the ID first, then the replay cache, then the
   store, with the core's rules for the place, the caller, the request and
   the job's status. Java's replay cache is now keyed by workflow, route,

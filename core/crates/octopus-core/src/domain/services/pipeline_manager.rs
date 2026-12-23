@@ -43,13 +43,26 @@ pub const JOB_IN_PROGRESS: (&str, u16) = ("JobInProgress", 409);
 /// claims' `sub` as `user_id`; each null when nobody authenticated, so every
 /// such caller is the same one. The fingerprint is the SHA-256 of the
 /// client's fields as canonical JSON (sorted keys, no spaces): every key
-/// but `job_id`, `client_ip`, `client_host` and those starting with `_`,
-/// which the engine and its middleware own.
+/// but `job_id`, `client_ip`, `client_host`, those starting with `_`, which
+/// the engine and its middleware own, and those holding what middleware
+/// recorded for them, under `_injected_<key>` or in `_auth_claims` (a
+/// token's claims copied under their bare names, whose `iat` and `exp`
+/// change with every token).
 pub fn request_origin(payload: &ValueMap) -> Value {
+    let claims = match payload.get("_auth_claims") {
+        Some(Value::Object(c)) => Some(c),
+        _ => None,
+    };
+    let from_middleware = |k: &str, v: &Value| {
+        payload.get(&format!("_injected_{}", k)) == Some(v)
+            || claims.and_then(|c| c.get(k)) == Some(v)
+    };
     let sent: ValueMap = payload
         .iter()
-        .filter(|(k, _)| {
-            !k.starts_with('_') && !matches!(k.as_str(), "job_id" | "client_ip" | "client_host")
+        .filter(|(k, v)| {
+            !k.starts_with('_')
+                && !matches!(k.as_str(), "job_id" | "client_ip" | "client_host")
+                && !from_middleware(k, v)
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();

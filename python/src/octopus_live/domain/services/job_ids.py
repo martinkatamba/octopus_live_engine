@@ -35,18 +35,31 @@ def request_origin(payload: Dict[str, Any]) -> Dict[str, Any]:
     recorded (D30): `_injected_auth`, `_injected_client_id` and the verified
     claims' `sub` as `user_id`, each None when nobody authenticated. The
     fingerprint is the SHA-256 of the client's fields as canonical JSON:
-    every key but `job_id`, `client_ip`, `client_host` and those starting
-    with `_`, which the engine and its middleware own."""
+    every key but `job_id`, `client_ip`, `client_host`, those starting with
+    `_`, which the engine and its middleware own, and those holding what
+    middleware recorded for them, under `_injected_<key>` or in
+    `_auth_claims` (a token's claims copied under their bare names, whose
+    `iat` and `exp` change with every token)."""
+    claims = payload.get("_auth_claims")
+    if not isinstance(claims, dict):
+        claims = {}
+    missing = object()
+
+    def from_middleware(k: Any, v: Any) -> bool:
+        return (payload.get(f"_injected_{k}", missing) == v
+                or claims.get(k, missing) == v)
+
     sent = {
         k: v for k, v in payload.items()
-        if not (isinstance(k, str) and k.startswith("_")) and k not in ("job_id", "client_ip", "client_host")
+        if not (isinstance(k, str) and k.startswith("_"))
+        and k not in ("job_id", "client_ip", "client_host")
+        and not from_middleware(k, v)
     }
-    claims = payload.get("_auth_claims")
     return {
         "caller": {
             "auth": payload.get("_injected_auth"),
             "client_id": payload.get("_injected_client_id"),
-            "user_id": claims.get("sub") if isinstance(claims, dict) else None,
+            "user_id": claims.get("sub"),
         },
         "sha256": hashlib.sha256(_canonical(sent).encode()).hexdigest(),
     }

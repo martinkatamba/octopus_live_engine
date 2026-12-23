@@ -1,0 +1,9 @@
+workflow_name: conf_job_id_refreshed_token
+version: "1.0.0"
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    config:
+      jwt_secret: conf-jwt-secret
+steps:
+  - id: step_charge
+    activity: Charge

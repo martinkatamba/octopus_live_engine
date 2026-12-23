@@ -131,6 +131,15 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 8.0.1
+
+8.0.1 carries core 0.10.1's library, which fixes one D32 answer. 8.0.0 counted a token's claims,
+which the bearer middleware copies into the data under their bare names, as part of the request, so a
+retry with a refreshed token (a new `iat` and `exp`) was `422 JobIdReused`. Values middleware recorded
+(under `_injected_<key>` or in `_auth_claims`) are now left out, and the retry gets the first answer. A
+field the client sent still counts. A job a bearer caller started on 8.0.0 keeps the fingerprint it
+was stored with, so retrying it after the upgrade is `422`: send a new ID.
+
 ## Upgrading to 8.0.0
 
 8.0.0 carries core 0.10.0's library, which decides job IDs and repeats as decision D32 says (see

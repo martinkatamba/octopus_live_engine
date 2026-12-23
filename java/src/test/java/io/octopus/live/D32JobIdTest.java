@@ -288,4 +288,64 @@ class D32JobIdTest {
                 () -> restarted.executeSync("orders", new HashMap<>(Map.of("job_id", "old-1", "item", "tea"))));
         assertEquals("JobIdInUse", inUse.getType());
     }
+
+    private static String token(Map<String, Object> claims) throws Exception {
+        java.util.Base64.Encoder enc = java.util.Base64.getUrlEncoder().withoutPadding();
+        String in = enc.encodeToString(JSON.writeValueAsBytes(Map.of("alg", "HS256", "typ", "JWT")))
+            + "." + enc.encodeToString(JSON.writeValueAsBytes(claims));
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(
+            "conf-secret".getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+        return in + "." + enc.encodeToString(mac.doFinal(in.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    /**
+     * A token's claims, copied into the data under their bare names, aren't
+     * part of the request: a new token (new iat and exp) for the same caller
+     * replays, and what the client sends still counts.
+     */
+    @Test
+    void aRetryWithARefreshedTokenIsTheSameRequest() throws Exception {
+        LiveEngine engine = engine(ORDERS + """
+            middlewares:
+              - name: BearerAuthAndClaimsMiddleware
+                config:
+                  jwt_secret: conf-secret
+            """, null);
+        engine.startServer(0);
+        int port = engine.getServerPort();
+        long now = System.currentTimeMillis() / 1000;
+        try {
+            String older = "Bearer " + token(Map.of("sub", "ana", "roles", List.of("customer"),
+                "iat", now - 60, "exp", now + 3540));
+            String newer = "Bearer " + token(Map.of("sub", "ana", "roles", List.of("customer"),
+                "iat", now, "exp", now + 3600));
+            HttpResponse<String> first = send(port, "POST", "/api/orders", "{\"item\":\"tea\"}",
+                "X-Job-ID", "order-36", "Authorization", older);
+            assertEquals(200, first.statusCode(), first.body());
+            HttpResponse<String> retry = send(port, "POST", "/api/orders", "{\"item\":\"tea\"}",
+                "X-Job-ID", "order-36", "Authorization", newer);
+            assertEquals(200, retry.statusCode(), retry.body());
+            assertEquals(first.body(), retry.body());
+            HttpResponse<String> changed = send(port, "POST", "/api/orders", "{\"item\":\"coffee\"}",
+                "X-Job-ID", "order-36", "Authorization", newer);
+            assertEquals(422, changed.statusCode(), changed.body());
+            assertEquals(1, runs.size());
+        } finally {
+            engine.stopServer();
+        }
+    }
+
+    @Test
+    void theFingerprintLeavesOutOnlyWhatMiddlewareSet() {
+        Map<String, Object> payload = new HashMap<>(Map.of(
+            "email", "ada@example.com", "sub", "ada", "roles", "admin", "tier", "gold",
+            "_injected_sub", "ada", "_injected_roles", "partner",
+            "_auth_claims", Map.of("sub", "ada", "tier", "gold")));
+        java.util.function.Function<Map<String, Object>, Object> hash =
+            p -> io.octopus.live.domain.services.PipelineManager.requestOrigin(p).get("sha256");
+        // roles differs from what middleware recorded: the client sent it.
+        assertEquals(hash.apply(payload), hash.apply(Map.of("email", "ada@example.com", "roles", "admin")));
+        assertNotEquals(hash.apply(payload), hash.apply(Map.of("email", "ada@example.com", "roles", "partner")));
+    }
 }

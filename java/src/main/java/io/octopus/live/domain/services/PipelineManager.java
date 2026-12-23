@@ -200,8 +200,12 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      * {@code _injected_client_id} and the verified claims' {@code sub} as
      * {@code user_id}, each null when nobody authenticated. The fingerprint
      * is the SHA-256 of the client's fields as JSON with sorted keys: every
-     * key but {@code job_id}, {@code client_ip}, {@code client_host} and
-     * those starting with {@code _}, which the engine and its middleware own.
+     * key but {@code job_id}, {@code client_ip}, {@code client_host}, those
+     * starting with {@code _}, which the engine and its middleware own, and
+     * those holding what middleware recorded for them, under
+     * {@code _injected_<key>} or in {@code _auth_claims} (a token's claims
+     * copied under their bare names, whose {@code iat} and {@code exp}
+     * change with every token).
      */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> requestOrigin(Map<String, Object> payload) {
@@ -209,12 +213,14 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         Object userId = null;
         Map<String, Object> caller = new LinkedHashMap<>();
         if (payload != null) {
+            Map<?, ?> claims = payload.get("_auth_claims") instanceof Map<?, ?> m ? m : Map.of();
             for (Map.Entry<String, Object> e : payload.entrySet()) {
                 String k = e.getKey();
                 if (k.startsWith("_") || "job_id".equals(k) || "client_ip".equals(k) || "client_host".equals(k)) continue;
+                if (fromMiddleware(payload, claims, k, e.getValue())) continue;
                 sent.put(k, e.getValue());
             }
-            if (payload.get("_auth_claims") instanceof Map<?, ?> claims) userId = claims.get("sub");
+            userId = claims.get("sub");
             caller.put("auth", payload.get("_injected_auth"));
             caller.put("client_id", payload.get("_injected_client_id"));
         } else {
@@ -226,6 +232,13 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         origin.put("caller", caller);
         origin.put("sha256", sha256(canonical(sent)));
         return origin;
+    }
+
+    /** Whether a key holds what middleware recorded for it (decision D32). */
+    private static boolean fromMiddleware(Map<String, Object> payload, Map<?, ?> claims, String k, Object v) {
+        String json = canonical(v);
+        return (payload.containsKey("_injected_" + k) && canonical(payload.get("_injected_" + k)).equals(json))
+                || (claims.containsKey(k) && canonical(claims.get(k)).equals(json));
     }
 
     private static String canonical(Object value) {

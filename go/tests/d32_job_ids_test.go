@@ -198,3 +198,53 @@ func TestAWaitThatKeepsOnlyItsInputStillKnowsWhoStartedIt(t *testing.T) {
 		t.Fatalf("the starter's lookup once done: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// D32: a token's claims, copied into the data under their bare names, aren't
+// part of the request: a new token (new iat and exp) for the same caller
+// replays, and what the client sends still counts.
+func TestARetryWithARefreshedTokenIsTheSameRequest(t *testing.T) {
+	asBearer := func(c *gin.Context) {
+		if iat := c.GetHeader("X-Test-Iat"); iat != "" {
+			claims := map[string]interface{}{"sub": "ana", "roles": []interface{}{"customer"}, "iat": iat, "exp": iat + "+3600"}
+			c.Set("auth_claims", claims)
+			injections := make(map[string]interface{}, len(claims))
+			for k, v := range claims { // the default claims mapper
+				injections[k] = v
+			}
+			c.Set("workflow_injections", injections)
+		}
+		c.Next()
+	}
+	r := newSecurityEngine(t, "", models.EngineOptions{AllowClientJobIDs: true}, asBearer)
+	echo := "/api/v1.0.0/acct/echo"
+	token := func(iat string) map[string]string {
+		return map[string]string{"X-Job-ID": "order-36", "X-Test-Iat": iat}
+	}
+	first := do(r, "POST", echo, `{"value":"ada"}`, "", token("1000"))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first: %d %s", first.Code, first.Body.String())
+	}
+	retry := do(r, "POST", echo, `{"value":"ada"}`, "", token("2000"))
+	if retry.Code != http.StatusOK || retry.Body.String() != first.Body.String() {
+		t.Fatalf("retry with a new token: %d %s", retry.Code, retry.Body.String())
+	}
+	if w := do(r, "POST", echo, `{"value":"bob"}`, "", token("2000")); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("changed body: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestTheFingerprintLeavesOutOnlyWhatMiddlewareSet(t *testing.T) {
+	hash := func(p map[string]interface{}) interface{} { return services.RequestOrigin(p)["sha256"] }
+	payload := map[string]interface{}{
+		"email": "ada@example.com", "sub": "ada", "roles": "admin", "tier": "gold",
+		"_injected_sub": "ada", "_injected_roles": "partner",
+		"_auth_claims": map[string]interface{}{"sub": "ada", "tier": "gold"},
+	}
+	// roles differs from what middleware recorded: the client sent it.
+	if hash(payload) != hash(map[string]interface{}{"email": "ada@example.com", "roles": "admin"}) {
+		t.Error("middleware's values were hashed")
+	}
+	if hash(payload) == hash(map[string]interface{}{"email": "ada@example.com", "roles": "partner"}) {
+		t.Error("the client's roles were left out")
+	}
+}

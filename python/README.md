@@ -18,7 +18,7 @@ installs this one. The import is `octopus_live` under either name.
 
 ### Upgrading to 9.0.0
 
-Not released yet. 9.0.0 runs on `octopus-core` 0.10.0, which pip installs
+Not released yet. 9.0.0 runs on `octopus-core` 0.10.1, which pip installs
 with it, and decides job IDs and repeats as decision D32 says, on both
 engines. What can break:
 
@@ -36,6 +36,9 @@ engines. What can break:
   ID in `X-Job-ID` and no `X-Execution-Status`; nothing runs and nothing is
   saved. `/initiate` answers it the same way. Query values are part of the
   request, so a repeat that adds or drops one (`?raw=1` included) is `422`.
+  What middleware put in the data isn't: the token's claims the bearer
+  middleware copies under their bare names are left out, so a retry with a
+  refreshed token gets the first answer.
 - **A failed or rolled-back job replays its failure.** Up to 8.0.0 the same
   ID ran it again. Send a new ID to try again.
 - **Repeats are found in the store after a restart**, and a new run never
