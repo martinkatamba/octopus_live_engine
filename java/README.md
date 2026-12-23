@@ -15,16 +15,17 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>7.0.0</version>
+    <version>8.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:7.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:8.0.0")`.
 
-> **7.0.0 isn't on Maven Central yet, and neither is 6.0.0.** Until 7.0.0
-> is, the latest published version is 5.0.0: use `<version>5.0.0</version>`.
-> 5.0.0 has neither release's changes (see [Upgrading to
-> 7.0.0](#upgrading-to-700) and [Upgrading to 6.0.0](#upgrading-to-600)).
+> **8.0.0 isn't on Maven Central yet, and neither are 7.0.0 and 6.0.0.**
+> Until 8.0.0 is, the latest published version is 5.0.0: use
+> `<version>5.0.0</version>`. 5.0.0 has none of their changes (see
+> [Upgrading to 8.0.0](#upgrading-to-800), [7.0.0](#upgrading-to-700) and
+> [6.0.0](#upgrading-to-600)).
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -33,7 +34,53 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
-### Upgrading to 7.0.0
+### Upgrading to 8.0.0
+
+From 5.0.0, read [Upgrading to 7.0.0](#upgrading-to-700) and
+[6.0.0](#upgrading-to-600) as well: neither is on Maven Central. 8.0.0
+decides job IDs and repeats as decision D32 says (see the blueprint
+reference's [Job IDs and repeats](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#job-ids-and-repeats)).
+What can break:
+
+- **Tracing headers and `?job_id=` no longer name the job.** A job ID comes
+  from `X-Job-ID`, else the body's `job_id`. Up to 7.0.0 `X-Request-ID`,
+  `X-Correlation-ID` and the `CorrelationIdMiddleware`'s ID did too, so two
+  requests sharing a trace got one job: the second got the first one's
+  answer and nothing ran. Each now runs as a job of its own. A client that
+  used one of them for its retries sends `X-Job-ID`.
+- **A repeated job ID can be refused.** The same caller with the same
+  request still gets the first answer. The same ID with a different request
+  answers `422 JobIdReused`; from another caller, or on another workflow or
+  route, `409 JobIdInUse`; while the job runs, `409 JobInProgress`. A
+  refusal is `{error, detail, status_code, job_id, status: null}` with the
+  ID in `X-Job-ID` and no `X-Execution-Status`; nothing runs and nothing is
+  saved. `/initiate` answers it the same way. Query values are part of the
+  request, so a repeat that adds or drops one (`?raw=1` included) is `422`.
+- **A repeat is scoped to its workflow and route.** The replay cache was
+  keyed by the job ID alone, so a reused ID could replay another workflow's
+  answer.
+- **A failed or rolled-back job replays its failure.** Up to 7.0.0 the same
+  ID ran it again. Send a new ID to try again.
+- **Repeats are found in the store after a restart**, and a new run never
+  overwrites a stored job: the routes and `/execute` save nothing after a
+  replay or a refusal. A job stored by 7.0.0 or before doesn't record who
+  sent it, so its ID is now `409 JobIdInUse`.
+- **From code**, `executeSync` and `initiateAsync` with a `job_id` follow
+  the same rules, as one trusted caller: a refusal throws
+  `JobIdRefusalException` (`getType()`, `getCode()`), a failed job's repeat
+  throws `ReplayedFailureException` with the stored job (`getState()`), and
+  a replay comes back with `isReplayed()` true.
+- **A request your middleware refuses** no longer stores a failed job over
+  the one its `X-Job-ID` names.
+
+What's new:
+
+- The job keeps who sent it and a SHA-256 of the request, under
+  `_job_origin` in its data. Answers and the visualizer leave it out;
+  activities see it, as they see `_auth_claims`.
+- `LiveEngine.executeFrom` runs a job for a request that isn't a declared
+  route, recording its route, method and client.
+
 
 From 5.0.0, read [Upgrading to 6.0.0](#upgrading-to-600) as well: 6.0.0
 isn't on Maven Central. What can break (decision D31):

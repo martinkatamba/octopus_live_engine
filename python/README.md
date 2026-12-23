@@ -16,6 +16,51 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 9.0.0
+
+Not released yet. 9.0.0 runs on `octopus-core` 0.10.0, which pip installs
+with it, and decides job IDs and repeats as decision D32 says, on both
+engines. What can break:
+
+- **Tracing headers and `?job_id=` no longer name the job.** A job ID comes
+  from `X-Job-ID`, else the body's `job_id`. Up to 8.0.0 `X-Request-ID`,
+  `X-Correlation-ID` and `?job_id=` did too, so two requests sharing a
+  trace got one job: the second got the first one's answer and nothing ran.
+  Each now runs as a job of its own. A client that used one of them for its
+  retries sends `X-Job-ID`.
+- **A repeated job ID can be refused.** The same caller with the same
+  request still gets the first answer. The same ID with a different request
+  answers `422 JobIdReused`; from another caller, or on another workflow or
+  route, `409 JobIdInUse`; while the job runs, `409 JobInProgress`. A
+  refusal is `{error, detail, status_code, job_id, status: null}` with the
+  ID in `X-Job-ID` and no `X-Execution-Status`; nothing runs and nothing is
+  saved. `/initiate` answers it the same way. Query values are part of the
+  request, so a repeat that adds or drops one (`?raw=1` included) is `422`.
+- **A failed or rolled-back job replays its failure.** Up to 8.0.0 the same
+  ID ran it again. Send a new ID to try again.
+- **Repeats are found in the store after a restart**, and a new run never
+  overwrites a stored job. A job stored by 8.0.0 or before doesn't record
+  who sent it, so its ID is now `409 JobIdInUse`.
+- **From code**, `execute_sync` and `initiate_async` with a `job_id` follow
+  the same rules, as one trusted caller: a refusal returns a failed state
+  that isn't saved, with `error_type` (`JobIdReused`, `JobIdInUse` or
+  `JobInProgress`) and `error_code`.
+- **A request your middleware refuses** no longer stores a failed job over
+  the one its `X-Job-ID` names.
+
+What's new:
+
+- The job keeps who sent it and a SHA-256 of the request, under
+  `_job_origin` in its data. Answers and the visualizer leave it out;
+  activities see it, as they see `_auth_claims`.
+- On the core, a wait with `input` keeps `_auth_claims` and `_job_origin`,
+  so the job's starter can still look it up at `result/<job_id>` once it
+  has run on (8.0.0 refused them).
+- On the core, the visualizer draws `jump_to` (and the index jumps) as a
+  dashed edge to the target, lit when the job took it.
+
+See [Job IDs and repeats](../docs/blueprint-reference.md#job-ids-and-repeats).
+
 ### Upgrading to 8.0.0
 
 8.0.0 runs on `octopus-core` 0.9.0, which pip installs with it, and waits

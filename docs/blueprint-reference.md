@@ -298,6 +298,11 @@ runs nothing, and is answered by who sent it and what they sent:
 - **From code**, `execute` and `initiate` with a `job_id` follow the same
   rules, as one trusted caller.
 
+These rules are in core 0.10.0, Python 9.0.0, .NET 8.0.0, Rust 7.0.0,
+Java 8.0.0 and `go/v1.8.0`. Before them, `X-Request-ID` and
+`X-Correlation-ID` (and `?job_id=`) named the job too, a repeat replayed the
+first answer to anyone, and a failed job's ID ran it again.
+
 ## Steps
 
 ```yaml

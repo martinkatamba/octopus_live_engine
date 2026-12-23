@@ -15,6 +15,48 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.8.0
+
+v1.8.0 decides job IDs and repeats as decision D32 says (see the blueprint
+reference's [Job IDs and repeats](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#job-ids-and-repeats)).
+Go keeps to v1, so it comes in a minor release. Over HTTP this matters with
+`AllowClientJobIDs`; from code, whenever the payload has a `job_id`. What can
+break:
+
+- **Tracing headers and `?job_id=` no longer name the job.** With
+  `AllowClientJobIDs`, a job ID comes from `X-Job-ID`, else the body's
+  `job_id`. Up to v1.7.0 `X-Request-ID`, `X-Correlation-ID` and `?job_id=`
+  did too, so two requests sharing a trace got one job: the second got the
+  first one's answer and nothing ran. Each now runs as a job of its own. The
+  security audit takes `X-Job-ID` only.
+- **A repeated job ID can be refused.** The same caller with the same
+  request still gets the first answer. The same ID with a different request
+  answers `422 JobIdReused`; from another caller, or on another workflow or
+  route, `409 JobIdInUse`; while the job runs, `409 JobInProgress`. A
+  refusal is `{error, detail, status_code, job_id, status: null}` with the
+  ID in `X-Job-ID` and no `X-Execution-Status`; nothing runs and nothing is
+  saved. `/initiate` answers it the same way. Query values are part of the
+  request, so a repeat that adds or drops one (`?raw=1` included) is `422`.
+- **A failed or rolled-back job replays its failure.** Up to v1.7.0 the same
+  ID ran it again. Send a new ID to try again.
+- **Repeats are found in the store after a restart**, and a new run never
+  overwrites a stored job. A job stored by v1.7.0 or before doesn't record
+  who sent it, so its ID is now `409 JobIdInUse`.
+- **From code**, `ExecuteSync` and `InitiateAsync` with a `job_id` follow
+  the same rules, as one trusted caller: a refusal's error is a
+  `*services.JobIDRefusal` (`services.AsJobIDRefusal(err)` gives its `Type`
+  and `Code`).
+
+What's new:
+
+- The job keeps who sent it and a SHA-256 of the request, under
+  `_job_origin` in its data. Answers and the visualizer leave it out;
+  activities see it, as they see `_auth_claims`. A wait with `input` keeps
+  it, and `_auth_claims`, so the job's starter can still look it up.
+- **New in the API**: `services.JobIDRefusal`, `AsJobIDRefusal`,
+  `IsJobIDRefusal`, `RequestOrigin`, and the `JobOrigin`, `JobIDInUse`,
+  `JobIDReused` and `JobInProgress` constants.
+
 ### Upgrading to v1.7.0
 
 v1.7.0 implements decision D24, waiting for a signal (see the blueprint

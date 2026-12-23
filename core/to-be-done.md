@@ -2400,15 +2400,16 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.5.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Publish Java `octopus-live-wire` (D30's 6.0.0, now D31's 7.0.0).
-      6.0.0 was held back on 2026-12-19 by Maven Central's publish limits,
-      so Central still has 5.0.0. The D31 release takes Java to 7.0.0,
-      which carries D30 and D31; 6.0.0 may stay unpublished. Until 7.0.0
-      is on Central, `java/README.md` says neither is and points to 5.0.0.
-      By hand, on `main` after the D31 release and the Java exceptions fix
-      (below) merge: run `java` with `publish`, approve the `maven` deployment, then press *Publish* at
-      central.sonatype.com. Once Central serves 7.0.0, remove the README
-      note.
+- [ ] Publish Java `octopus-live-wire` (D30's 6.0.0, then D31's 7.0.0,
+      now D32's 8.0.0). 6.0.0 was held back on 2026-12-19 by Maven
+      Central's publish limits, so Central still has 5.0.0. The D31
+      release took Java to 7.0.0 and the D32 release takes it to 8.0.0,
+      which carries D30, D31 and D32; 6.0.0 and 7.0.0 may stay
+      unpublished. Until 8.0.0 is on Central, `java/README.md` says none
+      of them is and points to 5.0.0. By hand, on `main` after the D32
+      release merges: run `java` with `publish`, approve the `maven`
+      deployment, then press *Publish* at central.sonatype.com. Once
+      Central serves 8.0.0, remove the README note.
 - [x] After D30: read named API keys from the environment (such as
       `OCTOPUS_API_KEYS`, `name=key` pairs), as `jwt_secret` is read
       (D30's answer 6). Prepared 2026-12-19; released with D31's release.
@@ -2745,7 +2746,7 @@ through the Python SDK.
       their work is skipped; a repeat isn't checked against its caller or
       body; and after a restart the same ID runs again and overwrites the
       stored job. Done when "Implement D32" below is.
-- [ ] Implement D32, in this order:
+- [x] Implement D32, in this order:
   - [x] The core (prepared 2026-12-22; see "Implemented in the core"
         under D32): job IDs from `X-Job-ID` and the body's `job_id` only
         (`choose_job_id` and the security audit's dispatch); the caller
@@ -2797,9 +2798,58 @@ through the Python SDK.
         repeat, refusals, the store after a restart), the README's job ID
         line, and the job ID text in `declarative-api-guide.md`,
         `architecture.md` and the Go README.
-  - [ ] The releases: a major in each SDK (Go stays v1). Each
+  - [x] The releases: a major in each SDK (Go stays v1). Each
         "Upgrading to" says tracing headers and `?job_id=` no longer pick
-        the job, and a repeat can now be refused.
+        the job, and a repeat can now be refused. Prepared 2026-12-23 in
+        "Publish the D32 release", below.
+- [ ] Publish the D32 release (prepared 2026-12-23). Majors, as D32
+      decided: a request carrying only a tracing header now runs instead of
+      replaying, a repeat can be refused, and a failed job replays its
+      failure.
+      - `octopus-live-core` and `octopus-live-ffi` 0.10.0, and the Python
+        binding `octopus-core` 0.10.0: D32 (job IDs from `X-Job-ID` and the
+        body only, the origin under `_job_origin`, the claim, cache and
+        store checks, the three refusals, a wait's `input` keeping
+        `_auth_claims` and the origin), and the visualizer drawing jumps.
+        The C contract stays version 1: the FFI is unchanged. For the core
+        crate's own users: `request_origin`, `is_job_id_refusal`,
+        `job_id_refusal_of` and the `JOB_*` constants.
+      - Rust SDK `octopus_live_engine` 7.0.0, on core 0.10.0.
+      - Python `octopus-live-wire` 9.0.0, pinning `octopus-core==0.10.0`,
+        D32 on both engines. Its README says "Not released yet" until the
+        relock.
+      - .NET `OctopusLiveWire` 8.0.0, carrying core 0.10.0's library.
+      - Java `octopus-live-wire` 8.0.0 (pom, README, example poms, root
+        README); see "Publish Java `octopus-live-wire`" above.
+      - Go `go/v1.8.0`. Not v2: a Go major means a new module path.
+      Each README's "Upgrading to" section says what can break and what's
+      new; `blueprint-reference.md` has "Job IDs and repeats". Lockfiles
+      change only in their version lines; `python/uv.lock` is relocked on
+      `octopus-core` 0.10.0 once it's on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.10.0, then `pypi-wire` uploads
+         `octopus-live-wire` 9.0.0 (it pins the core exactly, so it waits
+         for the first). Then relock `python/uv.lock` (`uv lock
+         --upgrade-package octopus-core` in `python/`) in a follow-up PR,
+         which also drops "Not released yet" from the README.
+      3. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
+      4. Maven: run `java` on `main` with `publish`, approve the `maven`
+         deployment, then press *Publish* at central.sonatype.com (if
+         Central's limits allow; otherwise the Java item above stays open).
+      5. Go:
+         ```sh
+         git fetch origin && git tag go/v1.8.0 origin/main && git push origin go/v1.8.0
+         GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.8.0
+         ```
+         If the proxy times out, retry after a few minutes.
 - [ ] Fix what the tutorial found (34 issues). 1–31 were found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
       2026-12-21 against `main`, and checked again by the tutorial on
