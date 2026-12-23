@@ -2792,8 +2792,12 @@ through the Python SDK.
         the core runner runs middleware and declared routes, and the Java
         runner sends requests. 054 found .NET's `/execute` recording its
         route after the run (fixed with it).
-  - [ ] The public docs, `blueprint-reference.md` and the README's job ID
-        line, with the releases. A major in each SDK (Go stays v1): each
+  - [x] The public docs (prepared 2026-12-23): "Job IDs and repeats" in
+        `blueprint-reference.md` (where IDs come from, the answers to a
+        repeat, refusals, the store after a restart), the README's job ID
+        line, and the job ID text in `declarative-api-guide.md`,
+        `architecture.md` and the Go README.
+  - [ ] The releases: a major in each SDK (Go stays v1). Each
         "Upgrading to" says tracing headers and `?job_id=` no longer pick
         the job, and a repeat can now be refused.
 - [ ] Fix what the tutorial found (34 issues). 1–31 were found with

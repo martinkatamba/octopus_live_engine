@@ -263,11 +263,15 @@ public class Main {
 Every API call receives or generates a unique `job_id`. 
 
 ### Inbound Propagation
-You can pass your own transaction ID in any of the following:
+You can pass your own job ID in either of the following (Go and Rust only with
+`AllowClientJobIDs` / `allow_client_job_ids`):
 - HTTP Header: `X-Job-ID: tx-checkout-98124`
-- HTTP Header: `X-Request-ID` or `X-Correlation-ID`
 - JSON Body: `{"job_id": "tx-checkout-98124", "amount": 250.0}`
-- Query Param: `?job_id=tx-checkout-98124`
+
+`X-Request-ID`, `X-Correlation-ID` and `?job_id=` are never read as a job ID.
+Sending the same job ID again replays the first answer only for the same caller
+and the same request; see
+[Job IDs and repeats](blueprint-reference.md#job-ids-and-repeats).
 
 ### Outbound Response Headers
 All API responses include telemetry headers:

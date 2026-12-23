@@ -342,8 +342,10 @@ state, err := engine.ExecuteSync(ctx, "order_tax_pipeline", map[string]interface
 fmt.Println(state.Status, state.Data)
 ```
 
-The engine generates every job ID. A `job_id` the client sends is ignored
-unless `AllowClientJobIDs` is set (see below), so use the one in the response.
+The engine generates every job ID. A job ID the client sends (`X-Job-ID` or
+the body's `job_id`) is ignored unless `AllowClientJobIDs` is set (see below),
+so use the one in the response. With it set, a repeated job ID follows
+[Job IDs and repeats](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#job-ids-and-repeats).
 
 ## Keep jobs in a database
 
@@ -394,7 +396,7 @@ import "github.com/martinkatamba/octopus_live_engine/go/pkg/domain/models"
 engine.SetOptions(models.EngineOptions{
     Tooling:           models.ToolingAPIKey,   // ToolingLocalOnly (default), ToolingAPIKey, ToolingOpen or ToolingDisabled
     TrustedProxies:    []string{"10.0.0.0/8"}, // proxies whose X-Forwarded-For names the client
-    AllowClientJobIDs: false,                  // true: use the job_id the client sends
+    AllowClientJobIDs: false,                  // true: use the client's X-Job-ID or body job_id
 })
 ```
 

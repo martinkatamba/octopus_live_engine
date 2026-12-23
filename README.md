@@ -109,7 +109,7 @@ curl -s -X POST http://localhost:8001/api/v1.0.0/payments/execute \
 
 ### Differences between the SDKs
 
-- **Job IDs**: Python, .NET and Java use the `job_id` you send. Go and Rust generate their own unless the service enables `AllowClientJobIDs` / `allow_client_job_ids`, so use the `job_id` they return.
+- **Job IDs**: Python, .NET and Java use the job ID you send in `X-Job-ID` or the body's `job_id`. Go and Rust generate their own unless the service enables `AllowClientJobIDs` / `allow_client_job_ids`, so use the `job_id` they return. In every SDK, `X-Request-ID`, `X-Correlation-ID` and `?job_id=` never name a job, and a repeated job ID replays only the same caller's same request: another request is `422`, another caller `409` (D32; see [Job IDs and repeats](docs/blueprint-reference.md#job-ids-and-repeats)).
 - **Failed sync jobs**: Go, Rust, .NET and Java answer `/execute` with HTTP 500; Python answers 200 with the data collected so far (`?raw=true` shows `"status": "FAILED"` and the traces).
 - **Blueprints**: every engine refuses `allowed_initiator_roles` (Java and Python from 2.0.0); authorize callers with a middleware instead.
 - **Visualizer**: every SDK serves it to local callers only, or with the engine API key when one is set (the browser then sends `X-API-Key`).
