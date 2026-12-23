@@ -118,7 +118,9 @@ class MaskingTest {
         String all = MAPPER.writeValueAsString(stored) + MAPPER.writeValueAsString(returned)
             + MAPPER.writeValueAsString(events);
         assertFalse(all.contains(CARD), all);
-        assertFalse(all.contains("4321"), all);
+        // The pin as a JSON string: a bare "4321" also matches timings such
+        // as "duration_ms":0.014321.
+        assertFalse(all.contains("\"4321\""), all);
         assertTrue(events.stream().anyMatch(e -> "workflow_completed".equals(e.getEvent())));
     }
 
