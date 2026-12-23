@@ -85,12 +85,23 @@ func IsJobIDRefusal(state *models.ExecutionState) bool {
 // auth middleware recorded (D30): _injected_auth, _injected_client_id and
 // the verified claims' sub as user_id, each nil when nobody authenticated.
 // The fingerprint is the SHA-256 of the client's fields as JSON with sorted
-// keys: every key but job_id, client_ip, client_host and those starting
-// with "_", which the engine and its middleware own.
+// keys: every key but job_id, client_ip, client_host, those starting with
+// "_", which the engine and its middleware own, and those holding what
+// middleware recorded for them, under _injected_<key> or in _auth_claims (a
+// token's claims copied under their bare names, whose iat and exp change
+// with every token).
 func RequestOrigin(payload map[string]interface{}) map[string]interface{} {
+	claims, _ := payload["_auth_claims"].(map[string]interface{})
+	fromMiddleware := func(k string, v interface{}) bool {
+		if injected, ok := payload["_injected_"+k]; ok && sameJSON(injected, v) {
+			return true
+		}
+		claim, ok := claims[k]
+		return ok && sameJSON(claim, v)
+	}
 	sent := make(map[string]interface{}, len(payload))
 	for k, v := range payload {
-		if strings.HasPrefix(k, "_") || k == "job_id" || k == "client_ip" || k == "client_host" {
+		if strings.HasPrefix(k, "_") || k == "job_id" || k == "client_ip" || k == "client_host" || fromMiddleware(k, v) {
 			continue
 		}
 		sent[k] = v
@@ -98,7 +109,7 @@ func RequestOrigin(payload map[string]interface{}) map[string]interface{} {
 	raw, _ := json.Marshal(sent) // map keys come out sorted
 	sum := sha256.Sum256(raw)
 	var userID interface{}
-	if claims, ok := payload["_auth_claims"].(map[string]interface{}); ok {
+	if claims != nil {
 		userID = claims["sub"]
 	}
 	return map[string]interface{}{

@@ -56,6 +56,9 @@ What can break:
   ID in `X-Job-ID` and no `X-Execution-Status`; nothing runs and nothing is
   saved. `/initiate` answers it the same way. Query values are part of the
   request, so a repeat that adds or drops one (`?raw=1` included) is `422`.
+  What middleware put in the data isn't: the token's claims the bearer
+  middleware copies under their bare names are left out, so a retry with a
+  refreshed token gets the first answer.
 - **A repeat is scoped to its workflow and route.** The replay cache was
   keyed by the job ID alone, so a reused ID could replay another workflow's
   answer.

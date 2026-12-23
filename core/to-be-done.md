@@ -2806,6 +2806,33 @@ through the Python SDK.
       decided: a request carrying only a tracing header now runs instead of
       replaying, a repeat can be refused, and a failed job replays its
       failure.
+      **Published 2026-12-23:** crates.io `octopus-live-core` and
+      `octopus-live-ffi` 0.10.0 and `octopus_live_engine` 7.0.0, NuGet
+      8.0.0 and `go/v1.8.0`. Then the tutorial found issue 36 (a retry with
+      a refreshed token refused), so PyPI and Maven were held, and the fix
+      is prepared as patches (2026-12-23): core and ffi 0.10.1, Rust
+      7.0.1, .NET 8.0.1 and `go/v1.8.1`, with Python 9.0.0 (pinning
+      `octopus-core==0.10.1`) and Java 8.0.0 taking it before their first
+      release. Patches, not majors: a refusal D32 doesn't call for becomes
+      the replay it promises ("before anything is injected"), and nothing
+      that worked changes. A job a bearer caller started on a 0.10.0
+      engine keeps its old fingerprint, so its retry after the upgrade
+      stays `422`. Case 055.
+      Still to publish, after the patch merges:
+      1. crates.io 0.10.1, then Rust 7.0.1:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: `python-wheels` with `publish`; `pypi` uploads
+         `octopus-core` 0.10.1, then `pypi-wire` `octopus-live-wire`
+         9.0.0. Then the relock PR (`uv lock --upgrade-package
+         octopus-core`), dropping "Not released yet".
+      3. NuGet: `ffi` with `publish`, approve `nuget` (8.0.1).
+      4. Maven: `java` with `publish`, approve `maven`, *Publish* at
+         central.sonatype.com (8.0.0).
+      5. Go: tag `go/v1.8.1` on `origin/main` and push it.
+      What was prepared for the first round, kept for the record:
       - `octopus-live-core` and `octopus-live-ffi` 0.10.0, and the Python
         binding `octopus-core` 0.10.0: D32 (job IDs from `X-Job-ID` and the
         body only, the origin under `_job_origin`, the claim, cache and
@@ -2850,12 +2877,14 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.8.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Fix what the tutorial found (34 issues). 1–31 were found with
+- [ ] Fix what the tutorial found (36 issues). 1–31 were found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
       2026-12-21 against `main`, and checked again by the tutorial on
       8.0.0, where each one its lessons pin still reproduces. 32–34 are
       about signals, new in 8.0.0, found in its Lesson 17 and triaged
-      2026-12-22 by reading the code. The
+      2026-12-22 by reading the code. The tutorial checked 9.0.0
+      (built from source, 2026-12-23): 13, 19 and 34 are fixed, 35 is
+      another signal issue, and 36 came with D32. The
       list is `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, in
       the tutorials folder next to this repo (not in it), with the lesson
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
@@ -2913,6 +2942,17 @@ through the Python SDK.
           hidden keys (`_auth_claims`, D32's key), which D32 needs too.
           Fixed in the core with D32 (prepared 2026-12-22), and in Go
           with D32 in the other engines (prepared 2026-12-22).
+        - 35, a webhook to a job's own URL
+          (`/webhook/<name>/<job_id>`) is answered `202` and kept as an
+          early signal for a job that doesn't exist, so a callback URL
+          built wrong fails silently. Fix: on a job's own URL, keep an
+          early signal only for a job the store has, else `404`.
+      - **D32's own:** 36, a retry under the same `X-Job-ID` with a
+        refreshed token was `422 JobIdReused`: the fingerprint took in the
+        claims a bearer middleware copies under their bare names (`iat`
+        and `exp` change with every token). Fixed in every engine by
+        leaving out what middleware recorded (prepared 2026-12-23, in
+        "Publish the D32 release" below: core 0.10.1 and the patches).
       - **The Python SDK only:** 2, error bodies are `{"detail"}` where
         the core answers `{error, detail, status_code, job_id, status}`;
         3, an unregistered `input_model`/`output_model` checks nothing;

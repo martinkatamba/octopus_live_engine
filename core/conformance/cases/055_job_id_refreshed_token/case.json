@@ -1,0 +1,131 @@
+{
+  "description": "A retry with a refreshed token is the same request (D32). The bearer middleware copies the token's claims into the data under their bare names, `iat` and `exp` included; the fingerprint leaves out what middleware recorded, so the same caller's same body under a new token answers as the first time and runs nothing, and a changed body is still `422 JobIdReused`.",
+  "workflow": "conf_job_id_refreshed_token",
+  "options": {
+    "allow_client_job_ids": true
+  },
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-1"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-2"
+        }
+      },
+      {
+        "echo": {
+          "charged": "amount"
+        },
+        "return": {
+          "receipt": "R-3"
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_refreshed_token/execute",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbmEiLCJyb2xlcyI6WyJjdXN0b21lciJdLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6NDEwMjQ0NDgwMH0.Qpe_0P7aMlJEA0sxqO3hxxD1jhpRx8o-PS06iOeD4Fw",
+          "X-Job-ID": "conf-job-055"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-job-055"
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_refreshed_token/execute",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbmEiLCJyb2xlcyI6WyJjdXN0b21lciJdLCJpYXQiOjE3NjczMTIwMDAsImV4cCI6NDEwMjUzMTIwMH0.erM03lnOhb7L4e0g-6y4UlyIHGV9kUXnFMQ7SAfFDyY",
+          "X-Job-ID": "conf-job-055"
+        },
+        "body": {
+          "amount": 5
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "http_headers": {
+          "X-Job-ID": "conf-job-055"
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_job_id_refreshed_token/execute",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbmEiLCJyb2xlcyI6WyJjdXN0b21lciJdLCJpYXQiOjE3NjczMTIwMDAsImV4cCI6NDEwMjUzMTIwMH0.erM03lnOhb7L4e0g-6y4UlyIHGV9kUXnFMQ7SAfFDyY",
+          "X-Job-ID": "conf-job-055"
+        },
+        "body": {
+          "amount": 6
+        }
+      },
+      "expect": {
+        "http_status": 422,
+        "http_headers": {
+          "X-Job-ID": "conf-job-055"
+        },
+        "http_body": {
+          "error": "JobIdReused",
+          "status_code": 422,
+          "job_id": "conf-job-055",
+          "status": null
+        },
+        "calls": {
+          "Charge": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "charged": 5,
+            "receipt": "R-1"
+          }
+        }
+      }
+    }
+  ]
+}

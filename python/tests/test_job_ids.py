@@ -281,3 +281,54 @@ def test_another_callers_job_id_is_in_use(mode, tmp_path):
     bob = client.post("/api/orders", json={"item": "tea"}, headers={"X-Job-ID": "o-9", "X-Test-Sub": "bob"})
     assert bob.status_code == 409 and bob.json()["error"] == "JobIdInUse" and "tea" not in bob.text
     assert client.post("/api/orders", json={"item": "tea"}, headers=alice).status_code == 200
+
+
+def _hs256(claims: dict, secret: str) -> str:
+    import base64, hashlib, hmac, json as _json
+    enc = lambda d: base64.urlsafe_b64encode(_json.dumps(d).encode()).rstrip(b"=").decode()
+    signing_input = f"{enc({'alg': 'HS256', 'typ': 'JWT'})}.{enc(claims)}"
+    sig = hmac.new(secret.encode(), signing_input.encode(), hashlib.sha256).digest()
+    return signing_input + "." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
+
+
+@pytest.mark.parametrize("mode", ENGINES)
+def test_a_retry_with_a_refreshed_token_is_the_same_request(mode, tmp_path):
+    """Decision D32: a token's claims, copied into the data under their bare
+    names, aren't part of the request: a new token (new iat and exp) for the
+    same caller replays, and what the client sends still counts."""
+    import time
+
+    e = OctopusLiveEngine(engine=mode)
+    e.register_activity("Place", place)
+    bp_file = tmp_path / "orders.yaml"
+    bp_file.write_text(ORDERS + "\nmiddlewares:\n  - name: BearerAuthAndClaimsMiddleware\n"
+                       "    config:\n      jwt_secret: conf-secret\n")
+    e.load_blueprint_file(str(bp_file))
+    client = TestClient(e.create_api_app(), raise_server_exceptions=False)
+
+    def token(iat):
+        return {"Authorization": "Bearer " + _hs256(
+            {"sub": "ana", "roles": ["customer"], "customer_tier": "gold", "iat": iat, "exp": iat + 3600},
+            "conf-secret"), "X-Job-ID": "order-36"}
+
+    now = int(time.time())
+    first = client.post("/api/orders", json={"item": "tea"}, headers=token(now - 60))
+    assert first.status_code == 200, first.text
+    retry = client.post("/api/orders", json={"item": "tea"}, headers=token(now))
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == first.json()
+
+    changed = client.post("/api/orders", json={"item": "coffee"}, headers=token(now))
+    assert changed.status_code == 422 and changed.json()["error"] == "JobIdReused"
+
+
+def test_the_fingerprint_leaves_out_only_what_middleware_set():
+    from octopus_live.domain.services.job_ids import request_origin
+
+    payload = {"email": "ada@example.com", "sub": "ada", "roles": "admin", "tier": "gold",
+               "_injected_sub": "ada", "_injected_roles": "partner",
+               "_auth_claims": {"sub": "ada", "tier": "gold"}}
+    hash_of = lambda p: request_origin(p)["sha256"]
+    # `roles` differs from what middleware recorded: the client sent it.
+    assert hash_of(payload) == hash_of({"email": "ada@example.com", "roles": "admin"})
+    assert hash_of(payload) != hash_of({"email": "ada@example.com", "roles": "partner"})

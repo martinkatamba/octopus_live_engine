@@ -48,6 +48,16 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 7.0.1
+
+7.0.1 runs on `octopus-live-core` 0.10.1, which fixes one D32 answer. 7.0.0 counted a token's claims,
+which the bearer middleware copies into the data under their bare names, as part of the request, so a
+retry with a refreshed token (a new `iat` and `exp`) was `422 JobIdReused`. `request_origin` now leaves
+out every key holding what middleware recorded for it, under `_injected_<key>` or in `_auth_claims`,
+and the retry gets the first answer. A field the client sent still counts. A job a bearer caller
+started on 7.0.0 keeps the fingerprint it was stored with, so retrying it after the upgrade is `422`:
+send a new ID.
+
 ## Upgrading to 7.0.0
 
 7.0.0 runs on `octopus-live-core` 0.10.0, which decides job IDs and repeats as decision D32 says

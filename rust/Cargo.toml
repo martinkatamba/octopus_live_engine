@@ -1,6 +1,6 @@
 [package]
 name = "octopus_live_engine"
-version = "7.0.0"
+version = "7.0.1"
 edition = "2021"
 description = "OCTOPUS Live Engine (Rust) - Ultra-Low Latency In-Memory Workflow Execution Engine with Interactive AntV X6 Visualizer and Hexagonal Architecture"
 license = "MIT"
@@ -29,4 +29,4 @@ mssql = ["octopus-core/mssql"]
 temporal = ["octopus-core/temporal"]
 
 [dependencies]
-octopus-core = { package = "octopus-live-core", path = "../core/crates/octopus-core", version = "0.10.0", default-features = false }
+octopus-core = { package = "octopus-live-core", path = "../core/crates/octopus-core", version = "0.10.1", default-features = false }

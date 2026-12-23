@@ -710,7 +710,7 @@ impl IActivityExecutor for ListedActivities {
 mod tests {
     use super::*;
     use crate::domain::models::{ExecutionStatus, ToolingAccess};
-    use crate::domain::services::{job_list_item, RequestMeta, JOB_ORIGIN};
+    use crate::domain::services::{job_list_item, request_origin, RequestMeta, JOB_ORIGIN};
     use crate::vmap;
     use std::collections::BTreeMap;
     use std::time::{Duration, Instant};
@@ -3171,6 +3171,67 @@ api:
         assert_eq!(st.data["email"].as_str(), Some("ada@example.com"));
         assert!(st.data.contains_key(JOB_ORIGIN));
         assert!(!first.body.to_json_string().contains(JOB_ORIGIN));
+    }
+
+    /// `place` as a bearer middleware's request: every claim copied into the
+    /// data (the default mapper), with the token's own `iat` and `exp`.
+    fn place_with_token(engine: &Engine, body: ValueMap, job_id: &str, iat: i64) -> RouteAnswer {
+        let claims = vmap! {
+            "sub" => "ada", "roles" => Value::Array(vec![Value::from("customer")]),
+            "iat" => iat, "exp" => iat + 3600,
+        };
+        let route = engine.declared_routes().remove(0);
+        engine.call_route(
+            &route,
+            RouteRequest {
+                payload: body,
+                job_id_candidates: vec![job_id.to_string()],
+                injections: Some(Value::Object(claims.clone())),
+                auth_claims: Some(Value::Object(claims)),
+                auth: Some(Value::from("jwt")),
+                client_ip: "10.0.0.1".into(),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_retry_with_a_refreshed_token_is_the_same_request() {
+        let (engine, calls) = orders_engine(None);
+        let first = place_with_token(&engine, vmap! { "email" => "ada@example.com" }, "t-3", 1_000);
+        assert_eq!(first.status, 200);
+
+        // A new token (new `iat` and `exp`) for the same caller and body:
+        // the first answer, nothing runs.
+        let retry = place_with_token(&engine, vmap! { "email" => "ada@example.com" }, "t-3", 2_000);
+        assert_eq!(retry.status, 200);
+        assert_eq!(retry.body, first.body);
+        assert_eq!(*calls.lock().unwrap(), 1);
+
+        // What the client sends still counts: another email, or a field the
+        // middleware set to something else.
+        let changed = place_with_token(&engine, vmap! { "email" => "zed@example.com" }, "t-3", 2_000);
+        assert_eq!(changed.status, 422);
+        let mut body = vmap! { "email" => "ada@example.com" };
+        body.insert("note".into(), Value::from("leave at the door"));
+        assert_eq!(place_with_token(&engine, body, "t-3", 2_000).status, 422);
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn the_fingerprint_leaves_out_only_what_middleware_set() {
+        let mut payload = vmap! {
+            "email" => "ada@example.com", "sub" => "ada", "roles" => "admin", "tier" => "gold",
+        };
+        payload.insert("_injected_sub".into(), Value::from("ada"));
+        payload.insert("_injected_roles".into(), Value::from("partner"));
+        payload.insert("_auth_claims".into(), Value::Object(vmap! { "sub" => "ada", "tier" => "gold" }));
+        let hash = |p: &ValueMap| request_origin(p).get("sha256").cloned();
+        // `roles` differs from what middleware recorded: the client sent it.
+        let mut client_only = vmap! { "email" => "ada@example.com", "roles" => "admin" };
+        assert_eq!(hash(&payload), hash(&client_only));
+        client_only.insert("roles".into(), Value::from("partner"));
+        assert_ne!(hash(&payload), hash(&client_only));
     }
 
     #[test]

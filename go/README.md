@@ -15,6 +15,17 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.8.1
+
+v1.8.1 fixes one D32 answer. v1.8.0 counted a token's claims, which the
+bearer middleware copies into the data under their bare names, as part of
+the request, so a retry with a refreshed token (a new `iat` and `exp`) was
+`422 JobIdReused`. `RequestOrigin` now leaves out every key holding what
+middleware recorded for it, under `_injected_<key>` or in `_auth_claims`,
+and the retry gets the first answer. A field the client sent still counts.
+A job a bearer caller started on v1.8.0 keeps the fingerprint it was stored
+with, so retrying it after the upgrade is `422`: send a new ID.
+
 ### Upgrading to v1.8.0
 
 v1.8.0 decides job IDs and repeats as decision D32 says (see the blueprint

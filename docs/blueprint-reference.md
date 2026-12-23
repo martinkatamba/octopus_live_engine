@@ -274,7 +274,11 @@ runs nothing, and is answered by who sent it and what they sent:
   only the request tells two repeats apart.
 - **The request** is compared by the SHA-256 of what the client sent, as
   canonical JSON: the body, query and path values, without `job_id`,
-  `client_ip`, `client_host` and keys starting with `_`. The same request from
+  `client_ip`, `client_host` and keys starting with `_`. Values middleware
+  put in the data are left out too: a key holding what middleware recorded
+  for it, under `_injected_<key>` or in `_auth_claims`, such as a token's
+  claims copied under their bare names. So a retry with a refreshed token
+  (a new `iat` and `exp`) is the same request. The same request from
   another address replays; one that adds or drops a query value (`?raw=1`
   included) is `422`.
 - **A refusal** runs and saves nothing, and names nothing of the job:
@@ -299,9 +303,13 @@ runs nothing, and is answered by who sent it and what they sent:
   rules, as one trusted caller.
 
 These rules are in core 0.10.0, Python 9.0.0, .NET 8.0.0, Rust 7.0.0,
-Java 8.0.0 and `go/v1.8.0`. Before them, `X-Request-ID` and
-`X-Correlation-ID` (and `?job_id=`) named the job too, a repeat replayed the
-first answer to anyone, and a failed job's ID ran it again.
+Java 8.0.0 and `go/v1.8.0`. Core 0.10.0, .NET 8.0.0, Rust 7.0.0 and
+`go/v1.8.0` count a token's claims as part of the request, so a retry with a
+refreshed token is `422 JobIdReused`; core 0.10.1, .NET 8.0.1, Rust 7.0.1
+and `go/v1.8.1` leave them out, as do Python 9.0.0 and Java 8.0.0. Before
+them, `X-Request-ID` and `X-Correlation-ID` (and `?job_id=`) named the job
+too, a repeat replayed the first answer to anyone, and a failed job's ID ran
+it again.
 
 ## Steps
 
