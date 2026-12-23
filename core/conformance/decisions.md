@@ -42,6 +42,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D30 | **Decided 2026-12-18** (proposed the same day). The response audit says who called and how: `auth` (`api_key`, `jwt` or null) and `client_id` join `user_id`. API keys can be named (`api_keys` as a map of name to key); the key's name, or for an unnamed key a fingerprint, is the caller's `client_id`, and the key itself is never recorded. A `fields` setting declares the audit payload (`job_id`, `route`, `user_id`, `claim:<name>`, `header:<name>`, ...); without it every engine sends the same default set, with the real `job_id`. `customer_tier` is no longer sent unless `fields` names it (answered 2026-12-18). A top-level `auth: any` lets one valid credential of several do (`all`, today's rule, stays the default), and wherever an auth middleware covers a path the engine itself refuses a request with no caller. See [D30 in detail](#d30-who-called-and-how). | — (each SDK's own tests) | all |
 | D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
 | D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–055 | all |
+| D33 | **Decided 2026-12-24** (proposed the same day). What middleware sets reaches activities only under names a client can't send. What a bearer middleware's claims mapper returns (by default every claim) goes under `_injected_<name>` only, never under its bare name, and the raw claims under `_auth_claims`; no engine copies a claim into the data under its own name. The caller's `user_id` (D30) is given as `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and `_injected_roles`. An activity an `exceptions` entry runs for a middleware's refusal gets the refusal, the request's path, method and address, and the caller's claims: never its headers, query string or body. See [D33 in detail](#d33-what-middleware-gives-activities). | 056 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -76,6 +77,88 @@ token's claims, copied into the data, into the request's fingerprint, so a
 retry with a refreshed token was `422` (the tutorial's issue 36); core
 0.10.1, .NET 8.0.1, Rust 7.0.1 and `go/v1.8.1` leave them out, as Python
 9.0.0 and Java 8.0.0 do (case 055).
+D33 is decided (2026-12-24) and in no engine yet.
+
+## D33: what middleware gives activities
+
+**Decided 2026-12-24** (proposed the same day). Found by the tutorial
+(issues 14 and 27 in `octopus_live_wire_tutorials/python/OPEN_ISSUES.md`,
+reproduced on Python 9.0.0 with core 0.10.1) and traced in every engine.
+It extends D30's rule for the caller ("never under the bare names") to
+everything middleware sets.
+
+**Why.** Two ways a request's trust boundary leaks into activities:
+
+- **Claims under bare names.** Every engine's injection step writes each
+  key the bearer middleware's claims mapper returns twice: under its bare
+  name and as `_injected_<name>` (the core's `apply_injections`, Go's
+  `extractInjections`, Java's `applyInjections`, .NET's
+  `InjectAuthContext`, the Python router). The default mapper returns
+  every claim, so `sub`, `roles`, `exp` and the rest reach the data under
+  their own names. Python also copies `user_id`, `customer_tier` and
+  `tenant_id` from the claims when the mapper leaves them out, and .NET,
+  with no mapper, `user_id` (else `sub`), `customer_tier`, `roles` and
+  `email`. Those are names a request body can send too. With a token that
+  has the claim, the token's value wins; with a token that lacks it, or
+  an API key caller (who injects nothing), the body's value reaches the
+  activity as if middleware had set it. So `if "admin" in data["roles"]`
+  is safe for one caller and not another. The claims also show in the
+  job's data, in `/execute` answers and in the visualizer, which leave
+  `_injected_*` and `_auth_claims` out.
+- **A refusal's activity gets the caller's credentials.** An `exceptions`
+  entry on a middleware can run an `activity` when the middleware refuses.
+  In Python (both engines: on the core, Python hands the core's refusal to
+  its own `handle_exception`) that activity gets `headers`, every request
+  header with `Authorization` and `X-API-Key` among them, and
+  `query_params`; Java gives the same and the request body as `data`. The
+  audit refuses to record those headers (D30) and `masking:` doesn't
+  apply here, so an activity that logs its input whole stores the token.
+  The core (so Rust and .NET) and Go give none of them.
+
+### Rules
+
+- **Injections.** What a claims mapper returns, the default one (every
+  claim) or one given in code, goes into the data as `_injected_<name>`
+  only. The verified claims go under `_auth_claims`, as today. No engine
+  writes a claim, or a mapper's key, under its bare name, and the extra
+  copies Python and .NET make go. A bare name in the data is always what
+  the client sent.
+- **The caller.** Activities get the caller D30 records as
+  `_injected_auth`, `_injected_client_id`, `_injected_user_id` (new) and
+  `_injected_roles`. Nothing else changes about them: a client can't send
+  `_injected_*` or `_auth_claims` (they're dropped), and answers and the
+  visualizer leave them out.
+- **A refusal's activity** gets, in every engine: `exception`, `error`,
+  `message`, `original_error`, `status_code`, `details`, `path`, `route`,
+  `method`, `client_ip`, `client_host`, and `auth_claims` when a bearer
+  middleware before it verified a token. Never `headers`, `query_params`
+  or the body. This is what the core and Go give today.
+- **D32 is unchanged.** Its fingerprint leaves out a bare key holding what
+  middleware recorded (case 055); from D33 no engine writes one, so that
+  rule only matters for data stored before.
+
+### Versions
+
+An activity that reads a claim under its bare name (`data["user_id"]`,
+`data["customer_tier"]`) reads `_injected_<name>` instead, and a refusal's
+activity loses `headers` and `query_params`, so the release that carries
+D33 is a major in each SDK (Go stays v1): core 0.11.0, Python 10.0.0,
+.NET 9.0.0, Rust 8.0.0, Java 9.0.0 and `go/v1.9.0`. The examples whose
+activities read claims under bare names (`auth_portal_api`,
+`order_fulfillment_api`, `checkout_tax_api`, `enterprise_settlement_api`
+in the SDKs that have them) change with it.
+
+### Implementing it
+
+The core first (`apply_injections`, `apply_caller`), then the hosts on it
+(.NET's `InjectAuthContext`, the Python router for both engines), then Go,
+Java and Python's own engine. The refusal activity's input changes in
+Python's `handle_exception` and Java's `LiveMiddleware`; the core and Go
+already conform. Case 056: a bearer caller's activity sees `_injected_sub`
+and `_injected_user_id` and no bare `sub`, and a body's `user_id` and
+`roles` stay the body's, for a bearer caller whose token lacks them and
+for an API key caller. The refusal activity's input is checked by each
+SDK's own tests, as the runners can't see it.
 
 ## D32: job IDs and repeats
 
