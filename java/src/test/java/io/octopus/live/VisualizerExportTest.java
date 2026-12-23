@@ -48,7 +48,8 @@ public class VisualizerExportTest {
             assertEquals(5, t.size(), "a timing has more than timings: " + t);
             assertTrue(t.get("duration_ms") instanceof Number);
         }
-        assertFalse(job.toString().contains("4111"), "the job brings payloads: " + job);
+        // The payload's key: a bare "4111" also matches timings and times.
+        assertFalse(job.toString().contains("card="), "the job brings payloads: " + job);
 
         Map<String, Object> bare = engine.getVisualizerUseCase().compileX6Diagram("export_wf", null);
         assertFalse(bare.containsKey("job"), "a blueprint has a job");
