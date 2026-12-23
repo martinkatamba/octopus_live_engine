@@ -19,6 +19,7 @@ older blueprints; write the main name.
 - [Directory](#directory)
 - [Top level](#top-level)
 - [Routes (`api:`)](#routes-api)
+  - [Job IDs and repeats](#job-ids-and-repeats)
 - [Steps](#steps)
   - [What a step does, in order](#what-a-step-does-in-order)
   - [Activities and data](#activities-and-data)
@@ -244,6 +245,58 @@ api:
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
+
+### Job IDs and repeats
+
+Each request runs as a job. A client names the job in the `X-Job-ID` header,
+or else in the body's `job_id`; otherwise the engine makes a new ID, `job_`
+and a random UUID. Python, .NET and Java take the client's ID; Go and Rust
+only when the service enables `AllowClientJobIDs` / `allow_client_job_ids`.
+`X-Request-ID`, `X-Correlation-ID`, the
+[`CorrelationIdMiddleware`](#built-in-middlewares)'s header, `?job_id=` and a
+`{job_id}` path segment never name a job (decision D32): tracing headers are
+often shared by a whole chain of calls. Job IDs are opaque: don't parse them.
+
+A job ID is an idempotency key. A request with an ID the engine already has
+runs nothing, and is answered by who sent it and what they sent:
+
+| The repeat | Answer |
+|---|---|
+| The same caller and the same request, the job finished | The first answer again, with its code: a completed job's output, a failed or rolled-back job's failure. |
+| The same caller and a different request | `422 JobIdReused` |
+| Another caller, or another workflow or route | `409 JobIdInUse` |
+| The job is still running | `409 JobInProgress` |
+| The job waits for a [signal](#waiting-for-a-signal) | Its paused `202` again, as `result/<job_id>` answers |
+
+- **The caller** is who the auth middleware recorded: `auth`, `client_id` and
+  `user_id` (see [Who called, and how](#who-called-and-how)). Where no auth
+  middleware covers the route, every caller is the same anonymous caller, so
+  only the request tells two repeats apart.
+- **The request** is compared by the SHA-256 of what the client sent, as
+  canonical JSON: the body, query and path values, without `job_id`,
+  `client_ip`, `client_host` and keys starting with `_`. The same request from
+  another address replays; one that adds or drops a query value (`?raw=1`
+  included) is `422`.
+- **A refusal** runs and saves nothing, and names nothing of the job:
+
+  ```json
+  {"error": "JobIdInUse", "detail": "Job ID 'order-77' is already in use.",
+   "status_code": 409, "job_id": "order-77", "status": null}
+  ```
+
+  The job ID is in `X-Job-ID`; there is no `X-Execution-Status`. `/initiate`
+  answers a refusal the same way.
+- **Repeats survive a restart with a store.** The engine checks the jobs it is
+  running, then its replay cache (in memory, for a limited time and number of
+  jobs), then the [`persistence:`](#persistence) store. So with a store, a
+  repeat is answered by these rules after a restart too. Without one, the
+  cache is all there is, and once it forgets a job the same ID runs again.
+- **A stored job is never overwritten.** A client that wants to try a failed
+  job again sends a new ID. A job stored before D32, which doesn't record who
+  sent it, is `409 JobIdInUse`. A job left `RUNNING` by a process that stopped
+  is `409 JobInProgress`.
+- **From code**, `execute` and `initiate` with a `job_id` follow the same
+  rules, as one trusted caller.
 
 ## Steps
 
@@ -931,7 +984,7 @@ blueprints name differently once.
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
 | `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
 | `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). |
-| `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`). |
+| `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`): read from the request, or generated, and echoed in the response. It is never the job's ID; see [Job IDs and repeats](#job-ids-and-repeats). |
 | `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
 | `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets the fields `fields` lists (which may add `client_ip` and `roles`), or by default `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and `user_id`; see [Who called, and how](#who-called-and-how). In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |
 
@@ -1255,7 +1308,8 @@ persistence:
 
 If the store can't be reached, or a SQL store has no DSN, the engine logs a
 warning and keeps jobs in memory. A store the host sets in code wins over the
-blueprint's.
+blueprint's. The store is also where a repeated job ID is found after a
+restart; see [Job IDs and repeats](#job-ids-and-repeats).
 
 ## Refused keys
 

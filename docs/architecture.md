@@ -18,6 +18,6 @@ When a step fails:
 
 ## 3. Idempotency LRU Cache
 
-The `IdempotencyManager` stores completed execution states keyed by `job_id`:
-- If an incoming synchronous request presents a previously completed `job_id`, the engine returns the cached `ExecutionState` immediately without re-executing activities.
-- Expired entries are automatically evicted based on the configured TTL (default: 1 hour).
+The `IdempotencyManager` stores finished execution states keyed by workflow, method, route and `job_id`:
+- If a request presents a `job_id` the engine already has, nothing runs. The same caller with the same request gets the first answer again (a failure included); a different request is `422 JobIdReused`, another caller or route `409 JobIdInUse`, and a job still running `409 JobInProgress` (decision D32).
+- Expired entries are automatically evicted based on the configured TTL (default: 1 hour). With a state store, a repeat the cache no longer holds is found in the store, and a stored job is never overwritten.
