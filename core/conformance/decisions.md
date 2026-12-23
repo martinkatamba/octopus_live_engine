@@ -67,11 +67,11 @@ Rust 4.0.0, Java 6.0.0, `go/v1.5.0`), by each SDK's own tests.
 D31 is in every engine from the D31 release (core 0.8.0, Python 7.0.0, .NET 6.0.0,
 Rust 5.0.0, Java 7.0.0, `go/v1.6.0`), by each SDK's own tests.
 D24 is in the core from the D24 release (core 0.9.0), so in Rust 6.0.0 and
-.NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from its
-next release (8.0.0); Python's own engine and Java don't (042–050 stay
-pending for them).
-D32 is in the core and in the .NET, Rust and Python hosts on it (prepared
-2026-12-22, not released); Go, Python's own engine and Java follow.
+.NET 7.0.0, and in Go from `go/v1.7.0`; Python has it on the core from
+8.0.0; Python's own engine and Java don't (042–050 stay pending for them).
+D32 is in every engine from the D32 release (core 0.10.0, Python 9.0.0,
+.NET 8.0.0, Rust 7.0.0, Java 8.0.0, `go/v1.8.0`), by cases 051–054 and each
+SDK's own tests.
 
 ## D32: job IDs and repeats
 
@@ -197,7 +197,10 @@ the rest.
 
 Versions: a request carrying only a tracing header now runs instead of
 replaying, and a repeat can be refused, so the release that carries D32
-is a major in each SDK (Go stays v1).
+is a major in each SDK (Go stays v1). That release is core 0.10.0, Python
+9.0.0, .NET 8.0.0, Rust 7.0.0, Java 8.0.0 and `go/v1.8.0`. Java skips 7.0.0
+on Maven Central if it is still unpublished then; 8.0.0 carries D30, D31
+and D32.
 
 ### Implemented in the core (2026-12-22)
 

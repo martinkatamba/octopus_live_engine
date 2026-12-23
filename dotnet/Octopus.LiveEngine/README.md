@@ -131,6 +131,43 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 8.0.0
+
+8.0.0 carries core 0.10.0's library, which decides job IDs and repeats as decision D32 says (see
+the blueprint reference's [Job IDs and repeats](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#job-ids-and-repeats)). What can break:
+
+- **Tracing headers and `?job_id=` no longer name the job.** A job ID comes from `X-Job-ID`, else
+  the body's `job_id`. Up to 7.0.0 `X-Request-ID` and `X-Correlation-ID` did too, so two requests
+  sharing a trace got one job: the second got the first one's answer and nothing ran. Each now runs
+  as a job of its own. A client that used one of them for its retries sends `X-Job-ID`.
+- **A repeated job ID can be refused.** The same caller with the same request still gets the first
+  answer. The same ID with a different request answers `422 JobIdReused`; from another caller, or
+  on another workflow or route, `409 JobIdInUse`; while the job runs, `409 JobInProgress`. A
+  refusal is `{error, detail, status_code, job_id, status: null}` with the ID in `X-Job-ID` and no
+  `X-Execution-Status`; nothing runs and nothing is saved. `/initiate` answers it the same way.
+  Query values are part of the request, so a repeat that adds or drops one (`?raw=1` included) is
+  `422`.
+- **A failed or rolled-back job replays its failure.** Up to 7.0.0 the same ID ran it again. Send a
+  new ID to try again.
+- **Repeats are found in the store after a restart**, and a new run never overwrites a stored job:
+  the routes no longer save over a replayed or refused job. A job stored by 7.0.0 or before doesn't
+  record who sent it, so its ID is now `409 JobIdInUse`.
+- **From code**, `ExecuteSyncAsync` and `InitiateAsync` with a `job_id` follow the same rules, as
+  one trusted caller. `ExecuteSyncAsync`'s refusal throws `OctopusCoreException` with `Kind`
+  `JobIdReused`, `JobIdInUse` or `JobInProgress`, and an unsaved `State` whose `ErrorCode` is the
+  code; `InitiateAsync`'s message starts with the type (`"JobIdReused: ..."`).
+- **A request your middleware refuses** no longer stores a failed job over the one its `X-Job-ID`
+  names.
+
+What's new:
+
+- The job keeps who sent it and a SHA-256 of the request, under `_job_origin` in its data. Answers
+  and the visualizer leave it out; activities see it, as they see `_auth_claims`.
+- A wait with `input` keeps `_auth_claims` and `_job_origin`, so the job's starter can still look
+  it up at `result/{job_id}` once it has run on (7.0.0 refused them).
+- The visualizer draws `jump_to` (and the index jumps) as a dashed edge to the target, lit when the
+  job took it.
+
 ## Upgrading to 7.0.0
 
 7.0.0 carries core 0.9.0's library, which implements decision D24, waiting for a signal (see

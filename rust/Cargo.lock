@@ -1547,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "octopus-live-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "mysql",
@@ -1571,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "octopus_live_engine"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "octopus-live-core",
 ]

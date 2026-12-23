@@ -48,6 +48,42 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 7.0.0
+
+7.0.0 runs on `octopus-live-core` 0.10.0, which decides job IDs and repeats as decision D32 says
+(see the blueprint reference's [Job IDs and repeats](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#job-ids-and-repeats)). Over HTTP this matters with
+`allow_client_job_ids`; from code, whenever the payload has a `job_id`. What can break:
+
+- **Tracing headers and `?job_id=` no longer name the job.** With `allow_client_job_ids`, a job ID
+  comes from `X-Job-ID`, else the body's `job_id`. Up to 6.0.0 `X-Request-ID`, `X-Correlation-ID`
+  and `?job_id=` did too, so two requests sharing a trace got one job: the second got the first
+  one's answer and nothing ran. Each now runs as a job of its own.
+- **A repeated job ID can be refused.** The same caller with the same request still gets the first
+  answer. The same ID with a different request answers `422 JobIdReused`; from another caller, or
+  on another workflow or route, `409 JobIdInUse`; while the job runs, `409 JobInProgress`. A
+  refusal is `{error, detail, status_code, job_id, status: null}` with the ID in `X-Job-ID` and no
+  `X-Execution-Status`; nothing runs and nothing is saved. `/initiate` answers it the same way.
+  Query values are part of the request, so a repeat that adds or drops one (`?raw=1` included) is
+  `422`.
+- **A failed or rolled-back job replays its failure.** Up to 6.0.0 the same ID ran it again. Send a
+  new ID to try again.
+- **Repeats are found in the store after a restart**, and a new run never overwrites a stored job.
+  A job stored by 6.0.0 or before doesn't record who sent it, so its ID is now `409 JobIdInUse`.
+- **From code**, `execute_sync` with a `job_id` follows the same rules, as one trusted caller: a
+  refusal is `Err` with an unsaved state whose `error_type` (`JobIdReused`, `JobIdInUse` or
+  `JobInProgress`) and `error_code` name it. `initiate_async`'s error is `"<type>: <message>"`.
+
+What's new:
+
+- The job keeps who sent it and a SHA-256 of the request, under `_job_origin` in its data. Answers
+  and the visualizer leave it out; activities see it, as they see `_auth_claims`.
+- A wait with `input` keeps `_auth_claims` and `_job_origin`, so the job's starter can still look
+  it up at `result/{job_id}` once it has run on (6.0.0 refused them).
+- The visualizer draws `jump_to` (and the index jumps) as a dashed edge to the target, lit when the
+  job took it.
+- For the core crate's own users: `request_origin`, `is_job_id_refusal`, `job_id_refusal_of`, and
+  the `JOB_ORIGIN`, `JOB_ID_IN_USE`, `JOB_ID_REUSED` and `JOB_IN_PROGRESS` constants.
+
 ## Upgrading to 6.0.0
 
 6.0.0 runs on `octopus-live-core` 0.9.0, which implements decision D24, waiting for a signal (see
