@@ -2875,26 +2875,57 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.8.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Fix what the tutorial found (36 issues). 1–31 were found with
+- [x] Decide D33, what middleware gives activities (decided 2026-12-24,
+      as proposed; see
+      [D33 in detail](conformance/decisions.md#d33-what-middleware-gives-activities)).
+      The tutorial's 14 and 27, below, traced in every engine: a token's
+      claims reach the data under their bare names, which a body can also
+      send (every engine), and a middleware refusal's activity gets every
+      request header, credentials included (Python, both engines, and
+      Java). Done when "Implement D33" below is.
+- [ ] Implement D33, in this order:
+  - [ ] The core: `apply_injections` writes a mapper's keys as
+        `_injected_<name>` only; `apply_caller` adds `_injected_user_id`.
+        Tests in `engine.rs`.
+  - [ ] .NET, Rust and Python on the core: .NET's `InjectAuthContext` and
+        the Python router (both engines) stop writing bare names and the
+        extra claim copies; Python's `handle_exception` gives a refusal's
+        activity the core's input (no `headers`, `query_params`).
+  - [ ] Go, Java and Python's own engine: the same injections; Java's
+        `LiveMiddleware.handleException` drops `headers`, `query_params`
+        and `data`.
+  - [ ] Conformance: case 056 (claims and the caller under `_injected_*`
+        only; a body's `user_id` and `roles` stay the body's).
+  - [ ] The examples whose activities read claims under bare names, and
+        the docs: the reference (what activities get from middleware, and
+        what a refusal's activity gets, which is half of the tutorial's
+        5), each README's "Upgrading to".
+  - [ ] The release: majors (core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust
+        8.0.0, Java 9.0.0, `go/v1.9.0`).
+- [ ] Fix what the tutorial found (36 issues, 32 open). 1–31 were found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
       2026-12-21 against `main`, and checked again by the tutorial on
       8.0.0, where each one its lessons pin still reproduces. 32–34 are
       about signals, new in 8.0.0, found in its Lesson 17 and triaged
       2026-12-22 by reading the code. The tutorial checked 9.0.0
       (built from source, 2026-12-23): 13, 19 and 34 are fixed, 35 is
-      another signal issue, and 36 came with D32. The
-      list is `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, in
+      another signal issue, and 36 came with D32. On 9.0.0 with core
+      0.10.1 (2026-12-24) 36 is fixed too, and of the 32 still open, 23
+      reproduce; 1, 3–5, 15–17, 29 and 30 weren't checked again (their
+      tests are in an archived version that no longer runs, or they have
+      none). The open ones are in `OPEN_ISSUES.md` next to the full
+      list, `octopus_live_wire_tutorials/python/LIBRARY_ISSUES.md`, in
       the tutorials folder next to this repo (not in it), with the lesson
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
-        also set (Python); 27, a middleware's `exceptions` activity gets
-        every request header, `Authorization` and `X-API-Key` included
-        (the core, likely); 25, with any middleware an `output_model`
-        failure is answered with every validation error, the data
-        included (Python); 21, an unmapped error's code guessed from words
+        also set (every engine, D33 above); 27, a middleware's
+        `exceptions` activity gets every request header, `Authorization`
+        and `X-API-Key` included (Python and Java, D33 above); 25, with
+        any middleware an `output_model` failure is answered with every
+        validation error, the data included (Python); 21, an unmapped error's code guessed from words
         in its message where the core answers 500 (Python).
       - **The core (so Rust, .NET and Python on the core), found in the
         code:** 1, `exceptions[].headers` and `global_handler.headers`
@@ -2967,11 +2998,11 @@ through the Python SDK.
         15's README sentence, unless the code changes.
       - **Unclear:** 20, a store set in code loses to the blueprint's,
         though the reference says the code's wins.
-      - Order: D32 first, with 34 (the same hidden keys), then the rest of
-        the security group, then 32 (waits that a restart loses), then the
-        wrong answers (1, 2, 11, 22, 23), then typos that load (3, 6, 7,
-        18: load refusals, so majors), then the docs. 11 and 33 need
-        decisions first.
+      - Order: D32 first, with 34 (the same hidden keys), then D33 (14 and
+        27), then the rest of the security group (25, 21), then 32 (waits
+        that a restart loses), then the wrong answers (1, 2, 11, 22, 23),
+        then typos that load (3, 6, 7, 18: load refusals, so majors), then
+        the docs. 11 and 33 need decisions first.
 - [ ] Draw jumps in the visualizer (found 2026-12-22 on the tutorial's
       shop, a `jump_to` in a `then` branch). The engine jumps, but no
       visualizer drew `jump_to`: the core's (so Rust, .NET and Python on
