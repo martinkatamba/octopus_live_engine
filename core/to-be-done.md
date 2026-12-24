@@ -2911,10 +2911,9 @@ through the Python SDK.
 - [ ] Publish the D33 release (prepared 2026-12-24). Majors, as D33 says:
       an activity reading a claim under its bare name reads
       `_injected_<name>` instead, and a refusal's activity loses `headers`
-      and `query_params`. It also carries D34 and D35 (if their PRs
-      merge), the load refusals (D3's operators, `jump_to`, Python's
-      models and `tooling`) and the tutorial's fixes listed under "Fix
-      what the tutorial found".
+      and `query_params`. It also carries D34 and D35, the load refusals
+      (D3's operators, `jump_to`, Python's models and `tooling`) and the
+      tutorial's fixes listed under "Fix what the tutorial found".
       - `octopus-live-core` and `octopus-live-ffi` 0.11.0, and the Python
         binding `octopus-core` 0.11.0. The C contract stays version 1:
         `octopus_call_route` takes an optional `user_id`, and nothing else
@@ -2955,14 +2954,13 @@ through the Python SDK.
          git fetch origin && git tag go/v1.9.0 origin/main && git push origin go/v1.9.0
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.9.0
          ```
-- [ ] Decide D34, what a rollback answers (proposed 2026-12-24, from the
+- [x] Decide D34 (decided 2026-12-24: #189 merged), what a rollback answers (proposed 2026-12-24, from the
       tutorial's 11 and 12; see decisions.md). Implemented on its branch
-      the same night with cases 059 and 060, so merging that PR decides
-      it; it ships with the D33 release.
-- [ ] Decide D35, what isn't retried (proposed 2026-12-24, from the
+      the same night with cases 059 and 060; it ships with the D33
+      release.
+- [x] Decide D35 (decided 2026-12-24: #191 merged), what isn't retried (proposed 2026-12-24, from the
       tutorial's 8; see decisions.md). Implemented on its branch the same
-      night with case 063, so merging that PR decides it; it ships with
-      the D33 release.
+      night with case 063; it ships with the D33 release.
 - [ ] Java's background steps (`async: true`) ignore `retry_policy` and
       `timeout_seconds`: they go to the dispatcher, which calls the
       activity once. The core, Go and Python retry them. Found
@@ -3016,7 +3014,7 @@ through the Python SDK.
               N: ...", which nothing matched); a loop step's
               `compensation` runs when a later step fails (no engine ran
               it). Case 058.
-        - [x] 11 and 12, as D34 proposes (decided when its PR merges):
+        - [x] 11 and 12, as D34 decides:
               a `compensate` step's `status_code` (400–599) is its answer,
               `error: Compensated` with the `reason` shown (the core and
               Go hid it); a failed compensation makes the job
@@ -3036,7 +3034,7 @@ through the Python SDK.
               `ValueError` naming the four modes for anything else (it
               behaved as `local`). Tests: `python/tests/test_load_refusals.py`,
               `python/tests/test_tooling_access.py`.
-        - [x] 8, as D35 proposes (decided when its PR merges): an error
+        - [x] 8, as D35 decides: an error
               an `exceptions` entry naming its type maps to a 4xx `code`
               isn't retried, in every engine (case 063). Python's own
               engine now runs a loop step's items under the step's
