@@ -16,6 +16,75 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 10.0.0
+
+Not released yet. 10.0.0 runs on `octopus-core` 0.11.0, which pip installs with it. It
+carries decisions D33, D34 and D35 and the tutorial's fixes, on both
+engines unless a line says otherwise. What can break:
+
+- **Middleware values reach activities only as `_injected_*` (D33).** What
+  the bearer middleware's claims mapper returns (by default every claim)
+  is in the data as `_injected_<name>` only: `data["sub"]` is now
+  `data["_injected_sub"]`. The copies of `user_id`, `customer_tier` and
+  `tenant_id` taken from the token are gone too. A bare name in the data
+  is always what the client sent. The caller's user is new as
+  `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and
+  `_injected_roles`. The verified claims stay under `_auth_claims`.
+- **A middleware refusal's activity no longer gets `headers` or
+  `query_params` (D33)**, so it can't log the caller's token or key. It
+  gets the refusal, the path, method and address, and `auth_claims` when a
+  token was verified.
+- **More blueprints are refused when they load:** an operator no engine
+  knows in a `condition` or `conditions` (it was false), and a `jump_to`
+  naming no step of its flow (it was ignored). `create_api_app` refuses a
+  route whose `input_model` or `output_model` names no registered model
+  (it took any body), and `OctopusLiveEngine(tooling=...)` raises
+  `ValueError` for anything but `local`, `api_key`, `open` or `disabled`
+  (it behaved as `local`).
+- **An error mapped to a 4xx isn't retried (D35).** When an `exceptions`
+  entry naming the error's type (the step's, then a middleware's; not a
+  catch-all or the global handler) gives it a 4xx `code`, the attempt
+  isn't retried. An entry without a `code` doesn't stop retries.
+- **Failures answer as documented.** A failed job answers `{error, detail,
+  status_code, job_id, status}`, with the `headers` of the `exceptions`
+  entry or global handler that mapped it. An error nothing maps answers
+  `500`, whatever its message says (a message with "not found" was `404`).
+  An answer that doesn't fit `output_model` fails the job (`500`,
+  `error_type: OutputModelError`) and never shows the data. A catch-all
+  entry and the global handler record the error's own type, not `*`.
+- **A `compensate` step's rollback (D34)** answers `error: "Compensated"`
+  with its `reason`, and its `status_code` (400–599) when it sets one. A
+  compensation that fails marks the job `compensation_failed: true`.
+- **A loop step's failed item** is mapped by the step's `exceptions` as
+  any step's error, and its `compensation` runs when a later step fails.
+  On Python's own engine its items run under the step's `retry_policy` and
+  `timeout_seconds`.
+- **A store set in code wins over a blueprint's `persistence:`**, as the
+  reference says; the blueprint's store was used. On Python's own engine,
+  `sqlite_path=` without `store` now keeps jobs in SQLite (it kept them in
+  memory).
+- **Masking:** a field a step masks is masked in every step's live events,
+  and the step's own `mask_value` stays on its trace. A `masking:` block
+  without a `mask_value` no longer resets the blueprint's to `********`.
+- **On the core, a job's own webhook URL for a job that doesn't exist**
+  answers `404 NotFound` and keeps nothing (it answered `202`).
+
+What's new:
+
+- The timeline shows each step's `attempts`.
+- The auth check's refusals under `auth: any` (no credential, or two) are
+  stored and listed like any middleware's refusal.
+- The API docs list the bearer and API key schemes together when both
+  middlewares are there.
+- A `post-request` hook listed before `ResponseAuditMiddleware` no longer
+  replaces it.
+- The visualizer's rate-limit label shows the blueprint's limit ("Quota: 5
+  req/30s").
+
+See [What a rollback answers](../core/conformance/decisions.md#d34-what-a-rollback-answers),
+[What isn't retried](../core/conformance/decisions.md#d35-what-isnt-retried) and
+[What middleware gives activities](../core/conformance/decisions.md#d33-what-middleware-gives-activities).
+
 ### Upgrading to 9.0.0
 
 9.0.0 runs on `octopus-core` 0.10.1, which pip installs with it, and

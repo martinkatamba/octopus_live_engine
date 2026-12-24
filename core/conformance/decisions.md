@@ -82,10 +82,12 @@ retry with a refreshed token was `422` (the tutorial's issue 36); core
 D33 is in every engine on `main` from 2026-12-24 (case 056 and each SDK's own
 tests), and ships in the D33 release (core 0.11.0, Python 10.0.0, .NET 9.0.0,
 Rust 8.0.0, Java 9.0.0, `go/v1.9.0`).
-D34 is proposed (2026-12-24) and in every engine on its branch (case 059);
-it ships with the D33 release if its PR merges.
-D35 is proposed (2026-12-24) and in every engine on its branch (case 063);
-it ships with the D33 release if its PR merges.
+D34 is proposed (2026-12-24) and in every engine (case 059); it ships
+with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
+`go/v1.9.0`.
+D35 is proposed (2026-12-24) and in every engine (case 063); it ships
+with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
+`go/v1.9.0`.
 
 ## D35: what isn't retried
 

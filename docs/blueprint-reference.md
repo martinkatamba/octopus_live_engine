@@ -663,7 +663,7 @@ the request that starts it, before an activity can hand its URL out. A body
 that isn't a JSON object answers `400`; so does a shared-URL body without
 the `correlate` value.
 
-*History:* up to the D33 release (core 0.10.x, Go up to `go/v1.8.x`), a
+*History:* up to core 0.10.1 (Python 9.0.0, .NET 8.0.1, Rust 7.0.1) and `go/v1.8.1`, a
 job's own URL for a job that didn't exist answered `202` and kept the
 signal, so a callback URL built wrong failed silently.
 
@@ -1184,7 +1184,8 @@ request ran. Without `fields` the activity gets the default set: `job_id`,
 the workflow.
 
 **Activities** get the caller as `_injected_auth`, `_injected_client_id`,
-`_injected_user_id` (from the D33 release) and `_injected_roles` (from the
+`_injected_user_id` (from core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0,
+Java 9.0.0 and `go/v1.9.0`) and `_injected_roles` (from the
 D31 release), like other injected values, and never under the bare names,
 so a `client_id` the request sends is left alone. `/execute` and `?raw=1`
 never show them.

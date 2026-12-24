@@ -2883,7 +2883,7 @@ through the Python SDK.
       send (every engine), and a middleware refusal's activity gets every
       request header, credentials included (Python, both engines, and
       Java). Done when "Implement D33" below is.
-- [ ] Implement D33, in this order (prepared 2026-12-24; see
+- [x] Implement D33, in this order (prepared 2026-12-24; see
       "Implemented" under D33):
   - [x] The core: `apply_injections` writes a mapper's keys as
         `_injected_<name>` only; `apply_caller` adds `_injected_user_id`.
@@ -2905,8 +2905,56 @@ through the Python SDK.
         names, and the reference (what activities get from middleware, and
         what a refusal's activity gets, which is half of the tutorial's
         5). Each README's "Upgrading to" comes with the release.
-  - [ ] The release: majors (core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust
-        8.0.0, Java 9.0.0, `go/v1.9.0`).
+  - [x] The release: majors (core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust
+        8.0.0, Java 9.0.0, `go/v1.9.0`). Prepared 2026-12-24; see
+        "Publish the D33 release".
+- [ ] Publish the D33 release (prepared 2026-12-24). Majors, as D33 says:
+      an activity reading a claim under its bare name reads
+      `_injected_<name>` instead, and a refusal's activity loses `headers`
+      and `query_params`. It also carries D34 and D35 (if their PRs
+      merge), the load refusals (D3's operators, `jump_to`, Python's
+      models and `tooling`) and the tutorial's fixes listed under "Fix
+      what the tutorial found".
+      - `octopus-live-core` and `octopus-live-ffi` 0.11.0, and the Python
+        binding `octopus-core` 0.11.0. The C contract stays version 1:
+        `octopus_call_route` takes an optional `user_id`, and nothing else
+        in the FFI changes. For the core crate's own users:
+        `WorkflowBlueprint::step_mask_config` and `mask_value_for_step_id`,
+        `ExecutionState::compensation_failed`, `KNOWN_OPERATORS` and
+        `is_known_operator`.
+      - Rust SDK `octopus_live_engine` 8.0.0, on core 0.11.0.
+      - Python `octopus-live-wire` 10.0.0, pinning `octopus-core==0.11.0`.
+        Its README says "Not released yet" until the relock.
+      - .NET `OctopusLiveWire` 9.0.0, carrying core 0.11.0's library.
+      - Java `octopus-live-wire` 9.0.0 (pom, README, example poms, root
+        README). Central's monthly release limit was reached on
+        2026-12-23; publishing works through its grace period, to
+        2027-01-11 (see "Publish the D32 release").
+      - Go `go/v1.9.0`.
+      Each README's "Upgrading to" section says what can break and what's
+      new. Lockfiles change only in their version lines; `python/uv.lock`
+      is relocked on `octopus-core` 0.11.0 once it's on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io, each needing the one before it:
+         ```sh
+         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
+         cd ../rust && cargo publish
+         ```
+      2. PyPI: run `python-wheels` on `main` with `publish`; the `pypi`
+         deployment uploads `octopus-core` 0.11.0, then `pypi-wire` uploads
+         `octopus-live-wire` 10.0.0. Then relock `python/uv.lock` (`uv lock
+         --upgrade-package octopus-core` in `python/`) in a follow-up PR,
+         which also drops "Not released yet" from the README.
+      3. NuGet: run `ffi` on `main` with `publish`, then approve the
+         `nuget` deployment.
+      4. Maven: run `java` on `main` with `publish`, approve the `maven`
+         deployment, then press *Publish* at central.sonatype.com.
+      5. Go:
+         ```sh
+         git fetch origin && git tag go/v1.9.0 origin/main && git push origin go/v1.9.0
+         GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.9.0
+         ```
 - [ ] Decide D34, what a rollback answers (proposed 2026-12-24, from the
       tutorial's 11 and 12; see decisions.md). Implemented on its branch
       the same night with cases 059 and 060, so merging that PR decides

@@ -48,6 +48,45 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 8.0.0
+
+8.0.0 runs on `octopus-live-core` 0.11.0, with decisions D33, D34 and D35 and the tutorial's fixes.
+What can break:
+
+- **Middleware values reach activities only as `_injected_*` (D33).** What the bearer middleware's
+  claims mapper returns (by default every claim) is in the data as `_injected_<name>` only:
+  `data["sub"]` is now `data["_injected_sub"]`. A bare name in the data is always what the client
+  sent. The caller's user is new as `_injected_user_id`, beside `_injected_auth`,
+  `_injected_client_id` and `_injected_roles`. The verified claims stay under `_auth_claims`.
+- **More blueprints are refused when they load:** an operator no engine knows in a `condition` or
+  `conditions` (it was false), and a `jump_to` naming no step of its flow (it was ignored).
+- **An error mapped to a 4xx isn't retried (D35).** When an `exceptions` entry naming the error's
+  type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx
+  `code`, the attempt isn't retried. An entry without a `code` doesn't stop retries.
+- **A failure's answer carries the `headers`** of the `exceptions` entry or global handler that
+  mapped it (on the state as `error_headers`), and a catch-all entry and the global handler record
+  the error's own type, not `*`.
+- **A `compensate` step's rollback (D34)** answers `error: "Compensated"` with its `reason` as
+  `detail` (it was hidden), and its `status_code` (400–599) when it sets one. A compensation that
+  fails marks the job `compensation_failed: true`.
+- **A loop step's failed item** fails the step with the item's own error, which the step's
+  `exceptions` map as any step's (it was wrapped as "loop step '...' failed at item N"), and its
+  `compensation` runs when a later step fails.
+- **A store set with `set_state_store` wins over a blueprint's `persistence:`**, as the reference
+  says; the blueprint's store replaced it.
+- **Masking:** a field a step masks is masked in every step's live events, and the step's own
+  `mask_value` stays on its trace. A `masking:` block without a `mask_value` no longer resets the
+  blueprint's to `********` (`MaskingConfig::mask_value` is empty when not given).
+- **A job's own webhook URL for a job that doesn't exist** answers `404 NotFound` and keeps
+  nothing (it answered `202`).
+
+What's new:
+
+- The visualizer's rate-limit label shows the blueprint's limit ("Quota: 5 req/30s").
+- For the core crate's own users: `WorkflowBlueprint::step_mask_config` and
+  `mask_value_for_step_id`, `ExecutionState::compensation_failed`, and `KNOWN_OPERATORS` with
+  `is_known_operator`.
+
 ## Upgrading to 7.0.1
 
 7.0.1 runs on `octopus-live-core` 0.10.1, which fixes one D32 answer. 7.0.0 counted a token's claims,

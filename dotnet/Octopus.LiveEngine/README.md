@@ -131,6 +131,40 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 9.0.0
+
+9.0.0 carries core 0.11.0's library, with decisions D33, D34 and D35 and the tutorial's fixes. What
+can break:
+
+- **Middleware values reach activities only as `_injected_*` (D33).** What the bearer middleware's
+  claims mapper returns (by default every claim) is in the data as `_injected_<name>` only:
+  `data["sub"]` is now `data["_injected_sub"]`. The copies `InjectAuthContext` made without a
+  mapper (`user_id`, else `sub`; `customer_tier`, `roles`, `email`) are gone. A bare name in the
+  data is always what the client sent. The caller's user is new as `_injected_user_id`, beside
+  `_injected_auth`, `_injected_client_id` and `_injected_roles`. The verified claims stay under
+  `_auth_claims`.
+- **More blueprints are refused when they load:** an operator no engine knows in a `condition` or
+  `conditions` (it was false), and a `jump_to` naming no step of its flow (it was ignored).
+- **An error mapped to a 4xx isn't retried (D35).** When an `exceptions` entry naming the error's
+  type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx
+  `code`, the attempt isn't retried. An entry without a `code` doesn't stop retries.
+- **A failure's answer carries the `headers`** of the `exceptions` entry or global handler that
+  mapped it, and a catch-all entry and the global handler record the error's own type, not `*`.
+- **A `compensate` step's rollback (D34)** answers `error: "Compensated"` with its `reason` as
+  `detail` (it was hidden), and its `status_code` (400–599) when it sets one. A compensation that
+  fails marks the job `compensation_failed: true`. A stored `ROLLED_BACK` job is no longer read
+  back as `FAILED`.
+- **A loop step's failed item** fails the step with the item's own error, which the step's
+  `exceptions` map as any step's (it was wrapped as "loop step '...' failed at item N"), and its
+  `compensation` runs when a later step fails.
+- **Masking:** a field a step masks is masked in every step's live events, and the step's own
+  `mask_value` stays on its trace. A `masking:` block without a `mask_value` no longer resets the
+  blueprint's to `********`.
+- **A job's own webhook URL for a job that doesn't exist** answers `404 NotFound` and keeps
+  nothing (it answered `202`).
+
+What's new: the visualizer's rate-limit label shows the blueprint's limit ("Quota: 5 req/30s").
+
 ## Upgrading to 8.0.1
 
 8.0.1 carries core 0.10.1's library, which fixes one D32 answer. 8.0.0 counted a token's claims,
