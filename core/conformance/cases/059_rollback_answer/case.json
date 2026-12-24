@@ -1,0 +1,32 @@
+{
+  "description": "D34. A `compensate` step's `status_code` is the code its rollback answers, with `error: Compensated` and the step's `reason` as `detail`, shown by every engine (the tutorial's issue 11). A compensation that fails marks the job `compensation_failed: true`, which its answer shows; the status stays ROLLED_BACK (issue 12).",
+  "workflow": "conf_rollback_answer",
+  "shared_engine": true,
+  "activities": {
+    "Reserve": [{"return": {"held": true}}],
+    "Charge": [{"fail": "card declined"}],
+    "ReleaseStock": [
+      {"return": {"released": true}},
+      {"fail": "the stock service is down"}
+    ]
+  },
+  "runs": [
+    {
+      "request": {"method": "POST", "path": "/api/v1/conf_rollback_answer/order", "body": {"sku": "INK-04"}},
+      "expect": {
+        "http_status": 422,
+        "http_body": {"error": "Compensated", "detail": "Order rejected by the fraud check", "status_code": 422, "status": "ROLLED_BACK"},
+        "http_body_absent": ["compensation_failed"],
+        "calls": {"ReleaseStock": 1}
+      }
+    },
+    {
+      "request": {"method": "POST", "path": "/api/v1/conf_rollback_answer/charge", "body": {"sku": "INK-04"}},
+      "expect": {
+        "http_status": 500,
+        "http_body": {"status": "ROLLED_BACK", "compensation_failed": true},
+        "calls": {"ReleaseStock": 2, "Charge": 1}
+      }
+    }
+  ]
+}

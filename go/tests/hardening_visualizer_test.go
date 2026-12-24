@@ -185,7 +185,8 @@ func TestDiagramBringsTheJobsTimingsForExports(t *testing.T) {
 			t.Fatalf("no duration: %v", tm)
 		}
 	}
-	if strings.Join(ids, ",") != "reserve,charge" {
+	// The compensation's trace comes after the steps', as on the core (D34).
+	if strings.Join(ids, ",") != "reserve,charge,reserve.compensation" {
 		t.Fatalf("timings in the wrong order: %v", ids)
 	}
 	b, _ := json.Marshal(job)

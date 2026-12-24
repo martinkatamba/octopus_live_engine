@@ -34,6 +34,13 @@ def failure_code(state: ExecutionState) -> int:
     return state.error_code if state.error_code is not None else error_status_code(state.error)
 
 
+def compensation_failed(state: ExecutionState) -> bool:
+    """Whether a compensation failed while the job rolled back (D34): a
+    `<step>.compensation` trace that is FAILED. The status stays
+    ROLLED_BACK; this says the undo didn't complete."""
+    return any(t.status == "FAILED" and str(t.step_id).endswith(".compensation") for t in state.traces or [])
+
+
 def settled_by(state: ExecutionState) -> Optional[StepExecutionTrace]:
     """The trace of the settle step that ended a completed job, or None."""
     if state.status != ExecutionStatus.COMPLETED:

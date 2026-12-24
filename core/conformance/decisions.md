@@ -43,6 +43,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D31 | **Decided 2026-12-19** (proposed the same day). An API key caller can have roles, and `RoleAuthorizationMiddleware` reads them as it reads a token's. A named key gets roles in the blueprint (`partner-acme: {key: ..., roles: [partner]}`) or in `OCTOPUS_API_KEYS` (`name=key:role1|role2`). An `activity` on `ApiKeyAuthMiddleware` looks a key up per request: it gets the key's SHA-256, never the key, and returns the caller (`client_id`, `roles`) or null; found callers may be cached for `cache_seconds`. Wherever an auth middleware authenticated the caller, roles come only from its credential, never from the `X-User-Roles` header the client can set; where nobody authenticated, the header counts only when the blueprint sets `roles_header` itself. See [D31 in detail](#d31-roles-for-api-keys-and-keys-from-an-activity). | — (each SDK's own tests) | all |
 | D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–055 | all |
 | D33 | **Decided 2026-12-24** (proposed the same day). What middleware sets reaches activities only under names a client can't send. What a bearer middleware's claims mapper returns (by default every claim) goes under `_injected_<name>` only, never under its bare name, and the raw claims under `_auth_claims`; no engine copies a claim into the data under its own name. The caller's `user_id` (D30) is given as `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and `_injected_roles`. An activity an `exceptions` entry runs for a middleware's refusal gets the refusal, the request's path, method and address, and the caller's claims: never its headers, query string or body. See [D33 in detail](#d33-what-middleware-gives-activities). | 056 | all |
+| D34 | **Proposed 2026-12-24**, implemented on a branch the same night; decided when its PR merges. A `compensate` step may set `status_code` (400–599, default 500): the code its rollback answers. Its answer is `error: "Compensated"` with the step's `reason` as `detail`, which every engine shows (the core and Go hid it). A compensation that fails marks the job `compensation_failed: true`, which its failure answer and the job lists show; the status stays `ROLLED_BACK`. See [D34 in detail](#d34-what-a-rollback-answers). | 059 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -80,6 +81,55 @@ retry with a refreshed token was `422` (the tutorial's issue 36); core
 D33 is in every engine on `main` from 2026-12-24 (case 056 and each SDK's own
 tests), and ships in the D33 release (core 0.11.0, Python 10.0.0, .NET 9.0.0,
 Rust 8.0.0, Java 9.0.0, `go/v1.9.0`).
+D34 is proposed (2026-12-24) and in every engine on its branch (case 059);
+it ships with the D33 release if its PR merges.
+
+## D34: what a rollback answers
+
+**Proposed 2026-12-24**, from the tutorial's issues 11 and 12 (in
+`octopus_live_wire_tutorials/python/OPEN_ISSUES.md`). Implemented on its
+branch the same night so the decision can be judged with the code; merging
+the PR decides it, and a change of mind is a change to that PR.
+
+**Why.**
+
+- **A deliberate rollback can only answer 500** (issue 11). A step with
+  `compensate: true` and a `reason` (a fraud check that rejects the order,
+  say) compensates the completed steps and answers 500. No `exceptions`
+  entry or global handler applies: nothing raised. A client can't tell a
+  rejection from a crash, and alerts that count 5xx fire. The core and Go
+  also hid the `reason` behind "An internal error occurred (reference
+  …)", since the job had no error type; Python and Java showed it.
+- **A failed compensation is invisible** (issue 12). When a compensation
+  raises, its trace is `FAILED` and the others still run, which is right.
+  But the job reads `ROLLED_BACK` and answers the original failure, so a
+  client can be told "you haven't been charged" while the refund failed,
+  and finding such jobs means reading every timeline.
+
+**The rule.**
+
+1. A `compensate` step (aliases `rollback`, `trigger_compensation`) may set
+   `status_code`, from 400 to 599: the code its answer has. Without it,
+   500, as before. Outside 400–599 the blueprint is refused at load, as a
+   `settle` step's outside 200–299 is (D29); `status_code` on any other
+   step is still refused.
+2. Its answer is `{"error": "Compensated", "detail": <reason>,
+   "status_code": <code>, "job_id", "status": "ROLLED_BACK"}`. The job
+   records `error_type: "Compensated"`, `error: <reason>` and that code as
+   `error_code` and `status_code` (D29). The reason is the blueprint's own
+   text, so every engine shows it, as an `exceptions` entry's `message`.
+3. A job whose compensation failed (a `<step>.compensation` trace that is
+   `FAILED`) is `compensation_failed: true`. It's read from the traces,
+   which every store keeps, so no store needs a new column. The job's
+   failure answer and the job lists (`/api/jobs`, a workflow's `jobs`)
+   show it. The status stays `ROLLED_BACK`, so code that switches on
+   statuses keeps working; a new status was the alternative, and is left
+   for later. With `compensation_mode: async` the answer goes before the
+   compensations run, so only the job lists show it, once they have.
+
+**Majors.** Part of the D33 release's majors: a `compensate` step that set
+`status_code` loaded nowhere before, and the core's and Go's answer now
+shows the reason where it hid it.
 
 ## D33: what middleware gives activities
 

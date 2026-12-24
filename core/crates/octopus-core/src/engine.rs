@@ -2218,7 +2218,7 @@ api:
         );
         refused(
             "  - id: charge\n    activity: Work\n    status_code: 201\n",
-            &["\"charge\"", "only for a settle or terminate step"],
+            &["\"charge\"", "only for a settle, terminate or compensate step"],
         );
         refused(
             "  - id: stop\n    terminate: true\n    condition:\n      field: total\n      operator: equals\n      value: 0\n",

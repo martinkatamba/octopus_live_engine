@@ -224,9 +224,9 @@ func TestAJobStartedFromCodeHasNoCode(t *testing.T) {
 
 func TestSettleCodesAndSettleConditionsAreCheckedAtLoad(t *testing.T) {
 	cases := map[string]string{
-		"200 to 299":                          "      - id: stop\n        settle: true\n        status_code: 404\n",
-		"only for a settle or terminate step": "      - id: stop\n        activity: Mark\n        status_code: 201\n",
-		"can't have condition":                "      - id: stop\n        settle: true\n        condition:\n          field: total\n          operator: equals\n          value: 0\n",
+		"200 to 299": "      - id: stop\n        settle: true\n        status_code: 404\n",
+		"only for a settle, terminate or compensate step": "      - id: stop\n        activity: Mark\n        status_code: 201\n",
+		"can't have condition":                            "      - id: stop\n        settle: true\n        condition:\n          field: total\n          operator: equals\n          value: 0\n",
 	}
 	for want, step := range cases {
 		engine := pkg.NewOctopusLiveEngine("")

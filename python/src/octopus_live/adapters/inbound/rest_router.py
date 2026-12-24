@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
-from ...domain.services.answer_code import error_status_code, failure_code, is_job_id_refusal, settled_by as settle_trace
+from ...domain.services.answer_code import compensation_failed, error_status_code, failure_code, is_job_id_refusal, settled_by as settle_trace
 from ...domain.services.job_ids import new_job_id
 from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
@@ -63,17 +63,17 @@ def create_live_router(
             "X-Execution-Status": state.status.value,
             "X-Execution-Duration-Ms": str(duration_ms),
         })
-        return JSONResponse(
-            {
-                "error": state.error_type or "WorkflowExecutionError",
-                "detail": state.error or "Workflow execution failed",
-                "status_code": code,
-                "job_id": state.job_id,
-                "status": state.status.value,
-            },
-            status_code=code,
-            headers=headers,
-        )
+        body = {
+            "error": state.error_type or "WorkflowExecutionError",
+            "detail": state.error or "Workflow execution failed",
+            "status_code": code,
+            "job_id": state.job_id,
+            "status": state.status.value,
+        }
+        if compensation_failed(state):
+            # D34: a compensation failed while the job rolled back.
+            body["compensation_failed"] = True
+        return JSONResponse(body, status_code=code, headers=headers)
 
     async def checked_output(state, out_payload, out_model_cls, model_name, headers, duration_ms):
         """A declared route's answer, checked against its `output_model`. An
@@ -344,6 +344,8 @@ def create_live_router(
             "status": status_str,
             "status_code": status_code,
             "settled_by": settled_by,
+            # D34: a compensation failed while the job rolled back.
+            "compensation_failed": compensation_failed(s),
             "route": s.route or "-",
             "method": (s.method or "POST").upper(),
             "source_ip": s.client_host or s.data.get("client_ip") or s.data.get("client_host") or "127.0.0.1",

@@ -121,7 +121,22 @@ public class ExecutionState {
     /** The trace activity of the step that settled a job. */
     public static final String SETTLE_ACTIVITY = "terminate_settle";
 
-    /** The trace of the settle step that ended a completed job, or null. */
+    /**
+     * Whether a compensation failed while the job rolled back (D34): a
+     * {@code <step>.compensation} trace that is FAILED. The status stays
+     * ROLLED_BACK; this says the undo didn't complete.
+     */
+    public boolean compensationFailed() {
+        if (traces == null) return false;
+        for (StepExecutionTrace t : traces) {
+            if (t != null && "FAILED".equals(t.getStatus()) && t.getStepId() != null && t.getStepId().endsWith(".compensation")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The trace of the settle (or terminate) step that ended the job, when it completed by settling. */
     public StepExecutionTrace settledBy() {
         if (status != ExecutionStatus.COMPLETED || traces == null) return null;
         for (int i = traces.size() - 1; i >= 0; i--) {

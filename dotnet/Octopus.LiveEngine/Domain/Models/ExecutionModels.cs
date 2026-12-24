@@ -351,6 +351,14 @@ public class ExecutionState
     public Dictionary<string, string> ErrorHeaders { get; set; } = new();
 
     /// <summary>
+    /// Whether a compensation failed while the job rolled back (D34): a
+    /// <c>&lt;step&gt;.compensation</c> trace that is <c>FAILED</c>. The status stays
+    /// <c>ROLLED_BACK</c>; this says the undo didn't complete.
+    /// </summary>
+    public bool CompensationFailed() =>
+        Traces.Any(t => t.Status == "FAILED" && t.StepId.EndsWith(".compensation", StringComparison.Ordinal));
+
+    /// <summary>
     /// The real output a declared <c>api:</c> route answers with, when the core ran the
     /// job: everything else about the job is masked (decision D5). Never stored.
     /// </summary>

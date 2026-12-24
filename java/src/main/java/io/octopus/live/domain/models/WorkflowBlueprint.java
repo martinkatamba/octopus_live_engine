@@ -134,9 +134,15 @@ public class WorkflowBlueprint {
             if (step == null) continue;
             String where = "blueprint \"" + workflowName + "\" step \"" + step.getId() + "\"";
             Integer code = step.getStatusCode();
-            if (code != null) {
+            if (code != null && step.isCompensate() && !step.settles()) {
+                // D34: a compensate step's code is its rollback's answer.
+                if (code < 400 || code > 599) {
+                    throw new IllegalArgumentException(where + ": a compensate step's status_code must be from 400 to 599;"
+                        + " a rolled-back job is a failure");
+                }
+            } else if (code != null) {
                 if (!step.settles()) {
-                    throw new IllegalArgumentException(where + ": status_code is only for a settle or terminate step");
+                    throw new IllegalArgumentException(where + ": status_code is only for a settle, terminate or compensate step");
                 }
                 if (code < 200 || code > 299) {
                     throw new IllegalArgumentException(where + ": a settle step's status_code must be from 200 to 299;"

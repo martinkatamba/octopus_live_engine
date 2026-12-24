@@ -880,9 +880,15 @@ const SettleActivity = "terminate_settle"
 // any condition is checked).
 func checkSettle(wf string, st *WorkflowStep) error {
 	settles := st.Settle || st.Terminate
-	if st.StatusCode != nil {
+	rollsBack := st.Compensate || st.Rollback || st.TriggerCompensation
+	if st.StatusCode != nil && rollsBack && !settles {
+		// D34: a compensate step's code is its rollback's answer.
+		if *st.StatusCode < 400 || *st.StatusCode > 599 {
+			return fmt.Errorf("blueprint %q step %q: a compensate step's status_code must be from 400 to 599; a rolled-back job is a failure", wf, st.ID)
+		}
+	} else if st.StatusCode != nil {
 		if !settles {
-			return fmt.Errorf("blueprint %q step %q: status_code is only for a settle or terminate step", wf, st.ID)
+			return fmt.Errorf("blueprint %q step %q: status_code is only for a settle, terminate or compensate step", wf, st.ID)
 		}
 		if *st.StatusCode < 200 || *st.StatusCode > 299 {
 			return fmt.Errorf("blueprint %q step %q: a settle step's status_code must be from 200 to 299; a settled job is COMPLETED, and a failure takes its code from exceptions", wf, st.ID)
@@ -897,7 +903,20 @@ func checkSettle(wf string, st *WorkflowStep) error {
 	return nil
 }
 
-// SettledBy is the trace of the settle step that ended a completed job, or nil.
+// CompensationFailed reports whether a compensation failed while the job
+// rolled back (D34): a "<step>.compensation" trace that is FAILED. The
+// status stays ROLLED_BACK; this says the undo didn't complete.
+func (s *ExecutionState) CompensationFailed() bool {
+	for _, t := range s.Traces {
+		if t.Status == "FAILED" && strings.HasSuffix(t.StepID, ".compensation") {
+			return true
+		}
+	}
+	return false
+}
+
+// SettledBy is the trace of the settle (or terminate) step that ended the
+// job, when it completed by settling.
 func (s *ExecutionState) SettledBy() *StepExecutionTrace {
 	if s.Status != StatusCompleted {
 		return nil

@@ -182,16 +182,18 @@ pub fn failure_body(
         }
     }
 
-    (
-        code,
-        Value::Object(vmap! {
-            "error" => err_type,
-            "detail" => msg,
-            "status_code" => code as i64,
-            "job_id" => job_id,
-            "status" => status_val,
-        }),
-    )
+    let mut body = vmap! {
+        "error" => err_type,
+        "detail" => msg,
+        "status_code" => code as i64,
+        "job_id" => job_id,
+        "status" => status_val,
+    };
+    // D34: a compensation failed while the job rolled back.
+    if state.is_some_and(|s| s.compensation_failed()) {
+        body.insert("compensation_failed".to_string(), Value::Bool(true));
+    }
+    (code, Value::Object(body))
 }
 
 /// The code a failed or rolled-back job is answered with: its exception's
@@ -293,6 +295,7 @@ pub fn job_list_item(s: &ExecutionState) -> Value {
         "finished_at" => opt(&s.finished_at),
         "error" => opt(&s.error),
         "error_type" => opt(&s.error_type),
+        "compensation_failed" => s.compensation_failed(),
     })
 }
 

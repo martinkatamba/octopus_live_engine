@@ -201,7 +201,7 @@ class SettleCodeTest {
     @Test
     void aStatusCodeOnAStepThatDoesNotSettleIsRefused() throws Exception {
         String msg = refused("      - id: charge\n        activity: Charge\n        status_code: 201\n");
-        assertTrue(msg.contains("blueprint \"bad\" step \"charge\": status_code is only for a settle or terminate step"), msg);
+        assertTrue(msg.contains("blueprint \"bad\" step \"charge\": status_code is only for a settle, terminate or compensate step"), msg);
     }
 
     @Test

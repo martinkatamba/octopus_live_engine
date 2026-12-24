@@ -1,0 +1,6 @@
+{
+  "description": "D34. A `compensate` step's `status_code` must be from 400 to 599: a rolled-back job is a failure, so a 2xx is refused at load.",
+  "workflow": "conf_rollback_code_range",
+  "activities": {"Reserve": [{"return": {"held": true}}]},
+  "runs": [{"input": {}, "expect": {"load_fails": true}}]
+}
