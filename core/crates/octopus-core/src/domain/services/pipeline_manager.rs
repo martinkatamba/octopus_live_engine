@@ -560,7 +560,7 @@ impl PipelineManager {
                     let start_t = Instant::now();
                     let started_at_str = now_utc();
                     let (out_payload, act_err, attempts) =
-                        self.run_activity(&step, &step.activity, &state.data);
+                        self.run_activity(&step, bp, &step.activity, &state.data);
                     let duration = (start_t.elapsed().as_micros() as f64) / 1000.0;
 
                     let mut trace = StepExecutionTrace {
@@ -991,9 +991,10 @@ impl PipelineManager {
             let pm = self.clone_handle();
             let job_id = state.job_id.clone();
             let step_copy = step.clone();
+            let bp_copy = bp.clone();
             let act_name = step.activity.clone();
             crate::workers::spawn(move || {
-                let (out, err, _) = pm.run_activity(&step_copy, &act_name, &data_copy);
+                let (out, err, _) = pm.run_activity(&step_copy, &bp_copy, &act_name, &data_copy);
                 pm.on_async_done(&job_id, &step_copy.id, &act_name, out, err.as_deref());
             });
         }
@@ -1074,7 +1075,7 @@ impl PipelineManager {
             if step.activity.is_empty() {
                 continue;
             }
-            let (out, err, _) = self.run_activity(step, &step.activity, &item_payload);
+            let (out, err, _) = self.run_activity(step, bp, &step.activity, &item_payload);
             if let Some(err_str) = err {
                 // The message without a host's `[types:code]` prefix, as a step's trace has it.
                 let message = OctopusMiddlewareError::parse_from_error_str(&err_str)
@@ -1143,9 +1144,22 @@ impl PipelineManager {
         Ok(())
     }
 
-    fn retryable(err_str: &str) -> bool {
-        if let Some(mw_err) = OctopusMiddlewareError::parse_from_error_str(err_str) {
-            if mw_err.code >= 400 && mw_err.code < 500 {
+    /// Whether a failed attempt is tried again (D35): not when the error
+    /// carries a 4xx status of its own, nor when an `exceptions` entry that
+    /// names its type (the step's, then a middleware's; not a catch-all or
+    /// the global handler) gives it a 4xx `code`. Before D35 that entry's
+    /// code didn't count, so a declined card was charged `max_attempts`
+    /// times before it answered 402 (the tutorial's 8).
+    fn retryable(&self, step: &WorkflowStep, bp: &WorkflowBlueprint, err_str: &str) -> bool {
+        let mw_err = OctopusMiddlewareError::parse_from_error_str(err_str);
+        if let Some(e) = &mw_err {
+            if (400..500).contains(&e.code) {
+                return false;
+            }
+        }
+        if let Some(ec) = self.find_exception_config(Some(step), Some(bp), err_str, mw_err.as_ref())
+        {
+            if !is_catch_all(&ec.exception) && (400..500).contains(&ec.code) {
                 return false;
             }
         }
@@ -1155,6 +1169,7 @@ impl PipelineManager {
     fn run_activity(
         &self,
         step: &WorkflowStep,
+        bp: &WorkflowBlueprint,
         name: &str,
         input: &ValueMap,
     ) -> (ValueMap, Option<String>, usize) {
@@ -1181,7 +1196,7 @@ impl PipelineManager {
                     break;
                 }
                 Err(e) => {
-                    let is_retryable = Self::retryable(&e);
+                    let is_retryable = self.retryable(step, bp, &e);
                     last_err = Some(e);
                     if !is_retryable || attempt >= rp.max_attempts {
                         break;

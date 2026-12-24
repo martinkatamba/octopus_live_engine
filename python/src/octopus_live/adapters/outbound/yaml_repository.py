@@ -273,6 +273,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
                     configs.append(MiddlewareExceptionConfig(
                         exception=exc_name,
                         code=int(val.get("code") or val.get("status_code") or val.get("Code") or 400),
+                        code_given=bool(val.get("code") or val.get("status_code") or val.get("Code")),
                         message=val.get("message") or val.get("detail") or val.get("msg") or val.get("Message"),
                         activity=val.get("activity") or val.get("handler_activity") or val.get("handler") or val.get("Activity"),
                         is_async=is_async,
@@ -284,6 +285,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
                     configs.append(MiddlewareExceptionConfig(
                         exception=exc_name,
                         code=code_val,
+                        code_given=str(val).isdigit(),
                         message=msg_val
                     ))
         elif isinstance(raw_exc, list):
@@ -295,6 +297,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
                         configs.append(MiddlewareExceptionConfig(
                             exception=exc_name,
                             code=int(item.get("code") or item.get("status_code") or item.get("Code") or 400),
+                            code_given=bool(item.get("code") or item.get("status_code") or item.get("Code")),
                             message=item.get("message") or item.get("detail") or item.get("msg") or item.get("Message"),
                             activity=item.get("activity") or item.get("handler_activity") or item.get("handler") or item.get("Activity"),
                             is_async=is_async,
@@ -307,6 +310,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
                                 configs.append(MiddlewareExceptionConfig(
                                     exception=exc_name,
                                     code=int(val.get("code") or val.get("status_code") or val.get("Code") or 400),
+                                    code_given=bool(val.get("code") or val.get("status_code") or val.get("Code")),
                                     message=val.get("message") or val.get("detail") or val.get("msg") or val.get("Message"),
                                     activity=val.get("activity") or val.get("handler_activity") or val.get("handler") or val.get("Activity"),
                                     is_async=is_async,
@@ -318,6 +322,7 @@ class YamlBlueprintRepository(IBlueprintRepository):
                                 configs.append(MiddlewareExceptionConfig(
                                     exception=exc_name,
                                     code=code_val,
+                                    code_given=str(val).isdigit(),
                                     message=msg_val
                                 ))
                 elif isinstance(item, str):

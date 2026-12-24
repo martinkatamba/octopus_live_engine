@@ -74,6 +74,12 @@ def _clean(value: Any) -> Any:
     """`asdict` output without empty values, so the core applies its own
     defaults, and with `is_async` spelled `async` as in YAML."""
     if isinstance(value, dict):
+        if "code_given" in value:
+            # An exceptions entry: the core keeps an unset code as 0 (and
+            # answers 400), so a code the blueprint didn't give isn't sent.
+            value = dict(value)
+            if not value.pop("code_given"):
+                value.pop("code", None)
         out = {}
         for k, v in value.items():
             v = _clean(v)

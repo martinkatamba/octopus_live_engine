@@ -106,10 +106,18 @@ class ApiEndpointConfig:
 class MiddlewareExceptionConfig:
     exception: str
     code: int = 400
+    # Whether the blueprint gave `code` (400 is only the default): only a
+    # 4xx code given for a named error stops its retries (D35). The YAML
+    # loader says; an entry built in code counts any code but the default.
+    code_given: Optional[bool] = None
     message: Optional[str] = None
     activity: Optional[str] = None
     is_async: bool = False
     headers: Dict[str, str] = dc_field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.code_given is None:
+            self.code_given = self.code != 400
 
 
 @dataclass

@@ -1,0 +1,14 @@
+workflow_name: conf_mapped_4xx_not_retried
+version: "1.0.0"
+steps:
+  - id: step_charge
+    activity: Charge
+    retry_policy:
+      max_attempts: 3
+      initial_interval_ms: 1
+    exceptions:
+      - exception: CardDeclined
+        code: 402
+        message: "The card was declined"
+  - id: step_after
+    activity: After

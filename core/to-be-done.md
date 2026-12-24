@@ -2911,6 +2911,19 @@ through the Python SDK.
       tutorial's 11 and 12; see decisions.md). Implemented on its branch
       the same night with cases 059 and 060, so merging that PR decides
       it; it ships with the D33 release.
+- [ ] Decide D35, what isn't retried (proposed 2026-12-24, from the
+      tutorial's 8; see decisions.md). Implemented on its branch the same
+      night with case 063, so merging that PR decides it; it ships with
+      the D33 release.
+- [ ] Java's background steps (`async: true`) ignore `retry_policy` and
+      `timeout_seconds`: they go to the dispatcher, which calls the
+      activity once. The core, Go and Python retry them. Found
+      2026-12-24 while writing D35.
+- [ ] Cancel a timed-out call on the core (the tutorial's 9): the core
+      abandons it, so a Python coroutine, a Rust activity or a .NET one
+      runs to its end. Needs a cancel hook through the C ABI (the
+      activity callback gets a token it can check, or the host gets a
+      "cancel" call). Documented in the reference meanwhile.
 - [ ] Fix what the tutorial found (36 issues, 32 open). 1–31 were found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
       2026-12-21 against `main`, and checked again by the tutorial on
@@ -2975,6 +2988,18 @@ through the Python SDK.
               `ValueError` naming the four modes for anything else (it
               behaved as `local`). Tests: `python/tests/test_load_refusals.py`,
               `python/tests/test_tooling_access.py`.
+        - [x] 8, as D35 proposes (decided when its PR merges): an error
+              an `exceptions` entry naming its type maps to a 4xx `code`
+              isn't retried, in every engine (case 063). Python's own
+              engine now runs a loop step's items under the step's
+              `retry_policy` and `timeout_seconds`, as the others do.
+        - [x] 10 (Python): the timeline shows each step's `attempts`, as
+              every other host's did.
+        - [x] 5 and 9 (docs): the reference shows what a step's entry's
+              or the global handler's `activity` gets, and what a timeout
+              stops in each engine (cancelling on the core is an item of
+              its own above). Tests: `python/tests/test_d35_retries.py`,
+              `go/tests/d35_retries_test.go`, Java's `RetriesTimeoutsTest`.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's
