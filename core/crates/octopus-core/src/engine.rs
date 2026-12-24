@@ -2967,6 +2967,63 @@ steps:
     activity: After
 "#;
 
+    /// D37, the tutorial's 33: a signal whose data doesn't fit the wait's
+    /// `fields` answers 422 and leaves the job waiting, so the right one can
+    /// still be sent; a misspelled field is refused, not read as missing.
+    #[test]
+    fn a_signal_that_doesnt_fit_the_waits_fields_leaves_the_job_waiting() {
+        let yaml = PERSON.replace(
+            "    await_signal: manager_approval\n",
+            "    await_signal:\n      name: manager_approval\n      fields:\n        approved: boolean\n        note: string?\n        level: {type: string, required: false, enum: [low, high]}\n",
+        );
+        assert_ne!(yaml, PERSON);
+        let (engine, calls) = waiting_engine("k", &yaml);
+        let job_id = engine
+            .call_execute("expenses", RouteRequest::default())
+            .headers["X-Job-ID"]
+            .clone();
+        let send = |data: ValueMap| {
+            engine.call_signal("expenses", &job_id, "manager_approval", data, &key_caller())
+        };
+        for (data, says) in [
+            (vmap! { "aproved" => true }, "approved is missing"),
+            (vmap! { "approved" => "yes" }, "approved must be a boolean"),
+            (
+                vmap! { "approved" => true, "level" => "urgent" },
+                "level must be one of",
+            ),
+        ] {
+            let refused = send(data);
+            assert_eq!(refused.status, 422, "{}", refused.body.to_json_string());
+            assert_eq!(
+                body_of(&refused, "error").as_str(),
+                Some("SignalDataInvalid")
+            );
+            assert!(
+                body_of(&refused, "detail").as_str().unwrap().contains(says),
+                "{}",
+                refused.body.to_json_string()
+            );
+            assert_eq!(
+                body_of(&refused, "status").as_str(),
+                Some("AWAITING_SIGNAL")
+            );
+            assert_eq!(body_of(&refused, "job_id").as_str(), Some(job_id.as_str()));
+        }
+        assert!(send(vmap! { "aproved" => true })
+            .body
+            .to_json_string()
+            .contains("aproved is not a field of this signal"));
+        assert_eq!(*calls.lock().unwrap(), vec!["Before"]);
+        assert_eq!(
+            engine.get_execution_state(&job_id).unwrap().status,
+            ExecutionStatus::AwaitingSignal
+        );
+        let done = send(vmap! { "approved" => true, "level" => "high" });
+        assert_eq!(done.status, 200, "{}", done.body.to_json_string());
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+    }
+
     #[test]
     fn a_paused_request_answers_202_with_where_to_look() {
         let (engine, calls) = waiting_engine("k", PERSON);

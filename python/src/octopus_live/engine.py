@@ -574,7 +574,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         (D24); returns the job once it settles or waits again. The job gets
         `signal: {name, data, by, timed_out: false}`. `name` is the wait's
         own, or "" for whichever it is. Raises ValueError when the job isn't
-        waiting, or waits for another signal."""
+        waiting, waits for another signal, or its wait's `fields` refuse the
+        data ("SignalDataInvalid: ...", D37; the job keeps waiting)."""
         if not self.signal_waits:
             raise ValueError("waiting for signals (decision D24) needs the core: install octopus-core")
         return await self.pipeline_manager.signal(job_id, name, data, by)

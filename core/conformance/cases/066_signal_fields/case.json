@@ -1,0 +1,138 @@
+{
+  "description": "D37, the tutorial's 33. A person's wait with `fields` checks the signal's data before the wait is taken: a misspelled field, a missing one or a value of the wrong type answers 422 SignalDataInvalid with the job's ID and status AWAITING_SIGNAL, nothing runs, and the job keeps waiting, so a signal that fits still resumes it.",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "python",
+      "java"
+    ]
+  },
+  "workflow": "conf_signal_fields",
+  "api_key": "conf-key",
+  "activities": {
+    "RequestRefund": [
+      {
+        "return": {
+          "requested": true
+        }
+      }
+    ],
+    "PayRefund": [
+      {
+        "return": {
+          "refunded": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_signal_fields/execute",
+        "headers": {
+          "X-API-Key": "conf-key"
+        },
+        "body": {
+          "order": "A-1"
+        }
+      },
+      "expect": {
+        "http_status": 202,
+        "stored": {
+          "status": "AWAITING_SIGNAL"
+        },
+        "calls": {
+          "PayRefund": 0
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_fields/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "body": {
+              "aproved": true
+            },
+            "query": {
+              "signal": "decision"
+            }
+          },
+          "expect": {
+            "http_status": 422,
+            "calls": {
+              "PayRefund": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            },
+            "http_body": {
+              "error": "SignalDataInvalid",
+              "job_id": "{job_id}",
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_fields/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "body": {
+              "approved": "yes"
+            },
+            "query": {
+              "signal": "decision"
+            }
+          },
+          "expect": {
+            "http_status": 422,
+            "calls": {
+              "PayRefund": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            },
+            "http_body": {
+              "error": "SignalDataInvalid"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_signal_fields/signal/{job_id}",
+            "headers": {
+              "X-API-Key": "conf-key"
+            },
+            "body": {
+              "approved": true,
+              "note": "ok"
+            },
+            "query": {
+              "signal": "decision"
+            }
+          },
+          "expect": {
+            "http_status": 200,
+            "calls": {
+              "PayRefund": 1
+            },
+            "stored": {
+              "status": "COMPLETED"
+            },
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "COMPLETED"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

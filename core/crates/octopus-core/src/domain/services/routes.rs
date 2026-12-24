@@ -13,8 +13,8 @@ use crate::domain::models::{
 use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
 use crate::domain::services::pipeline_manager::{
-    correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_MISMATCH, JOB_ID_IN_USE, JOB_ID_REUSED,
-    JOB_IN_PROGRESS, JOB_ORIGIN,
+    correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_DATA, ERR_SIGNAL_MISMATCH, JOB_ID_IN_USE,
+    JOB_ID_REUSED, JOB_IN_PROGRESS, JOB_ORIGIN,
 };
 use crate::json::{Value, ValueMap};
 use crate::vmap;
@@ -908,6 +908,30 @@ pub fn signal_answer(
         }
         Err((_, e)) if e == ERR_NO_SUSPENSION => error_answer(404, "NoSuspension", &e),
         Err((_, e)) if e == ERR_SIGNAL_MISMATCH => error_answer(409, "SignalMismatch", &e),
+        Err((_, e)) if e.starts_with(ERR_SIGNAL_DATA) => {
+            // The job still waits (D37): the answer says so, with its ID.
+            let detail = e
+                .strip_prefix(ERR_SIGNAL_DATA)
+                .unwrap_or(&e)
+                .trim_start_matches(':')
+                .trim();
+            let mut answer = error_answer(
+                422,
+                ERR_SIGNAL_DATA,
+                &format!("The signal's data doesn't fit the wait: {}.", detail),
+            );
+            if let Value::Object(body) = &mut answer.body {
+                body.insert("job_id".to_string(), Value::String(job_id.to_string()));
+                body.insert(
+                    "status".to_string(),
+                    Value::String(ExecutionStatus::AwaitingSignal.as_str().to_string()),
+                );
+            }
+            answer
+                .headers
+                .insert("X-Job-ID".to_string(), job_id.to_string());
+            answer
+        }
         Err((state, e)) => {
             let (status, body) = failure_body(state.as_ref(), Some(&e), opts);
             RouteAnswer {

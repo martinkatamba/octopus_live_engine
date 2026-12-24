@@ -88,9 +88,28 @@ pub struct SignalWait {
     pub correlate: Option<SignalCorrelate>,
     /// (webhook) Required.
     pub verify: Option<SignalVerify>,
+    /// (human) The fields a signal's data must have (D37): checked before
+    /// the wait is taken, so a signal that doesn't fit answers 422 and the
+    /// job keeps waiting. Empty: any data.
+    pub fields: Vec<SignalField>,
 }
 
-const KEYS: [&str; 8] = [
+/// A field of a person's signal (D37).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignalField {
+    pub name: String,
+    /// string, number, integer, boolean, object, array or any.
+    pub kind: String,
+    pub required: bool,
+    /// The values it may take, each as JSON (`"approved"`, `3`); empty: any.
+    pub values: Vec<String>,
+}
+
+const FIELD_KINDS: [&str; 7] = [
+    "string", "number", "integer", "boolean", "object", "array", "any",
+];
+
+const KEYS: [&str; 9] = [
     "name",
     "source",
     "roles",
@@ -99,6 +118,7 @@ const KEYS: [&str; 8] = [
     "event_field",
     "correlate",
     "verify",
+    "fields",
 ];
 
 impl SignalWait {
@@ -183,6 +203,10 @@ impl SignalWait {
                 None | Some(Value::Null) => None,
                 Some(c) => Some(parse_verify(c)?),
             },
+            fields: match map.get("fields") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(f) => parse_fields(f)?,
+            },
             source,
         };
 
@@ -192,7 +216,7 @@ impl SignalWait {
                 .into_iter()
                 .filter(|k| present(k))
                 .collect(),
-            SignalSource::Webhook => ["roles", "allow_self"]
+            SignalSource::Webhook => ["roles", "allow_self", "fields"]
                 .into_iter()
                 .filter(|k| present(k))
                 .collect(),
@@ -216,6 +240,191 @@ impl SignalWait {
             return Err("a webhook wait needs verify (hmac_sha256 or api_key, with header and secret_env), so nobody else can end it".into());
         }
         Ok(wait)
+    }
+
+    /// Whether a signal's data fits the wait's `fields` (D37): each
+    /// required field is there, each field has its type (and one of its
+    /// values), and no other field is sent. `signal` (the name, when the
+    /// body carries it) is not data. The error lists every problem.
+    pub fn check_data(&self, data: &crate::json::ValueMap) -> Result<(), String> {
+        if self.fields.is_empty() {
+            return Ok(());
+        }
+        let mut problems = Vec::new();
+        for f in &self.fields {
+            match data.get(&f.name) {
+                None | Some(Value::Null) => {
+                    if f.required {
+                        problems.push(format!("{} is missing", f.name));
+                    }
+                }
+                Some(v) => {
+                    if !kind_fits(&f.kind, v) {
+                        problems.push(format!("{} must be {}", f.name, a_kind(&f.kind)));
+                    } else if !f.values.is_empty() && !f.values.iter().any(|x| same_value(x, v)) {
+                        problems.push(format!("{} must be one of {}", f.name, f.values.join(", ")));
+                    }
+                }
+            }
+        }
+        for k in data.keys() {
+            if k != "signal" && !self.fields.iter().any(|f| &f.name == k) {
+                problems.push(format!(
+                    "{} is not a field of this signal (fields: {})",
+                    k,
+                    self.fields
+                        .iter()
+                        .map(|f| f.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(problems.join("; "))
+        }
+    }
+}
+
+/// `fields: {approved: boolean, note: string?}`, or the long form
+/// `{approved: {type: boolean, required: true, enum: [...]}}`. A type ending
+/// in `?` is optional; every other field is required.
+fn parse_fields(v: &Value) -> Result<Vec<SignalField>, String> {
+    let Some(map) = v.as_object() else {
+        return Err(
+            "fields must be a map of field names to types (fields: {approved: boolean})".into(),
+        );
+    };
+    if map.is_empty() {
+        return Err("fields needs at least one field".into());
+    }
+    let kind_of = |name: &str, t: &str| -> Result<(String, bool), String> {
+        let (t, optional) = match t.trim().strip_suffix('?') {
+            Some(base) => (base.trim(), true),
+            None => (t.trim(), false),
+        };
+        let t = t.to_lowercase();
+        if FIELD_KINDS.contains(&t.as_str()) {
+            Ok((t, !optional))
+        } else {
+            Err(format!(
+                "fields.{}: unknown type {:?} (known: {})",
+                name,
+                t,
+                FIELD_KINDS.join(", ")
+            ))
+        }
+    };
+    let mut fields = Vec::new();
+    for (name, spec) in map.iter() {
+        let field = match spec {
+            Value::String(t) => {
+                let (kind, required) = kind_of(name, t)?;
+                SignalField {
+                    name: name.clone(),
+                    kind,
+                    required,
+                    values: Vec::new(),
+                }
+            }
+            Value::Object(m) => {
+                if let Some(k) = m
+                    .keys()
+                    .find(|k| !["type", "required", "enum"].contains(&k.as_str()))
+                {
+                    return Err(format!(
+                        "fields.{}: unknown key {:?} (known: type, required, enum)",
+                        name, k
+                    ));
+                }
+                let (kind, mut required) = match m.get("type") {
+                    Some(Value::String(t)) => kind_of(name, t)?,
+                    None | Some(Value::Null) => ("any".to_string(), true),
+                    Some(_) => return Err(format!("fields.{}: type must be a name", name)),
+                };
+                match m.get("required") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Bool(b)) => required = *b,
+                    Some(_) => {
+                        return Err(format!("fields.{}: required must be true or false", name))
+                    }
+                }
+                let values = match m.get("enum") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(Value::Array(items)) if !items.is_empty() => {
+                        let mut out = Vec::new();
+                        for i in items {
+                            if !kind_fits(&kind, i) {
+                                return Err(format!(
+                                    "fields.{}: enum value {} isn't {}",
+                                    name,
+                                    i.to_json_string(),
+                                    a_kind(&kind)
+                                ));
+                            }
+                            out.push(i.to_json_string());
+                        }
+                        out
+                    }
+                    Some(_) => {
+                        return Err(format!("fields.{}: enum must be a list of values", name))
+                    }
+                };
+                SignalField {
+                    name: name.clone(),
+                    kind,
+                    required,
+                    values,
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "fields.{}: give a type (boolean, string?, ...) or a map with type",
+                    name
+                ))
+            }
+        };
+        fields.push(field);
+    }
+    Ok(fields)
+}
+
+fn kind_fits(kind: &str, v: &Value) -> bool {
+    match kind {
+        "string" => matches!(v, Value::String(_)),
+        "number" => matches!(v, Value::Int(_) | Value::Float(_)),
+        "integer" => match v {
+            Value::Int(_) => true,
+            Value::Float(f) => f.fract() == 0.0,
+            _ => false,
+        },
+        "boolean" => matches!(v, Value::Bool(_)),
+        "object" => matches!(v, Value::Object(_)),
+        "array" => matches!(v, Value::Array(_)),
+        _ => true,
+    }
+}
+
+fn a_kind(kind: &str) -> String {
+    match kind {
+        "integer" | "object" | "array" | "any" => format!("an {}", kind),
+        _ => format!("a {}", kind),
+    }
+}
+
+/// An enum value (as JSON) and a sent value: numbers by value, the rest by
+/// their JSON.
+fn same_value(json: &str, v: &Value) -> bool {
+    let Ok(a) = Value::parse_json(json) else {
+        return false;
+    };
+    match (&a, v) {
+        (Value::Int(_) | Value::Float(_), Value::Int(_) | Value::Float(_)) => {
+            a.is_numeric_value() == v.is_numeric_value()
+        }
+        _ => json == v.to_json_string(),
     }
 }
 
@@ -328,6 +537,53 @@ pub enum WebhookOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fields_parse_short_and_long_forms_and_refuse_mistakes() {
+        let w = SignalWait::parse(
+            &parse(r#"{"name": "ok", "fields": {"approved": "boolean", "note": "string?", "n": {"type": "integer", "enum": [1, 2]}}}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        let by = |n: &str| w.fields.iter().find(|f| f.name == n).unwrap().clone();
+        assert!(by("approved").required);
+        assert!(!by("note").required);
+        assert_eq!(by("n").values, vec!["1", "2"]);
+        assert!(w
+            .check_data(&crate::json::parse_json_object(r#"{"approved": true, "n": 2.0}"#).unwrap())
+            .is_ok());
+        assert!(w
+            .check_data(&crate::json::parse_json_object(r#"{"approved": true, "n": 3}"#).unwrap())
+            .is_err());
+        assert!(w
+            .check_data(
+                &crate::json::parse_json_object(r#"{"approved": true, "n": 1, "signal": "ok"}"#)
+                    .unwrap()
+            )
+            .is_ok());
+        for (src, says) in [
+            (
+                r#"{"name": "a", "fields": {"x": "bool"}}"#,
+                "unknown type \"bool\"",
+            ),
+            (
+                r#"{"name": "a", "fields": {"x": {"type": "string", "max": 3}}}"#,
+                "unknown key \"max\"",
+            ),
+            (
+                r#"{"name": "a", "fields": {"x": {"type": "boolean", "enum": ["yes"]}}}"#,
+                "enum value \"yes\" isn't a boolean",
+            ),
+            (r#"{"name": "a", "fields": {}}"#, "at least one field"),
+            (
+                r#"{"name": "a", "source": "webhook", "verify": {"api_key": {"header": "X-K", "secret_env": "K"}}, "fields": {"x": "string"}}"#,
+                "fields is only for a person's wait",
+            ),
+        ] {
+            let err = SignalWait::parse(&parse(src).unwrap()).unwrap_err();
+            assert!(err.contains(says), "{src}: {err}");
+        }
+    }
     use crate::json::parse;
 
     fn wait(json: &str) -> Result<SignalWait, String> {

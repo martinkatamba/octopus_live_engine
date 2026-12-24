@@ -789,6 +789,18 @@ func RegisterLiveRoutesWithConfig(
 			case errors.Is(err, services.ErrSignalMismatch):
 				errorAnswer(c, http.StatusConflict, "SignalMismatch", err.Error())
 				return
+			case errors.Is(err, services.ErrSignalData):
+				// The job still waits (D37): the answer says so, with its ID.
+				detail := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(err.Error(), services.ErrSignalData.Error()), ":"))
+				c.Header("X-Job-ID", jobID)
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"error":       services.ErrSignalData.Error(),
+					"detail":      "The signal's data doesn't fit the wait: " + detail + ".",
+					"status_code": http.StatusUnprocessableEntity,
+					"job_id":      jobID,
+					"status":      string(models.StatusAwaitingSignal),
+				})
+				return
 			case err != nil || (resumed != nil && (resumed.Status == models.StatusFailed || resumed.Status == models.StatusRolledBack)):
 				fail(c, resumed, err)
 				return
