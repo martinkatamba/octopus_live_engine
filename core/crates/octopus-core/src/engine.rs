@@ -1822,7 +1822,7 @@ api:
     }
 
     #[test]
-    fn a_jump_back_and_a_jump_to_nowhere_are_drawn_as_the_engine_runs_them() {
+    fn a_jump_back_is_drawn_as_the_engine_runs_it() {
         let mut engine = Engine::new("");
         engine
             .register_blueprint_yaml(
@@ -1836,8 +1836,6 @@ steps:
     activity: B
   - id: again
     jump_to_step_index: 0
-  - id: typo
-    jump_to: no_such_step
   - id: c
     activity: C
 "#,
@@ -1846,14 +1844,57 @@ steps:
         let graph = engine.compile_diagram("loops", None, None, None).unwrap();
         // Back to the first step, and not on to the next one.
         assert!(graph_part(&graph, "edges", "edge_node__again_to_node__a").is_some());
-        assert!(graph_part(&graph, "edges", "edge_node__again_to_node__typo").is_none());
-        // A jump to a step that doesn't exist isn't one: the engine goes on
-        // with the next step, so the diagram does.
-        assert_eq!(
-            graph_flag(&graph, "node__typo", "type").as_str(),
-            Some("activity")
-        );
-        assert!(graph_part(&graph, "edges", "edge_node__typo_to_node__c").is_some());
+        assert!(graph_part(&graph, "edges", "edge_node__again_to_node__c").is_none());
+    }
+
+    #[test]
+    fn a_jump_to_nowhere_and_an_unknown_operator_are_refused_at_load() {
+        // The tutorial's 7: a misspelled jump_to used to load and be ignored.
+        let err = Engine::new("")
+            .register_blueprint_yaml(
+                r#"
+workflow_name: typo
+version: "1.0.0"
+steps:
+  - id: a
+    activity: A
+    jump_to: step_reciept
+  - id: step_receipt
+    activity: B
+"#,
+            )
+            .unwrap_err();
+        assert!(err.contains("jump_to names 'step_reciept'"), "{err}");
+        // A jump into a branch of the same flow is fine.
+        Engine::new("")
+            .register_blueprint_yaml(
+                r#"
+workflow_name: into_branch
+version: "1.0.0"
+steps:
+  - id: a
+    activity: A
+    jump_to: inner
+  - id: gate
+    condition: {field: x, operator: is_true}
+    then_steps:
+      - id: inner
+        activity: B
+"#,
+            )
+            .unwrap();
+        // The tutorial's 6 (D3): an unknown operator, in a condition or a
+        // conditions group, used to load and be false.
+        for cond in [
+            "condition: {field: total, operator: greater_then, value: 5}",
+            "conditions: {match: any, conditions: [{field: tier, operator: equals, value: vip}, {field: total, operator: greater_then, value: 5}]}",
+        ] {
+            let yaml = format!(
+                "workflow_name: op\nversion: \"1.0.0\"\nsteps:\n  - id: gate\n    {cond}\n    then_steps: [{{id: x, activity: X}}]\n"
+            );
+            let err = Engine::new("").register_blueprint_yaml(&yaml).unwrap_err();
+            assert!(err.contains("unknown operator \"greater_then\""), "{err}");
+        }
     }
 
     #[test]
@@ -2218,7 +2259,10 @@ api:
         );
         refused(
             "  - id: charge\n    activity: Work\n    status_code: 201\n",
-            &["\"charge\"", "only for a settle, terminate or compensate step"],
+            &[
+                "\"charge\"",
+                "only for a settle, terminate or compensate step",
+            ],
         );
         refused(
             "  - id: stop\n    terminate: true\n    condition:\n      field: total\n      operator: equals\n      value: 0\n",

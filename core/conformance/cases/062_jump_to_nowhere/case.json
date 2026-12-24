@@ -1,0 +1,6 @@
+{
+  "description": "The tutorial's 7. A `jump_to` that names no step of its flow is refused at load; it used to load and be ignored.",
+  "workflow": "conf_jump_to_nowhere",
+  "activities": {"Charge": [{"return": {"charged": true}}], "Receipt": [{"return": {"sent": true}}]},
+  "runs": [{"input": {}, "expect": {"load_fails": true}}]
+}

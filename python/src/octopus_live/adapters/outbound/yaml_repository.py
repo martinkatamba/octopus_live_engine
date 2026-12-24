@@ -62,8 +62,9 @@ class YamlBlueprintRepository(IBlueprintRepository):
         return list(self._blueprints.values())
 
     def save(self, blueprint: WorkflowBlueprint) -> None:
-        # Refused keys, and a rule that does not parse (D2), fail here: the
-        # blueprint is never registered.
+        # Refused keys, a rule that does not parse (D2), an unknown operator
+        # (D3) and a jump_to to nowhere fail here: the blueprint is never
+        # registered.
         blueprint.validate(signal_waits=self.signal_waits)
         validate_blueprint_conditions(blueprint)
         if self.engine_check is not None and blueprint.has_signal_waits():

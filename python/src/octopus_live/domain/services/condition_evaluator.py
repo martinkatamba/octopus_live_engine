@@ -107,29 +107,78 @@ class ConditionEvaluator:
         return get_nested(data, path)
 
 
+# The operators a condition may name (D3): what compare_at applies, long names
+# and their short forms alike, compared case-insensitively. The core's list,
+# so every engine refuses the same.
+KNOWN_OPERATORS = frozenset({
+    "equals", "eq", "==", "equal",
+    "not_equals", "ne", "!=", "neq", "not_equal",
+    "greater_than", "gt", ">",
+    "greater_than_or_equal", "greater_or_equal", "gte", ">=",
+    "less_than", "lt", "<",
+    "less_than_or_equal", "less_or_equal", "lte", "<=",
+    "in", "not_in", "contains", "starts_with", "ends_with",
+    "is_null", "is_none", "null", "none",
+    "is_not_null", "is_not_none", "not_null", "not_none", "exists",
+    "is_true", "true", "is_false", "false",
+    "regex_match", "regex", "matches_regex", "matches", "pattern", "=~",
+    "not_matches", "not_regex", "!~",
+    "is_business_day", "is_weekday",
+    "older_than_days", "days_older_than", "age_greater_than_days",
+})
+
+
+def is_known_operator(op: Any) -> bool:
+    """Whether a condition may name this operator (D3)."""
+    return isinstance(op, str) and op.strip().lower() in KNOWN_OPERATORS
+
+
 def validate_blueprint_conditions(bp: WorkflowBlueprint) -> None:
-    """Checks every ``rule:`` in a blueprint, including branches and declared
-    routes, so a rule that does not parse is refused when the blueprint loads.
-    Raises RuleSyntaxError."""
+    """Checks every condition in a blueprint, including branches and declared
+    routes, when it loads: a ``rule:`` that does not parse (D2, raises
+    RuleSyntaxError), an operator no engine knows, in a condition or a
+    ``conditions`` group (D3, the tutorial's 6), and a ``jump_to`` that names
+    no step of its flow (the tutorial's 7). Both raise ValueError; each used
+    to load and be false, or ignored, at run time."""
 
     def rules_of(cond: StepCondition) -> List[str]:
         out = [cond.rule] if cond.rule else []
         out += [r["rule"] for r in cond.rules if isinstance(r, dict) and r.get("rule")]
         return out
 
-    def walk(steps: List[WorkflowStep]) -> None:
+    def operators_of(cond: StepCondition) -> List[Any]:
+        out = [cond.operator] if cond.operator else []
+        out += [r["operator"] for r in cond.rules if isinstance(r, dict) and r.get("operator")]
+        return out
+
+    def ids(steps: List[WorkflowStep], out: set) -> set:
         for step in steps:
+            out.add(step.id)
+            if step.condition:
+                ids(step.condition.then_steps, out)
+                ids(step.condition.else_steps, out)
+        return out
+
+    def walk(steps: List[WorkflowStep], flow: set) -> None:
+        for step in steps:
+            where = f"blueprint '{bp.workflow_name}', step '{step.id}'"
             if step.condition:
                 for rule in rules_of(step.condition):
                     _, err = _parsed_rule(rule)
                     if err:
-                        raise RuleSyntaxError(f"blueprint '{bp.workflow_name}', step '{step.id}': invalid rule {rule!r}: {err}")
-                walk(step.condition.then_steps)
-                walk(step.condition.else_steps)
+                        raise RuleSyntaxError(f"{where}: invalid rule {rule!r}: {err}")
+                for op in operators_of(step.condition):
+                    if not is_known_operator(op):
+                        raise ValueError(f"{where}: unknown operator {op!r} (D3); see the operators in the blueprint reference")
+            if step.jump_to and step.jump_to not in flow:
+                raise ValueError(f"{where}: jump_to names '{step.jump_to}', which is no step of this flow")
+            if step.condition:
+                walk(step.condition.then_steps, flow)
+                walk(step.condition.else_steps, flow)
 
-    walk(bp.steps)
+    walk(bp.steps, ids(bp.steps, set()))
     for ep in bp.api:
-        walk(ep.steps)
+        walk(ep.steps, ids(ep.steps, set()))
 
 
 def _compare_leaf(path: str, op: str, expected: Any, data: Dict[str, Any], details: List[Dict[str, Any]]) -> bool:

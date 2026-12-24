@@ -533,7 +533,7 @@ The visualizer, the job history, each job's status, timeline, live stream and di
 
 ```python
 engine = OctopusLiveEngine(
-    tooling="api_key",                 # "local" (default), "api_key", "open" or "disabled" (404)
+    tooling="api_key",                 # "local" (default), "api_key", "open" or "disabled" (404); anything else raises ValueError
     tooling_authorizer=None,           # or a function(request) -> bool (may be async); it decides instead
     trusted_proxies=["10.0.0.0/8"],    # proxies whose X-Forwarded-For names the client
 )
