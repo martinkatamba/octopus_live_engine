@@ -7,20 +7,11 @@ from ..models.models import SETTLE_ACTIVITY, ExecutionState, ExecutionStatus, St
 
 
 def error_status_code(error: Optional[str]) -> int:
-    """The code for a failure with no code of its own, from its message."""
-    if not error:
-        return 500
-    err = str(error).lower()
-    if any(k in err for k in ("authentication failed", "unauthorized", "invalid credential", "credentials", "unauthenticated", "invalid token")):
-        return 401
-    if any(k in err for k in ("forbidden", "access denied", "not authorized", "access_denied", "lacks role", "lacks permission")):
-        return 403
-    if any(k in err for k in ("not found", "does not exist", "job not found")):
-        return 404
-    if any(k in err for k in ("rate limit", "too many requests")):
-        return 429
-    if any(k in err for k in ("invalid", "validation", "bad request", "missing", "malformed", "required")):
-        return 400
+    """The code for a failure with no code of its own: always 500, as the
+    reference's *Error mapping* says. Up to 9.0.0 it was guessed from words
+    in the message ("invalid" was 400, "credentials" 401, ...), so a bug
+    whose message said "invalid" told the client it was the client's fault
+    (the tutorial's issue 21). `error` is kept for the callers' sake."""
     return 500
 
 
@@ -39,7 +30,7 @@ def is_job_id_refusal(state: ExecutionState) -> bool:
 
 
 def failure_code(state: ExecutionState) -> int:
-    """A failed job's answer: its error code, else one from its message."""
+    """A failed job's answer: its error's code, else 500."""
     return state.error_code if state.error_code is not None else error_status_code(state.error)
 
 

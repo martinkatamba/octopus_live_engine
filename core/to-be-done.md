@@ -2926,6 +2926,16 @@ through the Python SDK.
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
+      - **Prepared on `main` (2026-12-24, for the D33 release):**
+        - [x] 14 and 27 (D33 above).
+        - [x] 21, 22 and 25 (Python): an unmapped error answers 500
+              whatever its message says (`error_status_code` no longer
+              guesses, and the router answers with the code the job
+              recorded); an answer that doesn't fit `output_model` fails
+              the job (`FAILED`, 500, `error_type: OutputModelError`) and
+              answers a plain 500 with that job's ID, never the data or
+              the validation errors, with or without middlewares. Tests:
+              `python/tests/test_unmapped_failures.py` (both engines).
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's

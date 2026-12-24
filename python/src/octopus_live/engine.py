@@ -610,6 +610,24 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             self._waiting_blueprint(workflow_name), name, job_id, headers, body
         )
 
+    async def fail_answer(self, job_id: str, error_type: str, message: str, status_code: int = 500) -> Optional[ExecutionState]:
+        """Records that a job which ran to the end was answered with a failure
+        after all (the router found its answer didn't fit the route's
+        `output_model`): the job reads FAILED with `status_code`, as the
+        client saw it, not COMPLETED, 200 (the tutorial's issue 22)."""
+        state = await self.get_execution_state(job_id)
+        if state is None:
+            return None
+        state.status = ExecutionStatus.FAILED
+        state.status_code = status_code
+        state.error_code = status_code
+        state.error_type = error_type
+        state.error = message
+        for store in (self.durable_store, self.state_store):
+            if store is not None:
+                await store.save_state(state)
+        return state
+
     async def get_execution_state(self, job_id: str) -> Optional[ExecutionState]:
         if self.durable_store:
             st = await self.durable_store.get_state(job_id)
