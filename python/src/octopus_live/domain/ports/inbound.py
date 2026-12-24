@@ -34,6 +34,13 @@ class ILiveWorkflowUseCase(ABC):
         """Stream step execution events as Server-Sent Events."""
         pass
 
+    async def fail_answer(self, job_id: str, error_type: str, message: str, status_code: int = 500) -> Optional[ExecutionState]:
+        """Record that a job which ran to the end was answered with a failure
+        after all (its answer didn't fit the route's `output_model`). Not
+        abstract, so a use case written before it still loads; this one
+        records nothing."""
+        return None
+
 
 
 class IVisualizerUseCase(ABC):

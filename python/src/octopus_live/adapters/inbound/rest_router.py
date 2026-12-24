@@ -50,6 +50,39 @@ def create_live_router(
             job_id = body.get("job_id")
         return str(job_id) if job_id else new_job_id()
 
+    async def checked_output(state, out_payload, out_model_cls, model_name, headers, duration_ms):
+        """A declared route's answer, checked against its `output_model`. An
+        answer that doesn't fit fails the job that ran (it's recorded FAILED,
+        500, not COMPLETED, 200: the tutorial's issue 22), and the client gets
+        a plain 500 with that job's ID. Never the data that failed, nor the
+        validation errors, which quote it (issue 25)."""
+        if not out_model_cls:
+            return out_payload
+        try:
+            if hasattr(out_model_cls, "model_validate"):
+                return out_model_cls.model_validate(out_payload)
+            if hasattr(out_model_cls, "parse_obj"):
+                return out_model_cls.parse_obj(out_payload)
+            return out_model_cls(**out_payload)
+        except Exception as err:
+            # Where and why, never the values.
+            errors = err.errors(include_input=False, include_url=False) if hasattr(err, "errors") else None
+            where = "; ".join(
+                f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}" for e in (errors or [])
+            ) or type(err).__name__
+            logger.warning("Job %s: the answer doesn't fit output_model %s (%s)", state.job_id, model_name, where)
+            message = f"The answer doesn't fit the route's output_model ({model_name})"
+            await workflow_use_case.fail_answer(state.job_id, "OutputModelError", message, 500)
+            raise HTTPException(
+                status_code=500,
+                detail="Internal Server Error",
+                headers={
+                    "X-Job-ID": state.job_id,
+                    "X-Execution-Status": ExecutionStatus.FAILED.value,
+                    "X-Execution-Duration-Ms": str(duration_ms),
+                },
+            )
+
     def job_id_refused(state: ExecutionState) -> Optional[JSONResponse]:
         """A repeated job ID refused (decision D32): 409 or 422, nothing of
         the job and no execution status."""
@@ -619,7 +652,8 @@ def create_live_router(
                             return answer
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            err_code = failure_code(state)
+                            # The code the job recorded (D29), as on success.
+                            err_code = state.status_code or failure_code(state)
                             raise HTTPException(
                                 status_code=err_code,
                                 detail=state.error or "Workflow execution failed",
@@ -657,18 +691,9 @@ def create_live_router(
                         # A declared route responds with the real output; the state itself is
                         # masked (decision D5).
                         out_payload = state.route_output if state.route_output is not None else public_data(state.data)
-                        if out_model_cls:
-                            try:
-                                if hasattr(out_model_cls, "model_validate"):
-                                    return out_model_cls.model_validate(out_payload)
-                                elif hasattr(out_model_cls, "parse_obj"):
-                                    return out_model_cls.parse_obj(out_payload)
-                                elif callable(out_model_cls):
-                                    return out_model_cls(**out_payload)
-                            except Exception as err:
-                                logger.warning("Failed to validate output_model %s: %s", endpoint_cfg.output_model, err)
-
-                        return out_payload
+                        return await checked_output(
+                            state, out_payload, out_model_cls, endpoint_cfg.output_model, response.headers, duration_ms
+                        )
 
                     router.add_api_route(
                         path=ep_route,
@@ -735,7 +760,8 @@ def create_live_router(
                             return answer
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            err_code = failure_code(state)
+                            # The code the job recorded (D29), as on success.
+                            err_code = state.status_code or failure_code(state)
                             raise HTTPException(
                                 status_code=err_code,
                                 detail=state.error or "Workflow execution failed",
@@ -773,18 +799,9 @@ def create_live_router(
                         # A declared route responds with the real output; the state itself is
                         # masked (decision D5).
                         out_payload = state.route_output if state.route_output is not None else public_data(state.data)
-                        if out_model_cls:
-                            try:
-                                if hasattr(out_model_cls, "model_validate"):
-                                    return out_model_cls.model_validate(out_payload)
-                                elif hasattr(out_model_cls, "parse_obj"):
-                                    return out_model_cls.parse_obj(out_payload)
-                                elif callable(out_model_cls):
-                                    return out_model_cls(**out_payload)
-                            except Exception as err:
-                                logger.warning("Failed to validate output_model %s: %s", endpoint_cfg.output_model, err)
-
-                        return out_payload
+                        return await checked_output(
+                            state, out_payload, out_model_cls, endpoint_cfg.output_model, response.headers, duration_ms
+                        )
 
                     router.add_api_route(
                         path=ep_route,
