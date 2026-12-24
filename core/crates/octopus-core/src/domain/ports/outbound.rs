@@ -52,6 +52,24 @@ pub trait IStateStore: Send + Sync {
         true
     }
     fn subscribe_events(&self, job_id: &str) -> Result<EventSubscription, String>;
+    /// Where the store keeps paused jobs' waits (D38), when it can; a store
+    /// in memory can't, since a restart loses its jobs too.
+    fn waits(&self) -> Option<&dyn IWaitStore> {
+        None
+    }
+}
+
+/// Paused jobs' waits, kept with the jobs (D38) so a restart, or another
+/// engine on the same store, can take them. A wait is the JSON
+/// `Suspension::to_kept` gives.
+pub trait IWaitStore: Send + Sync {
+    /// Keeps the wait, replacing one kept for the job before.
+    fn save_wait(&self, job_id: &str, workflow_name: &str, body: &str) -> Result<(), String>;
+    /// Takes the job's wait: `Some` for one caller only, however many
+    /// engines ask at once; `None` when there is none, or another took it.
+    fn take_wait(&self, job_id: &str) -> Result<Option<String>, String>;
+    /// Every wait no one has taken.
+    fn list_waits(&self) -> Result<Vec<String>, String>;
 }
 
 pub type AsyncCompletion = Arc<dyn Fn(&str, &str, &str, ValueMap, Option<&str>) + Send + Sync>;

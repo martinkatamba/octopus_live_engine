@@ -47,6 +47,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D35 | **Decided 2026-12-24** (proposed the same day; #191 merged). A failed attempt isn't retried when an `exceptions` entry that names the error's type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx `code`, as an error carrying its own 4xx status already isn't. A declined card mapped to 402 is charged once, not `max_attempts` times. See [D35 in detail](#d35-what-isnt-retried). | 063 | all |
 | D36 | **Proposed 2026-12-24**, implemented on a branch the same day; decided when its PR merges. A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
 | D37 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A person's wait can declare `fields`, the data its signal must hold (types, required or optional, allowed values). The data is checked after the caller and the open wait, and before the wait is taken: data that doesn't fit, or a field not listed, answers `422 SignalDataInvalid` and the job keeps waiting. A webhook wait has no `fields`. See [D37 in detail](#d37-what-a-signal-must-hold). | 066 | core, Go |
+| D38 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A paused job's wait is kept in the job store with the job (a table `octopus_waits`; Redis: a hash), on every persistent store of the core's and Go's. An engine reads the waits back when its store is set and starts their timers, so a restart no longer strands a paused job; a wait is taken once, however many engines share the store. A host's own store keeps no waits unless it implements `IWaitStore`. See [D38 in detail](#d38-waits-kept-with-the-jobs). | — (engine tests) | core, Go |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -92,6 +93,61 @@ with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 `go/v1.9.0`.
 D36 is proposed (2026-12-24) and in every engine on its branch (case 065).
 D37 is proposed (2026-12-25) and in the core and Go on its branch (case 066); Java and Python's own engine have no signal waits.
+D38 is proposed (2026-12-25) and in the core and Go on its branch, with engine tests (a conformance case would need a runner that restarts).
+
+## D38: waits kept with the jobs
+
+**Proposed 2026-12-25**, from the tutorial's issue 32 (reproduced on
+Python 10.0.0 with `sqlite_path`). Implemented on its branch the same day;
+merging that PR decides it.
+
+**Why.** Waits were held in the engine's memory. On a persistent store a
+restart kept the paused job (`GET result/<job_id>` answered `202` with
+the old `expires_at`) but lost its wait: `POST signal/<job_id>` answered
+`404 NoSuspension`, the timeout never fired, and a webhook for it was kept
+as an early signal no wait would take. Nothing could close the job.
+
+**Rule.**
+
+1. When a job pauses, its wait is kept in the job store with it, when the
+   store can keep waits: the core's SQLite, Postgres, MySQL, SQL Server,
+   DuckDB and Redis stores, and Go's relational and Redis stores. A table
+   `octopus_waits (job_id, workflow_name, body, taken)` holds it; Redis
+   holds it in the hash `<prefix>:waits`. The body is the wait as JSON,
+   with the steps still to run as the maps they were read from, so a
+   blueprint changed since doesn't change a job already paused.
+2. An engine reads the kept waits back whenever its store is set (a
+   `persistence:` block, `set_state_store`, Python's `sqlite_path`), and
+   starts their timers. A timeout that passed while no engine ran fires a
+   few seconds (3) after the engine starts, and not before the wait's
+   blueprint is loaded, so the host has registered its activities.
+3. A wait is taken once. The SQL stores claim it with a token
+   (`UPDATE ... SET taken = <token> WHERE taken IS NULL`), Redis with
+   `HDEL`; of several engines on the store, the one whose claim held
+   resumes the job, and the others answer `404 NoSuspension`. A signal
+   can go to any engine on the store, not only the one that paused the
+   job, on the job's own URL.
+4. A wait that was taken but not used (the wrong name, data that doesn't
+   fit its `fields`, D37) is kept again.
+5. A store that fails to keep a wait leaves it in memory, as before, and
+   says so on stderr; a store that is down when a wait is taken falls back
+   to the copy in memory.
+
+**Not kept.** In-memory stores (a restart loses the jobs too); a host's
+own store set in code (a Python store object, a .NET `IStateStore`),
+unless it implements `IWaitStore` (Rust, Go); early signals, which only a
+job that was running when the engine stopped can be owed, and that job
+doesn't resume either. The shared webhook URL (`correlate`) finds the
+waits an engine holds: those it paused and those it read back at start.
+
+**Who fires a timeout.** Every engine on the store restores every wait
+and starts its timer; whichever fires first claims the wait, so it times
+out once. An engine that stops early leaves its waits to the others or to
+the next one that starts.
+
+**Versions.** Behaviour changes on a persistent store (a paused job now
+resumes after a restart, and a timeout that passed fires), so it ships
+with the majors D36 already needs; Go in a minor.
 
 ## D37: what a signal must hold
 

@@ -681,16 +681,40 @@ Auth middlewares run on the webhook routes like any other: exclude them
 (`excludes: ["/api/v1/orders/webhook/*"]`) for a provider that can't send your
 token. Webhooks prove themselves with `verify`.
 
-A restart loses every open wait and every kept early signal, **on every
-store**. Waits are held in the engine's memory; a persistent store (SQLite,
-Postgres, Redis) keeps the paused job, so `GET result/<job_id>` still
-answers `202` with the old `expires_at`, but nothing can resume it: `POST
-signal/<job_id>` answers `404 NoSuspension`, the wait's timeout never
-fires, and a webhook for it is kept as an early signal that is never
-taken. Keep what a person or provider must decide in your own tables too,
-and give staff a way to close a request whose job is gone. Rust and Go can
-plug in their own wait store (`set_suspension_store`,
-`SetSuspensionStore`).
+**Waits outlive a restart on a persistent store** (decision D38). With
+SQLite, Postgres, MySQL, SQL Server, DuckDB or Redis (the core's stores, or
+Go's), a job's wait is kept in the store with the job, in a table
+`octopus_waits` (Redis: the hash `<prefix>:waits`). An engine that starts
+on the store reads the waits back as soon as its store is set:
+
+- `POST signal/<job_id>` and a webhook on the job's own URL resume the job,
+  on whichever engine on the store takes the signal;
+- a wait's timeout fires on time; one that passed while no engine ran
+  fires a few seconds after the engine starts, once its blueprint is
+  loaded;
+- a wait is taken once, however many engines share the store: the others
+  answer `404 NoSuspension`.
+
+What isn't kept:
+
+- **In-memory stores.** A restart loses the jobs too.
+- **A store of your own** set in code (a Python store object, a .NET
+  `IStateStore`) keeps the jobs but not their waits. Rust can implement the
+  core's `IWaitStore` and answer it from `IStateStore::waits`; Go's
+  `IWaitStore` works the same way. Rust and Go can also plug in a wait store
+  of their own (`set_suspension_store`, `SetSuspensionStore`).
+- **Early signals.** A webhook kept for a job that hasn't reached its wait
+  is held in memory. Only a job that was running when the engine stopped
+  can be owed one, and that job doesn't resume either.
+- **The shared webhook URL** (`correlate`) finds the waits this engine
+  holds: those it paused and those it read back at start. A wait another
+  running engine paused since is found on the job's own URL.
+
+*History:* up to core 0.11.0 (Python 10.0.0, .NET 9.0.0, Rust 8.0.0) and
+`go/v1.9.0`, waits were held in memory only. On a persistent store a
+paused job still answered `202` after a restart, but `POST
+signal/<job_id>` answered `404 NoSuspension`, its timeout never fired,
+and a webhook for it was kept as an early signal that was never taken.
 
 Where it works: the core from 0.9.0, Rust from 6.0.0, .NET from 7.0.0 and
 Python from 8.0.0 (all three on core 0.9.0), and Go from `go/v1.7.0`. Go up to

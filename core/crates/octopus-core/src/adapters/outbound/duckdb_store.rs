@@ -14,7 +14,7 @@ use duckdb::{params, Connection};
 
 use crate::adapters::outbound::in_memory_store::InMemoryStateStore;
 use crate::domain::models::{ExecutionState, ExecutionStatus, LiveEvent, StepExecutionTrace};
-use crate::domain::ports::IStateStore;
+use crate::domain::ports::{IStateStore, IWaitStore};
 use crate::json::{self, Value, ValueMap};
 
 const SCHEMA: &str = "
@@ -52,6 +52,11 @@ CREATE TABLE IF NOT EXISTS execution_state_details (
     error_code INTEGER,
     error_type VARCHAR,
     status_code INTEGER
+);
+CREATE TABLE IF NOT EXISTS octopus_waits (
+    job_id VARCHAR PRIMARY KEY,
+    workflow_name VARCHAR,
+    body VARCHAR
 );";
 
 /// Columns added to `execution_state_details` after its first schema; a
@@ -379,6 +384,60 @@ impl IStateStore for DuckDbStateStore {
         job_id: &str,
     ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.cache.subscribe_events(job_id)
+    }
+
+    fn waits(&self) -> Option<&dyn IWaitStore> {
+        Some(self)
+    }
+}
+
+/// Paused jobs' waits (D38). DuckDB holds its file for one process, and
+/// the connection's lock makes a take atomic.
+impl IWaitStore for DuckDbStateStore {
+    fn save_wait(&self, job_id: &str, workflow_name: &str, body: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM octopus_waits WHERE job_id = ?",
+            params![job_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO octopus_waits VALUES (?, ?, ?)",
+            params![job_id, workflow_name, body],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    fn take_wait(&self, job_id: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().unwrap();
+        let body: Option<String> = conn
+            .query_row(
+                "SELECT body FROM octopus_waits WHERE job_id = ?",
+                params![job_id],
+                |r| r.get(0),
+            )
+            .ok();
+        if body.is_some() {
+            conn.execute(
+                "DELETE FROM octopus_waits WHERE job_id = ?",
+                params![job_id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(body)
+    }
+
+    fn list_waits(&self) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT body FROM octopus_waits")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
     }
 }
 

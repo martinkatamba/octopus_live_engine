@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::adapters::outbound::in_memory_store::InMemoryStateStore;
 use crate::adapters::outbound::sql_backend::{SqlBackend, SqlRow, SqlStatement, SqlValue};
 use crate::domain::models::{ExecutionState, ExecutionStatus, LiveEvent, StepExecutionTrace};
-use crate::domain::ports::IStateStore;
+use crate::domain::ports::{IStateStore, IWaitStore};
 use crate::json::{self, Value, ValueMap};
 
 /// Columns of `execution_states`, in the order every dialect selects them.
@@ -46,6 +46,17 @@ pub trait SqlDialect: Send + Sync {
     /// SQL types for the columns added after the first schema, by kind:
     /// `text`, `real` or `int`.
     fn column_type(&self, kind: &str) -> &str;
+    /// The table paused jobs' waits are kept in (D38): `taken` holds the
+    /// token of the engine that claimed a wait, so only one resumes it.
+    fn ddl_waits(&self) -> String {
+        "CREATE TABLE IF NOT EXISTS octopus_waits (
+            job_id VARCHAR(255) PRIMARY KEY,
+            workflow_name VARCHAR(255) NOT NULL,
+            body TEXT NOT NULL,
+            taken VARCHAR(64)
+        )"
+        .to_string()
+    }
 
     /// Adds a column to an existing table.
     fn add_column_sql(&self, table: &str, column: &str, ty: &str) -> String {
@@ -168,6 +179,15 @@ impl SqlDialect for PostgresDialect {
 
 pub struct MySqlDialect;
 impl SqlDialect for MySqlDialect {
+    fn ddl_waits(&self) -> String {
+        "CREATE TABLE IF NOT EXISTS octopus_waits (
+            job_id VARCHAR(255) PRIMARY KEY,
+            workflow_name VARCHAR(255) NOT NULL,
+            body LONGTEXT NOT NULL,
+            taken VARCHAR(64)
+        )"
+        .to_string()
+    }
     fn column_type(&self, kind: &str) -> &str {
         match kind {
             "real" => "DOUBLE",
@@ -278,6 +298,18 @@ impl SqlDialect for MySqlDialect {
 
 pub struct SqlServerDialect;
 impl SqlDialect for SqlServerDialect {
+    fn ddl_waits(&self) -> String {
+        "IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='octopus_waits' and xtype='U')
+        BEGIN
+            CREATE TABLE octopus_waits (
+                job_id NVARCHAR(255) PRIMARY KEY,
+                workflow_name NVARCHAR(255) NOT NULL,
+                body NVARCHAR(MAX) NOT NULL,
+                taken NVARCHAR(64)
+            )
+        END"
+        .to_string()
+    }
     fn column_type(&self, kind: &str) -> &str {
         match kind {
             "real" => "FLOAT",
@@ -550,6 +582,9 @@ impl RelationalStateStore {
         backend
             .exec_batch(dialect.ddl_step_traces())
             .map_err(|e| format!("creating step_traces: {}", e))?;
+        backend
+            .exec_batch(&dialect.ddl_waits())
+            .map_err(|e| format!("creating octopus_waits: {}", e))?;
         for (table, column, kind) in ADDED_COLUMNS {
             // A probe that fails names a column the table lacks.
             let probe = format!("SELECT {} FROM {} WHERE 1 = 0", column, table);
@@ -852,12 +887,113 @@ impl IStateStore for RelationalStateStore {
     ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.cache.subscribe_events(job_id)
     }
+
+    fn waits(&self) -> Option<&dyn IWaitStore> {
+        self.backend.as_ref().map(|_| self as &dyn IWaitStore)
+    }
+}
+
+impl RelationalStateStore {
+    fn wait_backend(&self) -> Result<&Arc<dyn SqlBackend>, String> {
+        self.backend
+            .as_ref()
+            .ok_or_else(|| "no database to keep waits in".to_string())
+    }
+}
+
+impl IWaitStore for RelationalStateStore {
+    fn save_wait(&self, job_id: &str, workflow_name: &str, body: &str) -> Result<(), String> {
+        let d = &self.dialect;
+        let id = SqlValue::text(job_id);
+        let stmts = vec![
+            (
+                format!(
+                    "DELETE FROM octopus_waits WHERE job_id = {}",
+                    d.placeholder(1)
+                ),
+                vec![id.clone()],
+            ),
+            (
+                format!(
+                    "INSERT INTO octopus_waits (job_id, workflow_name, body) VALUES ({}, {}, {})",
+                    d.placeholder(1),
+                    d.placeholder(2),
+                    d.placeholder(3)
+                ),
+                vec![id, SqlValue::text(workflow_name), SqlValue::text(body)],
+            ),
+        ];
+        self.wait_backend()?.transaction(&stmts)
+    }
+
+    fn take_wait(&self, job_id: &str) -> Result<Option<String>, String> {
+        let backend = self.wait_backend()?;
+        let d = &self.dialect;
+        // Claim it with a token of our own, then see whose token it holds:
+        // of several engines taking it at once, one sees its own.
+        let token = crate::crypto::new_job_id();
+        backend.transaction(&[(
+            format!(
+                "UPDATE octopus_waits SET taken = {} WHERE job_id = {} AND taken IS NULL",
+                d.placeholder(1),
+                d.placeholder(2)
+            ),
+            vec![SqlValue::text(&token), SqlValue::text(job_id)],
+        )])?;
+        let rows = backend.query(
+            &format!(
+                "SELECT body, taken FROM octopus_waits WHERE job_id = {}",
+                d.placeholder(1)
+            ),
+            &[SqlValue::text(job_id)],
+        )?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        if row.get(1).and_then(|v| v.as_opt_string()).as_deref() != Some(token.as_str()) {
+            return Ok(None);
+        }
+        let body = row.first().map(|v| v.as_string()).unwrap_or_default();
+        backend.transaction(&[(
+            format!(
+                "DELETE FROM octopus_waits WHERE job_id = {} AND taken = {}",
+                d.placeholder(1),
+                d.placeholder(2)
+            ),
+            vec![SqlValue::text(job_id), SqlValue::text(&token)],
+        )])?;
+        Ok(Some(body))
+    }
+
+    fn list_waits(&self) -> Result<Vec<String>, String> {
+        let rows = self
+            .wait_backend()?
+            .query("SELECT body FROM octopus_waits WHERE taken IS NULL", &[])?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| r.first().map(|v| v.as_string()))
+            .collect())
+    }
 }
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
     use crate::adapters::outbound::sql_backend;
+
+    #[test]
+    fn a_sqlite_store_keeps_waits() {
+        let dir = std::env::temp_dir().join(format!("octopus-waits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("waits.sqlite");
+        let _ = std::fs::remove_file(&path);
+        let backend = sql_backend::connect("sqlite", &path.to_string_lossy(), 4).unwrap();
+        let store = RelationalStateStore::with_backend(Box::new(SqliteDialect), backend).unwrap();
+        assert!(store.waits().is_some());
+        crate::adapters::outbound::check_wait_store(store);
+        // Without a database, a store keeps no waits.
+        assert!(RelationalStateStore::new(None).waits().is_none());
+    }
 
     #[test]
     fn a_database_from_before_the_newer_columns_gets_them() {

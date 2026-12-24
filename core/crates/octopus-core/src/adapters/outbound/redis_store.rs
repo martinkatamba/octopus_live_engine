@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::adapters::outbound::in_memory_store::InMemoryStateStore;
 use crate::domain::models::{ExecutionState, ExecutionStatus, LiveEvent};
-use crate::domain::ports::IStateStore;
+use crate::domain::ports::{IStateStore, IWaitStore};
 
 /// Redis-backed state store using the Go engine's key layout
 /// (`{prefix}:state:{job}`, `{prefix}:traces:{job}`, `{prefix}:events:{job}`)
@@ -237,6 +237,35 @@ mod backend {
             self.conn.as_ref().expect("connected store")
         }
 
+        /// The hash paused jobs' waits are kept in (D38), by job ID. No
+        /// TTL: a wait lasts until it is taken.
+        fn waits_key(&self) -> String {
+            format!("{}:waits", self.prefix)
+        }
+
+        pub(super) fn redis_save_wait(&self, job_id: &str, body: &str) -> Result<(), String> {
+            let key = self.waits_key();
+            self.conn()
+                .with(|c| c.hset::<_, _, _, ()>(&key, job_id, body))
+        }
+
+        /// HGET, then HDEL: of several engines taking it at once, the one
+        /// whose HDEL removed it has it.
+        pub(super) fn redis_take_wait(&self, job_id: &str) -> Result<Option<String>, String> {
+            let key = self.waits_key();
+            let body: Option<String> = self.conn().with(|c| c.hget(&key, job_id))?;
+            let Some(body) = body else {
+                return Ok(None);
+            };
+            let removed: i64 = self.conn().with(|c| c.hdel(&key, job_id))?;
+            Ok((removed == 1).then_some(body))
+        }
+
+        pub(super) fn redis_list_waits(&self) -> Result<Vec<String>, String> {
+            let key = self.waits_key();
+            self.conn().with(|c| c.hvals(&key))
+        }
+
         pub(super) fn redis_save(&self, state: &ExecutionState) -> Result<(), String> {
             let ttl = self.compute_ttl(&state.status).as_secs().max(1);
             let state_json = state.to_value().to_json_string();
@@ -400,5 +429,59 @@ impl IStateStore for RedisStateStore {
         job_id: &str,
     ) -> Result<crate::domain::ports::EventSubscription, String> {
         self.fallback.subscribe_events(job_id)
+    }
+
+    fn waits(&self) -> Option<&dyn IWaitStore> {
+        #[cfg(feature = "redis")]
+        if self.conn.is_some() {
+            return Some(self as &dyn IWaitStore);
+        }
+        None
+    }
+}
+
+impl IWaitStore for RedisStateStore {
+    #[allow(unused_variables)]
+    fn save_wait(&self, job_id: &str, _workflow_name: &str, body: &str) -> Result<(), String> {
+        #[cfg(feature = "redis")]
+        if self.conn.is_some() {
+            return self.redis_save_wait(job_id, body);
+        }
+        Err("no Redis to keep waits in".to_string())
+    }
+
+    #[allow(unused_variables)]
+    fn take_wait(&self, job_id: &str) -> Result<Option<String>, String> {
+        #[cfg(feature = "redis")]
+        if self.conn.is_some() {
+            return self.redis_take_wait(job_id);
+        }
+        Err("no Redis to keep waits in".to_string())
+    }
+
+    fn list_waits(&self) -> Result<Vec<String>, String> {
+        #[cfg(feature = "redis")]
+        if self.conn.is_some() {
+            return self.redis_list_waits();
+        }
+        Err("no Redis to keep waits in".to_string())
+    }
+}
+
+#[cfg(all(test, feature = "redis"))]
+mod wait_tests {
+    use super::*;
+
+    /// Set OCTOPUS_TEST_REDIS_URL (a Redis you can write to) to run it.
+    #[test]
+    fn a_redis_store_keeps_waits() {
+        let Ok(url) = std::env::var("OCTOPUS_TEST_REDIS_URL") else {
+            return;
+        };
+        let prefix = format!("octopus:test:{}", crate::crypto::new_job_id());
+        let d = Duration::from_secs(60);
+        let store = RedisStateStore::new(&url, d, d, d, &prefix).unwrap();
+        assert!(store.waits().is_some());
+        crate::adapters::outbound::check_wait_store(store);
     }
 }

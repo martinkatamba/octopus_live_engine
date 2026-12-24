@@ -392,6 +392,10 @@ pub struct WorkflowStep {
     pub mask_fields: Vec<String>,
     pub input: Vec<String>,
     pub masking: Option<MaskingConfig>,
+    /// The map the step was read from, so a job paused before it can be
+    /// kept in the job store and read back after a restart (D38). `None`
+    /// for a step built in code.
+    pub source: Option<std::sync::Arc<Value>>,
 }
 
 impl WorkflowStep {
@@ -521,6 +525,7 @@ impl WorkflowStep {
                 }
             }
         }
+        step.source = Some(std::sync::Arc::new(v.clone()));
         Some(step)
     }
 }
@@ -1546,6 +1551,12 @@ pub struct Suspension {
     pub correlation: String,
     /// When the wait times out (RFC 3339, UTC), for the paused answer.
     pub expires_at: Option<String>,
+    /// Whether the job store keeps it too (D38), so another engine on the
+    /// store, or this one after a restart, can take it.
+    pub kept: bool,
+    /// The waiting step's map, from which a kept wait reads its `wait`
+    /// back (D38).
+    pub wait_step: Option<std::sync::Arc<Value>>,
 }
 
 pub fn now_utc_str() -> String {

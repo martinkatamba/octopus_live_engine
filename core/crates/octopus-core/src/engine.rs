@@ -3024,6 +3024,113 @@ steps:
         assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
     }
 
+    /// An engine on the SQLite file `path`, set up in the order a host
+    /// sets one up: the store, then the blueprint, then the activities.
+    #[cfg(feature = "sqlite")]
+    fn engine_on_file(path: &str, yaml: &str) -> (Engine, Arc<Mutex<Vec<String>>>) {
+        let mut cfg = ValueMap::new();
+        cfg.insert("path".into(), Value::String(path.to_string()));
+        let mut engine = Engine::new("k");
+        engine.set_state_store(StoreFactory::new().create("sqlite", Some(&cfg)));
+        engine.register_blueprint_yaml(yaml).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        for name in ["Before", "After"] {
+            let calls = Arc::clone(&calls);
+            engine.register_activity_func(
+                name,
+                Arc::new(move |_: &ValueMap| {
+                    calls.lock().unwrap().push(name.to_string());
+                    Ok(ValueMap::new())
+                }),
+            );
+        }
+        (engine, calls)
+    }
+
+    #[cfg(feature = "sqlite")]
+    fn temp_db(name: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("octopus-d38-{}-{}", name, std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("jobs.sqlite");
+        let _ = std::fs::remove_file(&path);
+        path.to_string_lossy().into_owned()
+    }
+
+    /// D38, the tutorial's 32: a job paused at a wait is kept in the job
+    /// store with its wait, so an engine started later on the same store
+    /// takes its signal; the first engine then has nothing to resume.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_wait_outlives_the_engine_that_paused_the_job() {
+        let path = temp_db("signal");
+        let (first, first_calls) = engine_on_file(&path, PERSON);
+        let job_id = first
+            .call_execute("expenses", RouteRequest::default())
+            .headers["X-Job-ID"]
+            .clone();
+        assert_eq!(*first_calls.lock().unwrap(), vec!["Before"]);
+
+        // "After a restart": a new engine on the same file.
+        let (second, second_calls) = engine_on_file(&path, PERSON);
+        let done = second.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            vmap! { "approved" => true },
+            &key_caller(),
+        );
+        assert_eq!(done.status, 200, "{}", done.body.to_json_string());
+        assert_eq!(*second_calls.lock().unwrap(), vec!["After"]);
+        let st = second.get_execution_state(&job_id).unwrap();
+        assert_eq!(st.status, ExecutionStatus::Completed);
+
+        // Taken once: the engine that paused it has nothing left to resume.
+        let late = first.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            ValueMap::new(),
+            &key_caller(),
+        );
+        assert_eq!(late.status, 404, "{}", late.body.to_json_string());
+        assert_eq!(*first_calls.lock().unwrap(), vec!["Before"]);
+    }
+
+    /// D38: a wait whose timeout passed while no engine ran times out soon
+    /// after an engine on the store starts, once its blueprint is loaded.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_kept_waits_timeout_fires_after_a_restart() {
+        let path = temp_db("timeout");
+        let yaml = PERSON.replace("timeout_seconds: 600", "timeout_seconds: 1");
+        let job_id = {
+            let (first, _) = engine_on_file(&path, &yaml);
+            let id = first
+                .call_execute("expenses", RouteRequest::default())
+                .headers["X-Job-ID"]
+                .clone();
+            // A store that keeps waits leaves this one's timer to whoever
+            // takes the wait: stop it, as a process that ended would.
+            first.pipeline_manager.cancel_timers_for_tests();
+            id
+        };
+        std::thread::sleep(Duration::from_millis(1200));
+
+        let (second, second_calls) = engine_on_file(&path, &yaml);
+        let mut st = second.get_execution_state(&job_id).unwrap();
+        for _ in 0..100 {
+            if st.status != ExecutionStatus::AwaitingSignal {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            st = second.get_execution_state(&job_id).unwrap();
+        }
+        assert_eq!(st.status, ExecutionStatus::Completed);
+        let signal = st.data.get("signal").and_then(|v| v.as_object()).unwrap();
+        assert_eq!(signal.get("timed_out"), Some(&Value::Bool(true)));
+        assert_eq!(*second_calls.lock().unwrap(), vec!["After"]);
+    }
+
     #[test]
     fn a_paused_request_answers_202_with_where_to_look() {
         let (engine, calls) = waiting_engine("k", PERSON);

@@ -236,9 +236,23 @@ func (p *PipelineManager) DeliverWebhook(ctx context.Context, d models.WebhookDe
 			break
 		}
 	}
-	// Taking is atomic: of two deliveries, one gets the wait.
+	// A wait kept by another engine on the store (D38) isn't in this one's
+	// memory: the job's own URL looks in the store too.
+	candidate := ""
 	if waiting != nil {
-		if susp, terr := p.suspensions.Take(ctx, waiting.JobID); terr == nil && susp != nil {
+		candidate = waiting.JobID
+	} else if d.JobID != "" && p.waitStore() != nil {
+		candidate = d.JobID
+	}
+	// Taking is atomic: of two deliveries, one gets the wait.
+	if candidate != "" {
+		susp, terr := p.takeWait(ctx, candidate)
+		if terr == nil && susp != nil &&
+			!(susp.WorkflowName == d.WorkflowName && susp.Wait.IsWebhook() && susp.Wait.Name == d.Wait.Name) {
+			p.putBack(ctx, susp)
+			susp = nil
+		}
+		if terr == nil && susp != nil {
 			p.taken(susp)
 			b.mu.Unlock()
 			by := map[string]interface{}{"source": "webhook", "name": d.Wait.Name}

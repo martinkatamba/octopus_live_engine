@@ -910,6 +910,9 @@ type Suspension struct {
 	// ExpiresAt is when the wait times out (RFC 3339, UTC), for the paused
 	// answer.
 	ExpiresAt *string `json:"expires_at,omitempty"`
+	// Kept is whether the job store keeps it too (D38), so another engine
+	// on the store, or this one after a restart, can take it.
+	Kept bool `json:"-"`
 }
 
 // SettleActivity is the trace activity of the step that settled a job.
