@@ -2400,8 +2400,10 @@ through the Python SDK.
          GOPROXY=https://proxy.golang.org go list -m github.com/martinkatamba/octopus_live_engine/go@v1.5.0
          ```
          If the proxy times out, retry after a few minutes.
-- [ ] Publish Java `octopus-live-wire` (D30's 6.0.0, then D31's 7.0.0,
-      now D32's 8.0.0). 6.0.0 was held back on 2026-12-19 by Maven
+- [x] Publish Java `octopus-live-wire` (D30's 6.0.0, then D31's 7.0.0,
+      now D32's 8.0.0). **Done 2026-12-23:** 8.0.0 is published, carrying
+      D30, D31 and D32; 6.0.0 and 7.0.0 stay unpublished, and the README
+      says so. 6.0.0 was held back on 2026-12-19 by Maven
       Central's publish limits, so Central still has 5.0.0. The D31
       release took Java to 7.0.0 and the D32 release takes it to 8.0.0,
       which carries D30, D31 and D32; 6.0.0 and 7.0.0 may stay
@@ -2802,7 +2804,7 @@ through the Python SDK.
         "Upgrading to" says tracing headers and `?job_id=` no longer pick
         the job, and a repeat can now be refused. Prepared 2026-12-23 in
         "Publish the D32 release", below.
-- [ ] Publish the D32 release (prepared 2026-12-23). Majors, as D32
+- [x] Publish the D32 release (prepared 2026-12-23). Majors, as D32
       decided: a request carrying only a tracing header now runs instead of
       replaying, a repeat can be refused, and a failed job replays its
       failure.
@@ -2818,20 +2820,16 @@ through the Python SDK.
       that worked changes. A job a bearer caller started on a 0.10.0
       engine keeps its old fingerprint, so its retry after the upgrade
       stays `422`. Case 055.
-      Still to publish, after the patch merges:
-      1. crates.io 0.10.1, then Rust 7.0.1:
-         ```sh
-         cd core && cargo publish -p octopus-live-core && cargo publish -p octopus-live-ffi
-         cd ../rust && cargo publish
-         ```
-      2. PyPI: `python-wheels` with `publish`; `pypi` uploads
-         `octopus-core` 0.10.1, then `pypi-wire` `octopus-live-wire`
-         9.0.0. Then the relock PR (`uv lock --upgrade-package
-         octopus-core`), dropping "Not released yet".
-      3. NuGet: `ffi` with `publish`, approve `nuget` (8.0.1).
-      4. Maven: `java` with `publish`, approve `maven`, *Publish* at
-         central.sonatype.com (8.0.0).
-      5. Go: tag `go/v1.8.1` on `origin/main` and push it.
+      **The patches, published 2026-12-23:** crates.io
+      `octopus-live-core` and `octopus-live-ffi` 0.10.1 and
+      `octopus_live_engine` 7.0.1, NuGet 8.0.1, `go/v1.8.1`, and PyPI
+      `octopus-core` 0.10.1 and `octopus-live-wire` 9.0.0. `python/uv.lock`
+      is relocked on `octopus-core` 0.10.1 and the README no longer says
+      "Not released yet" (2026-12-24).
+      Maven 8.0.0 published 2026-12-23 from `03b9fe5` (deployment
+      `9e44bdd2`); the first round's deployment, from before the fix, was
+      dropped. Central's monthly release limit is reached; publishing works
+      through its grace period, to 2027-01-11.
       What was prepared for the first round, kept for the record:
       - `octopus-live-core` and `octopus-live-ffi` 0.10.0, and the Python
         binding `octopus-core` 0.10.0: D32 (job IDs from `X-Job-ID` and the
@@ -3130,8 +3128,9 @@ through the Python SDK.
         refreshed token was `422 JobIdReused`: the fingerprint took in the
         claims a bearer middleware copies under their bare names (`iat`
         and `exp` change with every token). Fixed in every engine by
-        leaving out what middleware recorded (prepared 2026-12-23, in
-        "Publish the D32 release" below: core 0.10.1 and the patches).
+        leaving out what middleware recorded: core 0.10.1 and the patches,
+        published 2026-12-23, with Python 9.0.0 and Java 8.0.0 (see
+        "Publish the D32 release" above).
       - **The Python SDK only:** 2, error bodies are `{"detail"}` where
         the core answers `{error, detail, status_code, job_id, status}`;
         3, an unregistered `input_model`/`output_model` checks nothing;
