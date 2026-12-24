@@ -892,7 +892,17 @@ included) and the query string, and Java the body.
 
 The error answer's body is
 `{"error": "<type>", "detail": "<message>", "status_code": <code>}`, with
-`details` when the error carries any.
+`details` when the error carries any. A failed job's answer also has
+`job_id` and `status` (`FAILED` or `ROLLED_BACK`), and carries the matching
+entry's `headers` (or the global handler's) next to `X-Job-ID`. Up to the
+release before D33, Python answered a failed job with `{"detail": ...}`
+alone, and only .NET sent the entry's `headers` (a step's or a
+middleware's, not the global handler's).
+
+`error` is the entry's `exception`, except for a catch-all and the global
+handler, where it's the error's own type (a `ZeroDivisionError`, say), as
+the entry's `activity` gets it in `error_type` and `exception`. Up to the
+release before D33, the core gave the global handler's activity `*`.
 
 **Which entry wins.** For a failed step, the engine tries, in order:
 

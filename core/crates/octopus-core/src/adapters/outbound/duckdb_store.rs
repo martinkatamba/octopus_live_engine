@@ -285,6 +285,7 @@ fn state_from_row(r: &[DbValue]) -> ExecutionState {
         error_type: opt_text(r, 16),
         status_code: int(r, 17).map(|c| c as i32),
         route_status_code: None,
+        error_headers: Default::default(),
         route_output: None,
     }
 }
@@ -432,6 +433,7 @@ mod tests {
             error_type: Some("CardDeclined".to_string()),
             status_code: Some(402),
             route_status_code: None,
+            error_headers: Default::default(),
             route_output: None,
         }
     }

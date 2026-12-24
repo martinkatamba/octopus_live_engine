@@ -585,6 +585,9 @@ class ExecutionState:
     # D29): a declared route's or its settle step's, the failure's, or 202 for
     # /initiate. None until the job is answered, and for one started from code.
     status_code: Optional[int] = None
+    # The headers of the `exceptions` entry or global handler that mapped the
+    # job's failure, which its answer carries (the tutorial's issue 1).
+    error_headers: Dict[str, str] = dc_field(default_factory=dict)
     # The unmasked output a declared api: route responds with. Everything
     # else about a job is masked (decision D5); stores never persist this.
     route_output: Optional[Dict[str, Any]] = dc_field(default=None, repr=False, compare=False)

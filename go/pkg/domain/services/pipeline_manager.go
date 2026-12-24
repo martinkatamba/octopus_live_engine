@@ -373,8 +373,19 @@ func (p *PipelineManager) runSteps(
 
 		// Loop execution
 		if step.Loop != nil || step.ForEach != nil {
-			if loopErr := p.executeLoopStep(ctx, &step, state, bp); loopErr != nil {
-				return p.abort(ctx, state, bp, sagaActions, loopErr, pipelineStartTime)
+			// A failed item fails the step with the item's own error, which
+			// the step's exceptions, the middlewares' and the global handler
+			// map as for any step (the tutorial's 23).
+			if itemErr := p.executeLoopStep(ctx, &step, state, bp); itemErr != nil {
+				return p.failStep(ctx, state, bp, &step, itemErr, sagaActions, pipelineStartTime)
+			}
+			// A loop step is compensated like any other (the tutorial's 24).
+			if step.Compensation != "" {
+				sagaActions = append(sagaActions, SagaAction{
+					StepID:       step.ID,
+					Compensation: step.Compensation,
+					Payload:      copyMap(state.Data),
+				})
 			}
 			stepIndex++
 			continue
@@ -414,127 +425,7 @@ func (p *PipelineManager) runSteps(
 					trace.Status = "FAILED"
 					trace.ErrorMessage = actErr.Error()
 					state.Traces = append(state.Traces, trace)
-
-					// Check step-level or blueprint middleware exception config mapping
-					excCfg := p.findExceptionConfig(&step, bp, actErr)
-					if excCfg != nil {
-						msg := excCfg.Message
-						if msg == "" {
-							msg = actErr.Error()
-						}
-						code := excCfg.Code
-						if code == 0 {
-							code = 400
-						}
-						state.Error = &msg
-						state.ErrorCode = &code
-						state.ErrorType = &excCfg.Exception
-
-						if excCfg.Activity != "" && p.activityExecutor != nil {
-							actPayload := map[string]interface{}{
-								"exception":       excCfg.Exception,
-								"error":           excCfg.Exception,
-								"error_type":      excCfg.Exception,
-								"error_message":   actErr.Error(),
-								"message":         msg,
-								"status_code":     code,
-								"job_id":          jobID,
-								"workflow_name":   bp.WorkflowName,
-								"failing_step_id": step.ID,
-								"route":           state.Route,
-								"path":            state.Route,
-								"method":          state.Method,
-								"client_host":     "127.0.0.1",
-								"timestamp":       models.NowUTC(),
-								"data":            p.snapshot(state, bp).Data,
-							}
-
-							if excCfg.GetIsAsync() {
-								dispatcherType := "IN_MEMORY"
-								if p.asyncDispatcher != nil {
-									dispatcherType = p.asyncDispatcher.GetDispatcherType()
-								}
-								state.Traces = append(state.Traces, models.StepExecutionTrace{
-									StepID:        "exc_" + strings.ToLower(excCfg.Activity),
-									ActivityName:  excCfg.Activity,
-									Status:        "ASYNC_DISPATCHED",
-									IsAsync:       true,
-									InputPayload:  p.maskPayload(actPayload, bp, &step),
-									OutputPayload: p.maskPayload(map[string]interface{}{"async_dispatched": true, "dispatcher": dispatcherType}, bp, &step),
-									StartedAt:     models.NowUTC(),
-									FinishedAt:    models.NowUTC(),
-								})
-
-								if p.asyncDispatcher != nil {
-									p.asyncDispatcher.Dispatch(ctx, excCfg.Activity, actPayload, jobID, "exc_"+strings.ToLower(excCfg.Activity), p.activityExecutor)
-								} else {
-									go func() {
-										bgCtx := context.Background()
-										_, _ = p.activityExecutor.ExecuteActivity(bgCtx, excCfg.Activity, actPayload)
-									}()
-								}
-							} else {
-								actStart := time.Now()
-								actRes, actExecErr := p.activityExecutor.ExecuteActivity(ctx, excCfg.Activity, actPayload)
-								durMs := float64(time.Since(actStart).Microseconds()) / 1000.0
-								if actExecErr == nil {
-									state.Traces = append(state.Traces, models.StepExecutionTrace{
-										StepID:        "exc_" + strings.ToLower(excCfg.Activity),
-										ActivityName:  excCfg.Activity,
-										Status:        "COMPLETED",
-										InputPayload:  p.maskPayload(actPayload, bp, &step),
-										OutputPayload: p.maskPayload(actRes, bp, &step),
-										DurationMs:    durMs,
-										StartedAt:     models.NowUTC(),
-										FinishedAt:    models.NowUTC(),
-									})
-								}
-							}
-						}
-					} else {
-						errMsg := actErr.Error()
-						state.Error = &errMsg
-						defaultCode := 500
-						if mwErr, ok := actErr.(*OctopusMiddlewareError); ok {
-							defaultCode = mwErr.Code
-							state.ErrorType = &mwErr.Name
-						}
-						state.ErrorCode = &defaultCode
-					}
-
-					if len(sagaActions) > 0 {
-						if bp.CompensationMode == "async" {
-							actionsCopy := append([]SagaAction{}, sagaActions...)
-							for i := len(actionsCopy) - 1; i >= 0; i-- {
-								action := actionsCopy[i]
-								if p.asyncDispatcher != nil {
-									p.asyncDispatcher.Dispatch(ctx, action.Compensation, action.Payload, jobID, "saga_"+action.StepID, p.activityExecutor)
-								} else {
-									go func(act SagaAction) {
-										bgCtx := context.Background()
-										_, _ = p.activityExecutor.ExecuteActivity(bgCtx, act.Compensation, act.Payload)
-									}(action)
-								}
-							}
-						} else {
-							p.compensate(ctx, state, sagaActions)
-						}
-						state.Status = models.StatusRolledBack
-					} else {
-						state.Status = models.StatusFailed
-					}
-
-					now := models.NowUTC()
-					state.FinishedAt = &now
-					state.DurationMs = float64(time.Since(pipelineStartTime).Microseconds()) / 1000.0
-					state.RecordAnswerCode()
-
-					_ = p.save(ctx, state, bp)
-					_ = p.stateStore.PublishEvent(ctx, jobID, models.LiveEvent{
-						Event: "workflow_failed",
-						Data:  p.snapshot(state, bp),
-					})
-					return state, actErr
+					return p.failStep(ctx, state, bp, &step, actErr, sagaActions, pipelineStartTime)
 				}
 
 				trace.Status = "COMPLETED"
@@ -725,7 +616,8 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 					InputPayload: p.maskPayload(itemPayload, bp, step), ErrorMessage: err.Error(),
 					StartedAt: startT, FinishedAt: models.NowUTC(),
 				})
-				return fmt.Errorf("loop step '%s' failed at item %d: %w", step.ID, i, err)
+				// The item's own error, so it maps as a step's does.
+				return err
 			}
 			loopResults = append(loopResults, map[string]interface{}{"_error": err.Error(), "_index": i})
 			continue
@@ -1043,7 +935,7 @@ func (p *PipelineManager) findExceptionConfig(step *models.WorkflowStep, bluepri
 		// 3. Middleware Wildcard '*'
 		for _, mw := range blueprint.Middlewares {
 			for _, ec := range mw.Exceptions {
-				if ec.Exception == "*" || strings.EqualFold(ec.Exception, "exception") || strings.EqualFold(ec.Exception, "error") {
+				if isCatchAll(ec.Exception) {
 					return &ec
 				}
 			}
@@ -1422,4 +1314,159 @@ func (m *memorySuspensions) List(_ context.Context) ([]*models.Suspension, error
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// isCatchAll reports whether an exceptions entry matches any error: `*`,
+// `exception` or `error` (the global handler matches as `*`).
+func isCatchAll(exception string) bool {
+	return exception == "*" || strings.EqualFold(exception, "exception") || strings.EqualFold(exception, "error")
+}
+
+// failStep ends a job whose step failed with actErr (its trace is already
+// recorded): the step's, then the middlewares', exceptions, then the global
+// handler, map the failure and run their activity; completed steps are
+// compensated. A loop step's failed item ends it here too, with the item's
+// own error (the tutorial's 23).
+func (p *PipelineManager) failStep(
+	ctx context.Context,
+	state *models.ExecutionState,
+	bp *models.WorkflowBlueprint,
+	step *models.WorkflowStep,
+	actErr error,
+	sagaActions []SagaAction,
+	pipelineStartTime time.Time,
+) (*models.ExecutionState, error) {
+	jobID := state.JobID
+	// Check step-level or blueprint middleware exception config mapping
+	excCfg := p.findExceptionConfig(step, bp, actErr)
+	if excCfg != nil {
+		msg := excCfg.Message
+		if msg == "" {
+			msg = actErr.Error()
+		}
+		code := excCfg.Code
+		if code == 0 {
+			code = 400
+		}
+		// A catch-all (`*`, `exception`, `error`, the global
+		// handler) names the error's own type when it has
+		// one, not `*` (the tutorial's 4).
+		errType := excCfg.Exception
+		if isCatchAll(errType) {
+			var mwErr *OctopusMiddlewareError
+			if errors.As(actErr, &mwErr) && mwErr.Name != "" {
+				errType = mwErr.Name
+			}
+		}
+		state.Error = &msg
+		state.ErrorCode = &code
+		state.ErrorType = &errType
+		// The entry's headers go with the answer (the tutorial's 1).
+		state.ErrorHeaders = excCfg.Headers
+
+		if excCfg.Activity != "" && p.activityExecutor != nil {
+			actPayload := map[string]interface{}{
+				"exception":       errType,
+				"error":           errType,
+				"error_type":      errType,
+				"error_message":   actErr.Error(),
+				"message":         msg,
+				"status_code":     code,
+				"job_id":          jobID,
+				"workflow_name":   bp.WorkflowName,
+				"failing_step_id": step.ID,
+				"route":           state.Route,
+				"path":            state.Route,
+				"method":          state.Method,
+				"client_host":     "127.0.0.1",
+				"timestamp":       models.NowUTC(),
+				"data":            p.snapshot(state, bp).Data,
+			}
+
+			if excCfg.GetIsAsync() {
+				dispatcherType := "IN_MEMORY"
+				if p.asyncDispatcher != nil {
+					dispatcherType = p.asyncDispatcher.GetDispatcherType()
+				}
+				state.Traces = append(state.Traces, models.StepExecutionTrace{
+					StepID:        "exc_" + strings.ToLower(excCfg.Activity),
+					ActivityName:  excCfg.Activity,
+					Status:        "ASYNC_DISPATCHED",
+					IsAsync:       true,
+					InputPayload:  p.maskPayload(actPayload, bp, step),
+					OutputPayload: p.maskPayload(map[string]interface{}{"async_dispatched": true, "dispatcher": dispatcherType}, bp, step),
+					StartedAt:     models.NowUTC(),
+					FinishedAt:    models.NowUTC(),
+				})
+
+				if p.asyncDispatcher != nil {
+					p.asyncDispatcher.Dispatch(ctx, excCfg.Activity, actPayload, jobID, "exc_"+strings.ToLower(excCfg.Activity), p.activityExecutor)
+				} else {
+					go func() {
+						bgCtx := context.Background()
+						_, _ = p.activityExecutor.ExecuteActivity(bgCtx, excCfg.Activity, actPayload)
+					}()
+				}
+			} else {
+				actStart := time.Now()
+				actRes, actExecErr := p.activityExecutor.ExecuteActivity(ctx, excCfg.Activity, actPayload)
+				durMs := float64(time.Since(actStart).Microseconds()) / 1000.0
+				if actExecErr == nil {
+					state.Traces = append(state.Traces, models.StepExecutionTrace{
+						StepID:        "exc_" + strings.ToLower(excCfg.Activity),
+						ActivityName:  excCfg.Activity,
+						Status:        "COMPLETED",
+						InputPayload:  p.maskPayload(actPayload, bp, step),
+						OutputPayload: p.maskPayload(actRes, bp, step),
+						DurationMs:    durMs,
+						StartedAt:     models.NowUTC(),
+						FinishedAt:    models.NowUTC(),
+					})
+				}
+			}
+		}
+	} else {
+		errMsg := actErr.Error()
+		state.Error = &errMsg
+		defaultCode := 500
+		if mwErr, ok := actErr.(*OctopusMiddlewareError); ok {
+			defaultCode = mwErr.Code
+			state.ErrorType = &mwErr.Name
+		}
+		state.ErrorCode = &defaultCode
+	}
+
+	if len(sagaActions) > 0 {
+		if bp.CompensationMode == "async" {
+			actionsCopy := append([]SagaAction{}, sagaActions...)
+			for i := len(actionsCopy) - 1; i >= 0; i-- {
+				action := actionsCopy[i]
+				if p.asyncDispatcher != nil {
+					p.asyncDispatcher.Dispatch(ctx, action.Compensation, action.Payload, jobID, "saga_"+action.StepID, p.activityExecutor)
+				} else {
+					go func(act SagaAction) {
+						bgCtx := context.Background()
+						_, _ = p.activityExecutor.ExecuteActivity(bgCtx, act.Compensation, act.Payload)
+					}(action)
+				}
+			}
+		} else {
+			p.compensate(ctx, state, sagaActions)
+		}
+		state.Status = models.StatusRolledBack
+	} else {
+		state.Status = models.StatusFailed
+	}
+
+	now := models.NowUTC()
+	state.FinishedAt = &now
+	state.DurationMs = float64(time.Since(pipelineStartTime).Microseconds()) / 1000.0
+	state.RecordAnswerCode()
+
+	_ = p.save(ctx, state, bp)
+	_ = p.stateStore.PublishEvent(ctx, jobID, models.LiveEvent{
+		Event: "workflow_failed",
+		Data:  p.snapshot(state, bp),
+	})
+	return state, actErr
 }

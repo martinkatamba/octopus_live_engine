@@ -50,6 +50,31 @@ def create_live_router(
             job_id = body.get("job_id")
         return str(job_id) if job_id else new_job_id()
 
+    def failed_answer(state: ExecutionState, duration_ms: float) -> JSONResponse:
+        """A failed or rolled-back job's answer, as the reference documents it
+        and the core answers: `{"error", "detail", "status_code", "job_id",
+        "status"}` (the tutorial's issue 2; up to 9.0.0 it was `{"detail"}`).
+        It carries the headers of the `exceptions` entry or global handler
+        that mapped the failure (issue 1), under the job's own."""
+        code = state.status_code or failure_code(state)
+        headers = dict(state.error_headers or {})
+        headers.update({
+            "X-Job-ID": state.job_id,
+            "X-Execution-Status": state.status.value,
+            "X-Execution-Duration-Ms": str(duration_ms),
+        })
+        return JSONResponse(
+            {
+                "error": state.error_type or "WorkflowExecutionError",
+                "detail": state.error or "Workflow execution failed",
+                "status_code": code,
+                "job_id": state.job_id,
+                "status": state.status.value,
+            },
+            status_code=code,
+            headers=headers,
+        )
+
     async def checked_output(state, out_payload, out_model_cls, model_name, headers, duration_ms):
         """A declared route's answer, checked against its `output_model`. An
         answer that doesn't fit fails the job that ran (it's recorded FAILED,
@@ -652,17 +677,7 @@ def create_live_router(
                             return answer
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            # The code the job recorded (D29), as on success.
-                            err_code = state.status_code or failure_code(state)
-                            raise HTTPException(
-                                status_code=err_code,
-                                detail=state.error or "Workflow execution failed",
-                                headers={
-                                    "X-Job-ID": state.job_id,
-                                    "X-Execution-Status": state.status.value,
-                                    "X-Execution-Duration-Ms": str(duration_ms)
-                                }
-                            )
+                            return failed_answer(state, duration_ms)
 
                         if answer_code == 204:
                             # No body, raw or not.
@@ -760,17 +775,7 @@ def create_live_router(
                             return answer
 
                         if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            # The code the job recorded (D29), as on success.
-                            err_code = state.status_code or failure_code(state)
-                            raise HTTPException(
-                                status_code=err_code,
-                                detail=state.error or "Workflow execution failed",
-                                headers={
-                                    "X-Job-ID": state.job_id,
-                                    "X-Execution-Status": state.status.value,
-                                    "X-Execution-Duration-Ms": str(duration_ms)
-                                }
-                            )
+                            return failed_answer(state, duration_ms)
 
                         if answer_code == 204:
                             # No body, raw or not.

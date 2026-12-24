@@ -1,0 +1,22 @@
+workflow_name: conf_error_answers
+version: "1.0.0"
+error_handling:
+  global_handler:
+    activity: Report
+    code: 503
+    message: "Try again later"
+    headers:
+      Retry-After: "30"
+api:
+  - route: /api/v1/conf_error_answers/order
+    method: POST
+    steps:
+      - id: step_reserve
+        activity: Reserve
+        is_output: true
+        exceptions:
+          - exception: OutOfStock
+            code: 409
+            message: "Sold out"
+            headers:
+              X-Reason: sold-out

@@ -422,6 +422,15 @@ pub fn run_declared_route(
 
     let mut headers = BTreeMap::new();
     let mut job_headers = |st: &ExecutionState| {
+        // A failure's answer carries the headers of the `exceptions` entry
+        // or global handler that mapped it (the tutorial's 1), under the
+        // job's own.
+        if matches!(
+            st.status,
+            ExecutionStatus::Failed | ExecutionStatus::RolledBack
+        ) {
+            headers.extend(st.error_headers.clone());
+        }
         headers.insert("X-Job-ID".to_string(), st.job_id.clone());
         if !is_job_id_refusal(Some(st)) {
             headers.insert(
@@ -526,6 +535,15 @@ pub fn run_execute(
     let duration_ms = start.elapsed().as_micros() as f64 / 1000.0;
     let mut headers = BTreeMap::new();
     let mut job_headers = |st: &ExecutionState| {
+        // A failure's answer carries the headers of the `exceptions` entry
+        // or global handler that mapped it (the tutorial's 1), under the
+        // job's own.
+        if matches!(
+            st.status,
+            ExecutionStatus::Failed | ExecutionStatus::RolledBack
+        ) {
+            headers.extend(st.error_headers.clone());
+        }
         headers.insert("X-Job-ID".to_string(), st.job_id.clone());
         if !is_job_id_refusal(Some(st)) {
             headers.insert(

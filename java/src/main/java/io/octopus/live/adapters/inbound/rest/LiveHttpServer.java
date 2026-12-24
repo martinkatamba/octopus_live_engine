@@ -1269,6 +1269,15 @@ public class LiveHttpServer {
                 if (failedState.getErrorType() != null && !failedState.getErrorType().isBlank()) {
                     errName = failedState.getErrorType();
                 }
+                // The headers of the exceptions entry or global handler that
+                // mapped the failure (the tutorial's 1), under the job's own.
+                if (failedState.getErrorHeaders() != null) {
+                    failedState.getErrorHeaders().forEach((k, v) -> {
+                        if (!exchange.getResponseHeaders().containsKey(k)) {
+                            exchange.getResponseHeaders().set(k, v);
+                        }
+                    });
+                }
             } else if (cause instanceof OctopusMiddlewareException ome) {
                 sc = ome.getStatusCode();
                 detail = ome.getDetail();

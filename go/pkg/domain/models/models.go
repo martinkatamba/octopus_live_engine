@@ -651,6 +651,10 @@ type ExecutionState struct {
 	// failure's, or 202 for /initiate. Nil until the job is answered, and
 	// for a job started from code.
 	StatusCode *int `json:"status_code,omitempty"`
+	// ErrorHeaders are the headers of the exceptions entry or global handler
+	// that mapped the job's failure, which its answer carries (the
+	// tutorial's issue 1). Empty when nothing mapped it.
+	ErrorHeaders map[string]string `json:"error_headers,omitempty"`
 
 	// RouteStatusCode is the declared route's own code while its request
 	// runs the job; never stored.

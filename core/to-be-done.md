@@ -2936,6 +2936,23 @@ through the Python SDK.
               answers a plain 500 with that job's ID, never the data or
               the validation errors, with or without middlewares. Tests:
               `python/tests/test_unmapped_failures.py` (both engines).
+        - [x] 1, 2 and 4 (every engine): a failure's answer carries the
+              headers of the `exceptions` entry or global handler that
+              mapped it (recorded on the job as `error_headers`; the SQL
+              stores don't keep them, as the answer is built from the
+              run); Python answers a failed job with the documented body
+              (`error`, `detail`, `status_code`, `job_id`, `status`); a
+              catch-all and the global handler record the error's own
+              type and give it to their activity, not `*`. Case 057;
+              `python/tests/test_error_answers.py` (both engines).
+        - [x] 23 and 24 (the core, Go, Java; Python's own engine already
+              mapped 23): a loop step's failed item fails the step with
+              the item's own error, which its `exceptions`, the
+              middlewares' and the global handler map as any step's (the
+              core and Go wrapped it as "loop step '...' failed at item
+              N: ...", which nothing matched); a loop step's
+              `compensation` runs when a later step fails (no engine ran
+              it). Case 058.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's

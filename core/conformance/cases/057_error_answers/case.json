@@ -1,0 +1,41 @@
+{
+  "description": "A failure's answer carries the headers of the `exceptions` entry or global handler that mapped it (the tutorial's issue 1), with the documented body (`error`, `detail`, `status_code`). A catch-all, here the global handler, records the error's own type, not `*` (the tutorial's issue 4).",
+  "workflow": "conf_error_answers",
+  "shared_engine": true,
+  "activities": {
+    "Reserve": [
+      {"fail": "INK-04 is out of stock", "error_type": "OutOfStock"},
+      {"fail": "the disk is full", "error_type": "DiskFull"}
+    ],
+    "Report": [
+      {"return": {"reported": true}}
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conf_error_answers/order",
+        "body": {"sku": "INK-04"}
+      },
+      "expect": {
+        "http_status": 409,
+        "http_headers": {"X-Reason": "sold-out"},
+        "http_body": {"error": "OutOfStock", "detail": "Sold out", "status_code": 409}
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/conf_error_answers/order",
+        "body": {"sku": "INK-05"}
+      },
+      "expect": {
+        "http_status": 503,
+        "http_headers": {"Retry-After": "30"},
+        "http_body": {"error": "DiskFull", "detail": "Try again later", "status_code": 503},
+        "calls": {"Report": 1}
+      }
+    }
+  ]
+}

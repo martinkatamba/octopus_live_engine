@@ -1,0 +1,21 @@
+workflow_name: conf_loop_step_errors
+version: "1.0.0"
+compensation_mode: sync
+error_handling:
+  global_handler:
+    activity: ReportIncident
+    code: 503
+    message: "Try again later"
+steps:
+  - id: step_reserve
+    activity: ReserveItem
+    compensation: ReleaseReservations
+    loop:
+      items_field: items
+      collect: reserved
+    exceptions:
+      - exception: ShopError
+        code: 409
+        message: "Something in your cart is sold out"
+  - id: step_charge
+    activity: Charge

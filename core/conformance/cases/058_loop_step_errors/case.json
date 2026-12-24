@@ -1,0 +1,32 @@
+{
+  "description": "A loop step's failed item fails the step with the item's own error, which the step's `exceptions` (here through a base type), the middlewares' and the global handler map as for any step (the tutorial's issue 23; it used to be wrapped as \"loop step '...' failed at item N: ...\", which nothing matched). A loop step's `compensation` runs when a later step fails, like any step's (issue 24; it never ran).",
+  "workflow": "conf_loop_step_errors",
+  "activities": {
+    "ReserveItem": [
+      {"return": {"held": "MUG-01"}},
+      {"fail": "TEE-02 is sold out", "error_type": "OutOfStock", "error_bases": ["ShopError"]}
+    ],
+    "Charge": [{"fail": "card declined"}],
+    "ReleaseReservations": [{"return": {"released": true}}],
+    "ReportIncident": [{"return": {"reported": true}}]
+  },
+  "runs": [
+    {
+      "input": {"items": ["MUG-01", "TEE-02"]},
+      "expect": {
+        "status": "FAILED",
+        "fields": {"error_code": 409, "error": "Something in your cart is sold out"},
+        "calls": {"ReserveItem": 2, "Charge": 0, "ReportIncident": 0, "ReleaseReservations": 0},
+        "text_absent": ["failed at item"]
+      }
+    },
+    {
+      "input": {"items": ["MUG-01"]},
+      "expect": {
+        "status": "ROLLED_BACK",
+        "fields": {"error_code": 503},
+        "calls": {"ReserveItem": 1, "Charge": 1, "ReportIncident": 1, "ReleaseReservations": 1}
+      }
+    }
+  ]
+}

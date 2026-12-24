@@ -513,8 +513,27 @@ impl PipelineManager {
 
             // Loop execution
             if step.r#loop.is_some() || step.for_each.is_some() {
-                if let Err(loop_err) = self.execute_loop_step(&step, &mut state, bp) {
-                    return self.abort(state, bp, &saga_actions, &loop_err, pipeline_start_time);
+                // A failed item fails the step with the item's own error,
+                // which the step's `exceptions`, the middlewares' and the
+                // global handler map as for any step (the tutorial's 23).
+                if let Err(item_err) = self.execute_loop_step(&step, &mut state, bp) {
+                    return self.fail_step(
+                        state,
+                        bp,
+                        &step,
+                        &item_err,
+                        &saga_actions,
+                        pipeline_start_time,
+                    );
+                }
+                // A loop step is compensated like any other (the tutorial's
+                // 24): its compensation gets the data, `collect` included.
+                if !step.compensation.is_empty() {
+                    saga_actions.push(SagaAction {
+                        step_id: step.id.clone(),
+                        compensation: step.compensation.clone(),
+                        payload: state.data.clone(),
+                    });
                 }
                 step_index += 1;
                 continue;
@@ -555,164 +574,20 @@ impl PipelineManager {
                     };
 
                     if let Some(err_str) = act_err {
-                        let mw_err = OctopusMiddlewareError::parse_from_error_str(&err_str);
-                        let clean_err_msg = mw_err
-                            .as_ref()
-                            .map(|e| e.message.clone())
+                        let clean_err_msg = OctopusMiddlewareError::parse_from_error_str(&err_str)
+                            .map(|e| e.message)
                             .unwrap_or_else(|| err_str.clone());
                         trace.status = "FAILED".to_string();
-                        trace.error_message = clean_err_msg.clone();
+                        trace.error_message = clean_err_msg;
                         state.traces.push(trace);
-
-                        if let Some(exc_cfg) = self.find_exception_config(
-                            Some(&step),
-                            Some(bp),
+                        return self.fail_step(
+                            state,
+                            bp,
+                            &step,
                             &err_str,
-                            mw_err.as_ref(),
-                        ) {
-                            let msg = if exc_cfg.message.is_empty() {
-                                clean_err_msg.clone()
-                            } else {
-                                exc_cfg.message.clone()
-                            };
-                            let code = if exc_cfg.code == 0 { 400 } else { exc_cfg.code };
-                            state.error = Some(msg.clone());
-                            state.error_code = Some(code);
-                            state.error_type = Some(exc_cfg.exception.clone());
-
-                            if !exc_cfg.activity.is_empty() {
-                                let snap_data = self.snapshot(&state, bp).data;
-                                let act_payload = vmap! {
-                                    "exception" => exc_cfg.exception.clone(),
-                                    "error" => exc_cfg.exception.clone(),
-                                    "error_type" => exc_cfg.exception.clone(),
-                                    "error_message" => clean_err_msg.clone(),
-                                    "message" => msg,
-                                    "status_code" => code as i64,
-                                    "job_id" => job_id.clone(),
-                                    "workflow_name" => bp.workflow_name.clone(),
-                                    "failing_step_id" => step.id.clone(),
-                                    "route" => state.route.clone(),
-                                    "path" => state.route.clone(),
-                                    "method" => state.method.clone(),
-                                    "client_host" => "127.0.0.1",
-                                    "timestamp" => now_utc(),
-                                    "data" => Value::Object(snap_data),
-                                };
-
-                                if exc_cfg.get_is_async() {
-                                    let disp_opt = self.async_dispatcher.read().unwrap().clone();
-                                    let dispatcher_type = disp_opt
-                                        .as_ref()
-                                        .map(|d| d.get_dispatcher_type().to_string())
-                                        .unwrap_or_else(|| "IN_MEMORY".to_string());
-                                    let now = now_utc();
-                                    let exc_step_id =
-                                        format!("exc_{}", exc_cfg.activity.to_lowercase());
-                                    state.traces.push(StepExecutionTrace {
-                                        step_id: exc_step_id.clone(),
-                                        activity_name: exc_cfg.activity.clone(),
-                                        status: "ASYNC_DISPATCHED".to_string(),
-                                        is_async: true,
-                                        input_payload: self.mask_step_payload(
-                                            &act_payload,
-                                            Some(bp),
-                                            Some(&step),
-                                        ),
-                                        output_payload: self.mask_step_payload(
-                                            &vmap! {
-                                                "async_dispatched" => true,
-                                                "dispatcher" => dispatcher_type,
-                                            },
-                                            Some(bp),
-                                            Some(&step),
-                                        ),
-                                        error_message: String::new(),
-                                        attempts: 0,
-                                        started_at: now.clone(),
-                                        finished_at: now,
-                                        duration_ms: 0.0,
-                                    });
-
-                                    if let Some(disp) = disp_opt {
-                                        disp.dispatch(
-                                            &exc_cfg.activity,
-                                            act_payload,
-                                            &job_id,
-                                            &exc_step_id,
-                                            Arc::clone(&self.activity_executor),
-                                        );
-                                    } else {
-                                        let exec_clone = Arc::clone(&self.activity_executor);
-                                        let act_name = exc_cfg.activity.clone();
-                                        crate::workers::spawn(move || {
-                                            let _ = exec_clone
-                                                .execute_activity(&act_name, &act_payload);
-                                        });
-                                    }
-                                } else {
-                                    let act_start = Instant::now();
-                                    if let Ok(act_res) = self
-                                        .activity_executor
-                                        .execute_activity(&exc_cfg.activity, &act_payload)
-                                    {
-                                        let dur_ms =
-                                            (act_start.elapsed().as_micros() as f64) / 1000.0;
-                                        let now = now_utc();
-                                        state.traces.push(StepExecutionTrace {
-                                            step_id: format!(
-                                                "exc_{}",
-                                                exc_cfg.activity.to_lowercase()
-                                            ),
-                                            activity_name: exc_cfg.activity.clone(),
-                                            status: "COMPLETED".to_string(),
-                                            is_async: false,
-                                            input_payload: self.mask_step_payload(
-                                                &act_payload,
-                                                Some(bp),
-                                                Some(&step),
-                                            ),
-                                            output_payload: self.mask_step_payload(
-                                                &act_res,
-                                                Some(bp),
-                                                Some(&step),
-                                            ),
-                                            error_message: String::new(),
-                                            attempts: 1,
-                                            duration_ms: dur_ms,
-                                            started_at: now.clone(),
-                                            finished_at: now,
-                                        });
-                                    }
-                                }
-                            }
-                        } else {
-                            state.error = Some(clean_err_msg.clone());
-                            let mut default_code = 500;
-                            if let Some(mwe) = mw_err {
-                                default_code = mwe.code;
-                                state.error_type = Some(mwe.name);
-                            }
-                            state.error_code = Some(default_code);
-                        }
-
-                        if !saga_actions.is_empty() {
-                            self.compensate(bp, &mut state, &saga_actions);
-                            state.status = ExecutionStatus::RolledBack;
-                        } else {
-                            state.status = ExecutionStatus::Failed;
-                        }
-
-                        let now = now_utc();
-                        state.finished_at = Some(now);
-                        state.duration_ms =
-                            (pipeline_start_time.elapsed().as_micros() as f64) / 1000.0;
-                        record_answer_code(&mut state);
-                        let _ = self.save(&state, bp);
-                        self.emit(&job_id, "workflow_failed", || {
-                            self.snapshot(&state, bp).to_value()
-                        });
-                        return (state, Some(clean_err_msg));
+                            &saga_actions,
+                            pipeline_start_time,
+                        );
                     }
 
                     trace.status = "COMPLETED".to_string();
@@ -806,6 +681,177 @@ impl PipelineManager {
         });
 
         (state, None)
+    }
+
+    /// Ends a job whose step failed with `err_str` (its trace is already
+    /// recorded): the step's, then the middlewares', `exceptions`, then the
+    /// global handler, map the failure and run their activity; completed
+    /// steps are compensated. A loop step's failed item ends it here too,
+    /// with the item's own error (the tutorial's 23).
+    fn fail_step(
+        &self,
+        mut state: ExecutionState,
+        bp: &WorkflowBlueprint,
+        step: &WorkflowStep,
+        err_str: &str,
+        saga_actions: &[SagaAction],
+        pipeline_start_time: Instant,
+    ) -> (ExecutionState, Option<String>) {
+        let job_id = state.job_id.clone();
+        let job_id = job_id.as_str();
+        let err_str = err_str.to_string();
+        let mw_err = OctopusMiddlewareError::parse_from_error_str(&err_str);
+        let clean_err_msg = mw_err
+            .as_ref()
+            .map(|e| e.message.clone())
+            .unwrap_or_else(|| err_str.clone());
+        if let Some(exc_cfg) =
+            self.find_exception_config(Some(step), Some(bp), &err_str, mw_err.as_ref())
+        {
+            let msg = if exc_cfg.message.is_empty() {
+                clean_err_msg.clone()
+            } else {
+                exc_cfg.message.clone()
+            };
+            let code = if exc_cfg.code == 0 { 400 } else { exc_cfg.code };
+            // A catch-all (`*`, `exception`, `error`, the
+            // global handler) names the error's own type
+            // when it has one, not `*` (the tutorial's 4).
+            let err_type = if is_catch_all(&exc_cfg.exception) {
+                OctopusMiddlewareError::type_chain(&err_str)
+                    .into_iter()
+                    .next()
+                    .or_else(|| mw_err.as_ref().map(|e| e.name.clone()))
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| exc_cfg.exception.clone())
+            } else {
+                exc_cfg.exception.clone()
+            };
+            state.error = Some(msg.clone());
+            state.error_code = Some(code);
+            state.error_type = Some(err_type.clone());
+            // The entry's headers go with the answer (the
+            // tutorial's 1).
+            state.error_headers = exc_cfg.headers.clone();
+
+            if !exc_cfg.activity.is_empty() {
+                let snap_data = self.snapshot(&state, bp).data;
+                let act_payload = vmap! {
+                    "exception" => err_type.clone(),
+                    "error" => err_type.clone(),
+                    "error_type" => err_type.clone(),
+                    "error_message" => clean_err_msg.clone(),
+                    "message" => msg,
+                    "status_code" => code as i64,
+                    "job_id" => job_id.to_string(),
+                    "workflow_name" => bp.workflow_name.clone(),
+                    "failing_step_id" => step.id.clone(),
+                    "route" => state.route.clone(),
+                    "path" => state.route.clone(),
+                    "method" => state.method.clone(),
+                    "client_host" => "127.0.0.1",
+                    "timestamp" => now_utc(),
+                    "data" => Value::Object(snap_data),
+                };
+
+                if exc_cfg.get_is_async() {
+                    let disp_opt = self.async_dispatcher.read().unwrap().clone();
+                    let dispatcher_type = disp_opt
+                        .as_ref()
+                        .map(|d| d.get_dispatcher_type().to_string())
+                        .unwrap_or_else(|| "IN_MEMORY".to_string());
+                    let now = now_utc();
+                    let exc_step_id = format!("exc_{}", exc_cfg.activity.to_lowercase());
+                    state.traces.push(StepExecutionTrace {
+                        step_id: exc_step_id.clone(),
+                        activity_name: exc_cfg.activity.clone(),
+                        status: "ASYNC_DISPATCHED".to_string(),
+                        is_async: true,
+                        input_payload: self.mask_step_payload(&act_payload, Some(bp), Some(step)),
+                        output_payload: self.mask_step_payload(
+                            &vmap! {
+                                "async_dispatched" => true,
+                                "dispatcher" => dispatcher_type,
+                            },
+                            Some(bp),
+                            Some(step),
+                        ),
+                        error_message: String::new(),
+                        attempts: 0,
+                        started_at: now.clone(),
+                        finished_at: now,
+                        duration_ms: 0.0,
+                    });
+
+                    if let Some(disp) = disp_opt {
+                        disp.dispatch(
+                            &exc_cfg.activity,
+                            act_payload,
+                            job_id,
+                            &exc_step_id,
+                            Arc::clone(&self.activity_executor),
+                        );
+                    } else {
+                        let exec_clone = Arc::clone(&self.activity_executor);
+                        let act_name = exc_cfg.activity.clone();
+                        crate::workers::spawn(move || {
+                            let _ = exec_clone.execute_activity(&act_name, &act_payload);
+                        });
+                    }
+                } else {
+                    let act_start = Instant::now();
+                    if let Ok(act_res) = self
+                        .activity_executor
+                        .execute_activity(&exc_cfg.activity, &act_payload)
+                    {
+                        let dur_ms = (act_start.elapsed().as_micros() as f64) / 1000.0;
+                        let now = now_utc();
+                        state.traces.push(StepExecutionTrace {
+                            step_id: format!("exc_{}", exc_cfg.activity.to_lowercase()),
+                            activity_name: exc_cfg.activity.clone(),
+                            status: "COMPLETED".to_string(),
+                            is_async: false,
+                            input_payload: self.mask_step_payload(
+                                &act_payload,
+                                Some(bp),
+                                Some(step),
+                            ),
+                            output_payload: self.mask_step_payload(&act_res, Some(bp), Some(step)),
+                            error_message: String::new(),
+                            attempts: 1,
+                            duration_ms: dur_ms,
+                            started_at: now.clone(),
+                            finished_at: now,
+                        });
+                    }
+                }
+            }
+        } else {
+            state.error = Some(clean_err_msg.clone());
+            let mut default_code = 500;
+            if let Some(mwe) = mw_err {
+                default_code = mwe.code;
+                state.error_type = Some(mwe.name);
+            }
+            state.error_code = Some(default_code);
+        }
+
+        if !saga_actions.is_empty() {
+            self.compensate(bp, &mut state, saga_actions);
+            state.status = ExecutionStatus::RolledBack;
+        } else {
+            state.status = ExecutionStatus::Failed;
+        }
+
+        let now = now_utc();
+        state.finished_at = Some(now);
+        state.duration_ms = (pipeline_start_time.elapsed().as_micros() as f64) / 1000.0;
+        record_answer_code(&mut state);
+        let _ = self.save(&state, bp);
+        self.emit(job_id, "workflow_failed", || {
+            self.snapshot(&state, bp).to_value()
+        });
+        return (state, Some(clean_err_msg));
     }
 
     /// Runs a job's compensations, newest first, and records a trace for
@@ -1047,10 +1093,8 @@ impl PipelineManager {
                         finished_at: now_utc(),
                         duration_ms: 0.0,
                     });
-                    return Err(format!(
-                        "loop step '{}' failed at item {}: {}",
-                        step.id, i, err_str
-                    ));
+                    // The item's own error, so it maps as a step's does.
+                    return Err(err_str);
                 }
                 loop_results.push(Value::Object(vmap! {
                     "_error" => message,
@@ -1268,10 +1312,7 @@ impl PipelineManager {
             // 3. Middleware Wildcard '*'
             for mw in &bp.middlewares {
                 for ec in &mw.exceptions {
-                    if ec.exception == "*"
-                        || ec.exception.eq_ignore_ascii_case("exception")
-                        || ec.exception.eq_ignore_ascii_case("error")
-                    {
+                    if is_catch_all(&ec.exception) {
                         return Some(ec.clone());
                     }
                 }
@@ -1841,6 +1882,7 @@ impl PipelineManager {
             route_output: None,
             status_code: kept_code,
             route_status_code: None,
+            error_headers: Default::default(),
         };
 
         self.receive_signal(&mut state, &susp.step_id, name, data, by, timed_out);
@@ -2018,6 +2060,7 @@ impl PipelineManager {
             route_output: None,
             status_code: answered,
             route_status_code: endpoint.map(route_success_code),
+            error_headers: Default::default(),
         };
 
         let _ = self.save(&state, &bp);
@@ -2215,6 +2258,7 @@ impl IWorkflowEngine for PipelineManager {
             route_output: None,
             status_code: Some(202),
             route_status_code: None,
+            error_headers: Default::default(),
         };
         let _ = self.save(&state, &bp);
         let snap = self.snapshot(&state, &bp);
@@ -2402,4 +2446,12 @@ fn client_host_of(payload: &ValueMap) -> String {
         .find(|s| !s.is_empty())
         .unwrap_or("127.0.0.1")
         .to_string()
+}
+
+/// An `exceptions` entry that matches any error: `*`, `exception` or
+/// `error` (the global handler matches as `*`).
+fn is_catch_all(exception: &str) -> bool {
+    exception == "*"
+        || exception.eq_ignore_ascii_case("exception")
+        || exception.eq_ignore_ascii_case("error")
 }

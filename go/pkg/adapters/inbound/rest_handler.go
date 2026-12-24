@@ -242,6 +242,15 @@ func RegisterLiveRoutesWithConfig(
 		case opts.ExposeErrorDetails && err != nil:
 			msg = err.Error()
 		}
+		// The headers of the exceptions entry or global handler that mapped
+		// the failure (the tutorial's 1), under the job's own.
+		if state != nil {
+			for k, v := range state.ErrorHeaders {
+				if c.Writer.Header().Get(k) == "" {
+					c.Header(k, v)
+				}
+			}
+		}
 		c.JSON(code, gin.H{"error": errType, "detail": msg, "status_code": code, "job_id": jobID, "status": status})
 	}
 

@@ -1256,6 +1256,10 @@ pub struct ExecutionState {
     pub error: Option<String>,
     pub error_code: Option<i32>,
     pub error_type: Option<String>,
+    /// The headers of the `exceptions` entry or global handler that mapped
+    /// the job's failure, which its answer carries (the tutorial's issue 1).
+    /// Empty when nothing mapped it.
+    pub error_headers: BTreeMap<String, String>,
     /// The HTTP code the request that ran the job was answered with (D29):
     /// a declared route's code (its own, or a settle step's), the failure's
     /// code, or 202 for `/initiate`. None until the job is answered, and for
@@ -1349,6 +1353,17 @@ impl ExecutionState {
         if let Some(code) = self.status_code {
             m.insert("status_code".to_string(), Value::Int(code as i64));
         }
+        if !self.error_headers.is_empty() {
+            m.insert(
+                "error_headers".to_string(),
+                Value::Object(
+                    self.error_headers
+                        .iter()
+                        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                        .collect(),
+                ),
+            );
+        }
         Value::Object(m)
     }
 
@@ -1396,6 +1411,15 @@ impl ExecutionState {
                 .and_then(|x| x.as_str())
                 .map(|s| s.to_string()),
             status_code: get_i64(m, "status_code").map(|c| c as i32),
+            error_headers: m
+                .get("error_headers")
+                .and_then(|x| x.as_object())
+                .map(|h| {
+                    h.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default(),
             route_status_code: None,
         })
     }

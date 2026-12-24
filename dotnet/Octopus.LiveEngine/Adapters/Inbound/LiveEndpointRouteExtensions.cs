@@ -1110,6 +1110,21 @@ public static class LiveEndpointRouteExtensions
                         }
 
                         var existingState = await workflowUseCase.GetExecutionStateAsync(jobId);
+                        // The headers of the exceptions entry or global handler that
+                        // mapped the failure (the tutorial's 1), under the job's own.
+                        foreach (var (hk, hv) in existingState?.ErrorHeaders ?? new Dictionary<string, string>())
+                        {
+                            ctx.Response.Headers[hk] = hv;
+                        }
+                        // The core mapped the failure when the job ran (the step's,
+                        // the middlewares' or the global handler's entry): its code,
+                        // message and type are the answer, not the raw exception's.
+                        if (existingState is { Status: ExecutionStatus.FAILED or ExecutionStatus.ROLLED_BACK, ErrorCode: int recorded and >= 400 and < 600 })
+                        {
+                            statusCode = recorded;
+                            if (!string.IsNullOrWhiteSpace(existingState.Error)) errorDetail = existingState.Error;
+                            if (!string.IsNullOrWhiteSpace(existingState.ErrorType)) errorName = existingState.ErrorType;
+                        }
                         if (existingState != null)
                         {
                             existingState.Status = ExecutionStatus.FAILED;
@@ -1185,6 +1200,21 @@ public static class LiveEndpointRouteExtensions
                         }
 
                         var existingState = await workflowUseCase.GetExecutionStateAsync(jobId);
+                        // The headers of the exceptions entry or global handler that
+                        // mapped the failure (the tutorial's 1), under the job's own.
+                        foreach (var (hk, hv) in existingState?.ErrorHeaders ?? new Dictionary<string, string>())
+                        {
+                            ctx.Response.Headers[hk] = hv;
+                        }
+                        // The core mapped the failure when the job ran (the step's,
+                        // the middlewares' or the global handler's entry): its code,
+                        // message and type are the answer, not the raw exception's.
+                        if (existingState is { Status: ExecutionStatus.FAILED or ExecutionStatus.ROLLED_BACK, ErrorCode: int recorded and >= 400 and < 600 })
+                        {
+                            statusCode = recorded;
+                            if (!string.IsNullOrWhiteSpace(existingState.Error)) errorDetail = existingState.Error;
+                            if (!string.IsNullOrWhiteSpace(existingState.ErrorType)) errorName = existingState.ErrorType;
+                        }
                         if (existingState != null)
                         {
                             existingState.Status = ExecutionStatus.FAILED;

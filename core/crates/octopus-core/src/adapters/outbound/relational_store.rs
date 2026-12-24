@@ -689,6 +689,7 @@ impl RelationalStateStore {
             error_type: non_empty(col(16)),
             status_code: col(17).as_i64().map(|c| c as i32),
             route_status_code: None,
+            error_headers: Default::default(),
             route_output: None,
         }
     }

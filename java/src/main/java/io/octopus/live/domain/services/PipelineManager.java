@@ -495,9 +495,17 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 try {
                     executeLoopStep(step, blueprint, state);
                 } catch (LoopItemFailure failure) {
-                    // The loop has added the step's FAILED trace.
+                    // The loop has added the step's FAILED trace. The item's
+                    // own error is what the step's exceptions, the
+                    // middlewares' and the global handler map, as for any
+                    // step (the tutorial's 23).
                     double durationMs = (System.nanoTime() - loopStart) / 1_000_000.0;
-                    throw failStep(step, blueprint, state, failure, loopStartIso, durationMs, sagaActions, jobId, startNanos, 0);
+                    Exception itemError = failure.getCause() instanceof Exception cause ? cause : failure;
+                    throw failStep(step, blueprint, state, itemError, loopStartIso, durationMs, sagaActions, jobId, startNanos, 0);
+                }
+                // A loop step is compensated like any other (the tutorial's 24).
+                if (step.getCompensation() != null && !step.getCompensation().trim().isEmpty()) {
+                    sagaActions.add(new SagaManager.SagaAction(step.getId(), step.getCompensation(), new HashMap<>(state.getData())));
                 }
                 stepIndex++;
                 continue;
@@ -665,9 +673,17 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         if (excCfg != null) {
             String msg = excCfg.getMessage() != null && !excCfg.getMessage().isBlank() ? excCfg.getMessage() : ex.getMessage();
             int code = excCfg.getCode() != 0 ? excCfg.getCode() : 400;
+            // A catch-all (`*`, `exception`, `throwable`, the global handler)
+            // names the error's own type, not `*` (the tutorial's 4).
+            String errType = isCatchAll(excCfg.getException())
+                ? (ex instanceof OctopusMiddlewareException mw && mw.getErrorName() != null && !mw.getErrorName().isBlank()
+                    ? mw.getErrorName() : ex.getClass().getSimpleName())
+                : excCfg.getException();
             state.setError(msg);
             state.setErrorCode(code);
-            state.setErrorType(excCfg.getException());
+            state.setErrorType(errType);
+            // The entry's headers go with the answer (the tutorial's 1).
+            state.setErrorHeaders(excCfg.getHeaders());
 
             if (excCfg.getActivity() != null && !excCfg.getActivity().isBlank() && activityExecutor != null) {
                 StringWriter sw = new StringWriter();
@@ -675,9 +691,9 @@ public class PipelineManager implements ILiveWorkflowUseCase {
                 String stackTrace = sw.toString();
 
                 Map<String, Object> actPayload = new HashMap<>();
-                actPayload.put("exception", excCfg.getException());
-                actPayload.put("error", excCfg.getException());
-                actPayload.put("error_type", ex.getClass().getSimpleName());
+                actPayload.put("exception", errType);
+                actPayload.put("error", errType);
+                actPayload.put("error_type", isCatchAll(excCfg.getException()) ? errType : ex.getClass().getSimpleName());
                 actPayload.put("error_message", ex.getMessage() != null ? ex.getMessage() : "");
                 actPayload.put("message", msg);
                 actPayload.put("status_code", code);
@@ -1158,7 +1174,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             for (var mw : blueprint.getMiddlewares()) {
                 if (mw.getExceptions() == null) continue;
                 for (var ec : mw.getExceptions()) {
-                    if ("*".equals(ec.getException()) || "exception".equalsIgnoreCase(ec.getException()) || "throwable".equalsIgnoreCase(ec.getException())) {
+                    if (isCatchAll(ec.getException())) {
                         return ec;
                     }
                 }
@@ -1343,5 +1359,10 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         if (payload == null) return new HashMap<>();
         WorkflowBlueprint.MaskConfigResult maskCfg = blueprint.getMaskConfig(step);
         return MaskingService.maskPayload(payload, maskCfg.getFields(), maskCfg.getMaskValue());
+    }
+
+    /** An exceptions entry that matches any error: `*`, `exception` or `throwable` (the global handler matches as `*`). */
+    private static boolean isCatchAll(String exception) {
+        return "*".equals(exception) || "exception".equalsIgnoreCase(exception) || "throwable".equalsIgnoreCase(exception);
     }
 }
