@@ -577,7 +577,8 @@ public class VisualizerService implements IVisualizerUseCase {
             String excLower = excName.toLowerCase();
             if (excLower.contains("rate")) {
                 subLbl = "(Async Rate Limit Audit)";
-                excEdgeLbl = "⚠️ 429 RateLimitExceeded\n(Quota > 60 req/min)";
+                excEdgeLbl = "⚠️ 429 RateLimitExceeded\n("
+                        + io.octopus.live.domain.services.middleware.MiddlewarePipeline.rateLimitQuota(bp.getMiddlewares()) + ")";
                 termLbl = "🛑 429 TOO MANY REQUESTS";
                 termId = "node__failed_term_429";
             } else if (excLower.contains("ip") || excLower.contains("denied")) {

@@ -2315,10 +2315,21 @@ impl IWorkflowEngine for PipelineManager {
                 return Err("a webhook signal needs its job's URL, or a correlate value".into())
             }
         };
-        // The job's own URL names a job of this workflow, or one not
-        // started yet.
+        // The job's own URL names a job of this workflow. The job is stored
+        // from the request that starts it, before an activity can hand its
+        // URL out, so an unknown job is a URL built wrong: it answers 404,
+        // not a kept signal that tells the provider all is well (the
+        // tutorial's 35).
         let stored = match &d.job_id {
-            Some(id) => self.state_store.read().unwrap().get_state(id).ok(),
+            Some(id) => match self.state_store.read().unwrap().get_state(id) {
+                Ok(st) => Some(st),
+                Err(_) => {
+                    return Err(format!(
+                        "no job {:?}: a job's own webhook URL names a job that has started",
+                        id
+                    ))
+                }
+            },
             None => None,
         };
         if stored

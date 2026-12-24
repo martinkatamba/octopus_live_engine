@@ -260,8 +260,10 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             )
         else:
             if isinstance(state_store, str) or persistence or sqlite_path or duckdb_path or redis_url:
+                # `sqlite_path=` (and the others) imply their store, as on the
+                # core; up to 9.0.0 the Python engine kept jobs in memory then.
                 self.state_store = StoreFactory.create(
-                    store_type=state_store if isinstance(state_store, str) else store_cfg.get("store"),
+                    store_type=state_store if isinstance(state_store, str) else (store_cfg.get("store") or _implied_store(store_cfg)),
                     config=store_cfg,
                     **kwargs
                 )
@@ -885,15 +887,20 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                 # registered name runs that function after each response, as
                 # on the core.
                 ad_hoc = factory_or_cls is None and mw_cfg.type == "post-request" and bool(mw_cfg.activity)
-                # Check if already in resolved by matching name or instance
-                already_present = bool(mw_name) and any(
-                    getattr(m, "name", None) == mw_name or m.__class__.__name__ == mw_name
-                    for m in resolved
-                )
+                # Already there: an instance with this entry's name. Matched by
+                # name, not class: a hook is built as a ResponseAuditMiddleware
+                # under its own name, and a real ResponseAuditMiddleware entry
+                # listed after it was taken for it and dropped (the tutorial's
+                # 28). The class counts only for an object without a name.
+                def same_entry(m: Any) -> bool:
+                    own = getattr(m, "name", None)
+                    return own == mw_name if own else m.__class__.__name__ == mw_name
+
+                already_present = bool(mw_name) and any(same_entry(m) for m in resolved)
                 if already_present:
                     # Update excludes/includes/exceptions on existing instance if provided in YAML
                     for m in resolved:
-                        if getattr(m, "name", None) == mw_name or m.__class__.__name__ == mw_name:
+                        if same_entry(m):
                             if hasattr(m, "excludes") and mw_cfg.excludes:
                                 m.excludes = list(set(m.excludes + mw_cfg.excludes))
                             if hasattr(m, "includes") and mw_cfg.includes:
@@ -1036,7 +1043,15 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         exceptions = [e for i in auth_at for e in (getattr(resolved[i], "exceptions", None) or [])]
         check = CoreAuthCheck(found[1], exceptions, self.activity_executor)
         check.core_engine = self.core
+        self._stores_for(check)
         return resolved[:auth_at[-1] + 1] + [check] + resolved[auth_at[-1] + 1:]
+
+    def _stores_for(self, check: Any) -> None:
+        """The engine's stores, so the check's refusals (no credential, or
+        two) are stored and listed like any middleware's (the tutorial's
+        26); they had a job ID but no job."""
+        check.state_store = self.state_store
+        check.durable_store = self.durable_store
 
     def _with_python_auth_check(self, resolved: List[Any]) -> List[Any]:
         auth_at = [i for i, m in enumerate(resolved) if self._is_auth_middleware(m)]
@@ -1050,6 +1065,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         if not covers:
             return resolved
         check = AuthCheckMiddleware(covers, exceptions, self.activity_executor)
+        self._stores_for(check)
         return resolved[:auth_at[-1] + 1] + [check] + resolved[auth_at[-1] + 1:]
 
     # FastAPI Application Factory
@@ -1138,7 +1154,11 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                 routes=app.routes,
             )
 
-            # Detect auth mechanisms from resolved middlewares or api_key
+            # Every auth mechanism found: a bearer middleware, an API key
+            # middleware, the engine's API key. Each route lists the ones that
+            # cover it: as alternatives under `auth: any`, all together under
+            # `auth: all`. Up to 9.0.0 only one scheme was listed, the bearer
+            # one when both were there (the tutorial's 31).
             security_schemes: Dict[str, Any] = {}
             bearer_mws = [m for m in resolved_middlewares if "Bearer" in getattr(m, "name", m.__class__.__name__)]
             api_key_mws = [m for m in resolved_middlewares if "ApiKey" in getattr(m, "name", m.__class__.__name__)]
@@ -1150,7 +1170,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                     "bearerFormat": "JWT",
                     "description": "Enter your Bearer / JWT token (e.g. obtained via /auth/login)"
                 }
-            elif api_key or api_key_mws:
+            if api_key or api_key_mws:
                 security_schemes["ApiKeyAuth"] = {
                     "type": "apiKey",
                     "in": "header",
@@ -1158,41 +1178,37 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                     "description": "Enter your API Key"
                 }
 
+            def covers(mws: List[Any], path: str) -> bool:
+                return any(not RouteMatcher.should_skip(path, getattr(m, "excludes", []), getattr(m, "includes", []))
+                           for m in mws)
+
+            auth_any = any(str(getattr(m, "auth_mode", "") or "").strip().lower() == "any"
+                           for m in bearer_mws + api_key_mws)
+
             if security_schemes:
                 components = openapi_schema.setdefault("components", {})
                 components["securitySchemes"] = security_schemes
 
                 paths = openapi_schema.get("paths", {})
                 for path, path_item in paths.items():
-                    requires_auth = False
+                    schemes = []
+                    if bearer_mws and covers(bearer_mws, path):
+                        schemes.append("HTTPBearer")
+                    if api_key_mws and covers(api_key_mws, path):
+                        schemes.append("ApiKeyAuth")
                     path_sec: List[Dict[str, List[str]]] = []
-
-                    if bearer_mws:
-                        for m in bearer_mws:
-                            ex = getattr(m, "excludes", [])
-                            inc = getattr(m, "includes", [])
-                            if not RouteMatcher.should_skip(path, ex, inc):
-                                requires_auth = True
-                                path_sec.append({"HTTPBearer": []})
-                                break
-                    elif api_key_mws:
-                        for m in api_key_mws:
-                            ex = getattr(m, "excludes", [])
-                            inc = getattr(m, "includes", [])
-                            if not RouteMatcher.should_skip(path, ex, inc):
-                                requires_auth = True
-                                path_sec.append({"ApiKeyAuth": []})
-                                break
-                    elif api_key:
-                        requires_auth = True
-                        path_sec.append({"ApiKeyAuth": []})
+                    if auth_any:
+                        path_sec = [{name: []} for name in schemes]
+                    elif schemes:
+                        path_sec = [{name: [] for name in schemes}]
+                    if api_key and path != "/health":
+                        # The engine's key guards every route but /health,
+                        # whichever credentials the middlewares take.
+                        path_sec = [dict(req, ApiKeyAuth=[]) for req in path_sec] or [{"ApiKeyAuth": []}]
 
                     for method_name, op in path_item.items():
                         if isinstance(op, dict):
-                            if requires_auth:
-                                op["security"] = path_sec
-                            else:
-                                op["security"] = []
+                            op["security"] = path_sec
 
             app.openapi_schema = openapi_schema
             return app.openapi_schema

@@ -1943,6 +1943,32 @@ def blueprint_to_x6_graph(
                         if not any(e.get("exception") == exc.get("exception") and e.get("activity") == exc.get("activity") for e in exc_configs):
                             exc_configs.append(exc_item)
 
+    def _rate_limit_quota(mws: Any) -> str:
+        """"Quota: <limit> req/<window>s" for the blueprint's rate limit
+        middleware, as the refusal's own detail says it, with the defaults
+        it runs with (60 in 60 seconds). It was fixed at "60 req/min" (the
+        tutorial's 29)."""
+        for mw in mws if isinstance(mws, list) else []:
+            if not isinstance(mw, dict):
+                continue
+            if str(mw.get("name") or "").lower() not in ("ratelimitmiddleware", "ratelimit", "ratelimiter"):
+                continue
+            cfg = dict(mw.get("config") or {})
+            cfg.update({k: v for k, v in mw.items() if k != "config"})
+
+            def num(*keys: str) -> int:
+                for k in keys:
+                    try:
+                        n = int(cfg.get(k))
+                        if n > 0:
+                            return n
+                    except (TypeError, ValueError):
+                        continue
+                return 60
+
+            return f"Quota: {num('limit', 'default_limit')} req/{num('window_seconds', 'window')}s"
+        return "Quota exceeded"
+
     # Collect step-level exceptions only from current visualized route steps
     def _collect_step_exceptions(steps_list: List[Any]):
         if not isinstance(steps_list, list):
@@ -2088,7 +2114,7 @@ def blueprint_to_x6_graph(
             term_id = "node__failed_term_500"
         elif "rate" in exc_name.lower():
             sub_lbl = "(Async Rate Limit Audit)"
-            exc_edge_lbl = f"⚠️ 429 RateLimitExceeded\n(Quota > 60 req/min)"
+            exc_edge_lbl = f"⚠️ 429 RateLimitExceeded\n({_rate_limit_quota(all_blueprint_middlewares)})"
             term_lbl = "🛑 429 TOO MANY REQUESTS"
             term_id = "node__failed_term_429"
         elif "ip" in exc_name.lower() or "denied" in exc_name.lower():

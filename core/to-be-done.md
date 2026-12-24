@@ -3015,6 +3015,60 @@ through the Python SDK.
               and the declared routes too, in every SDK, as Java's README
               already said. The code is unchanged: loosening it would open
               routes that teams may rely on the key to close.
+        - [x] 20 (the core, so Rust and Python on the core; Python's own
+              engine): a store set in code wins over a blueprint's
+              `persistence:` store, as the reference says. The core's
+              `set_state_store` now marks the store as the host's, as
+              `set_host_state_store` (which .NET uses) did; Python's own
+              engine kept jobs in memory when `sqlite_path=` came without
+              `store`. `python/tests/test_code_store_wins.py`.
+        - [x] 28 (Python): middleware entries are matched by name, so a
+              `post-request` hook listed first no longer swallows a
+              `ResponseAuditMiddleware` entry.
+        - [x] 29 (the core, Go, Java, Python's own engine): the
+              visualizer's rate-limit label is built from the middleware's
+              `limit` and `window_seconds` ("Quota: 5 req/30s").
+        - [x] 30 (docs): the reference warns against reading a core-written
+              SQLite store with another SQLite library in the same process.
+              A read API for the store isn't added.
+        - [x] 31 (Python): the API docs list the bearer and the API key
+              schemes when both middlewares are there, as alternatives
+              under `auth: any` and together under `auth: all`, with the
+              engine key required beside them.
+              `python/tests/test_host_fixes.py` covers 26, 28, 29 and 31.
+        - [x] 26 (Python, both engines): the engine's auth check's refusals
+              (no credential, 401; two, 400) are stored and listed like
+              any middleware's refusal. The check was built without the
+              engine's stores.
+        - [ ] Only Python stores a middleware's refusal as a failed job.
+              Go, Java, .NET and Rust answer it with an `X-Job-ID` and
+              store nothing. Store them everywhere, or document that only
+              Python does.
+        - [x] 35 (the core, so Rust, .NET and Python; Go): a job's own
+              webhook URL for a job the store doesn't have answers `404
+              NotFound` and keeps nothing. Conformance `064`. Java and
+              Python's own engine have no webhook waits.
+        - [x] 32, the docs: the reference said only the in-memory stores
+              lose paused jobs; it now says every store loses the waits
+              (the job stays, `202` for ever, `404 NoSuspension`).
+        - [ ] 32, the engines: keep waits (and kept early signals) in the
+              job store and start their timers again when the engine
+              starts. Needs a decision: the wait store for each store kind
+              (SQLite, Postgres, Redis, the hosts' own), and which engine
+              of several sharing a store restarts a timer. Marking stranded
+              jobs `FAILED` at start-up instead would fail the jobs another
+              engine sharing the store still holds.
+        - [ ] 33: a signal's data isn't checked before the wait is taken.
+              Needs a decision on where the check lives. Python checks a
+              route's `input_model` with pydantic in the host; the core and
+              Go only carry the name. Checking a signal in the host, before
+              the core's call, would answer `422` (and show the model) to a
+              caller the wait's `roles` refuse, since the core checks the
+              caller and takes the wait in one call. Options: a core call
+              that checks the caller and the open wait without taking it,
+              then the host's model check, then the take; or a small field
+              schema in the blueprint (`signal_fields: {approved: bool}`)
+              the core checks itself, on every engine.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's

@@ -110,19 +110,26 @@ impl Engine {
 
     // --- Wiring ---
 
+    /// Keeps the jobs in `store`, set in code: a blueprint's `persistence:`
+    /// store then doesn't replace it, as the reference says ("a store the
+    /// host sets in code wins"); its Temporal settings still apply. Up to
+    /// core 0.10 a blueprint registered later replaced it (the tutorial's 20).
     pub fn set_state_store(&mut self, store: Arc<dyn IStateStore>) {
+        self.install_state_store(store);
+        self.host_store = true;
+    }
+
+    /// Keeps the jobs in a store the host provides, such as an SDK's own; the
+    /// same as [`Engine::set_state_store`].
+    pub fn set_host_state_store(&mut self, store: Arc<dyn IStateStore>) {
+        self.set_state_store(store);
+    }
+
+    fn install_state_store(&mut self, store: Arc<dyn IStateStore>) {
         self.in_memory_store = None;
         self.state_store = store.clone();
         self.pipeline_manager.set_state_store(store.clone());
         self.visualizer_service.set_state_store(store);
-    }
-
-    /// Keeps the jobs in a store the host provides, such as an SDK's own. A
-    /// blueprint's `persistence:` store then doesn't replace it; its Temporal
-    /// settings still apply.
-    pub fn set_host_state_store(&mut self, store: Arc<dyn IStateStore>) {
-        self.set_state_store(store);
-        self.host_store = true;
     }
 
     /// Back to an in-memory store, after [`Engine::set_host_state_store`]:
@@ -131,7 +138,7 @@ impl Engine {
     pub fn use_in_memory_state_store(&mut self) {
         let mem = InMemoryStateStore::new();
         mem.set_limit(self.options.max_stored_executions);
-        self.set_state_store(mem.clone());
+        self.install_state_store(mem.clone());
         self.in_memory_store = Some(mem);
         self.host_store = false;
     }
@@ -241,7 +248,7 @@ impl Engine {
         if !self.host_store && !store_type.is_empty() && store_type != "inmemory" {
             let factory = StoreFactory::new();
             let st = factory.create(store_type, Some(persistence));
-            self.set_state_store(st);
+            self.install_state_store(st);
         }
         self.configure_temporal_if_present(bp);
     }
@@ -1347,6 +1354,30 @@ steps:
         assert!(!same(&engine.state_store, &host));
         assert!(engine.in_memory_store.is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// The tutorial's 20: a store set in code stays when a blueprint
+    /// registered later names one.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_store_set_in_code_stays_when_a_blueprint_names_one() {
+        fn same(a: &Arc<dyn IStateStore>, b: &Arc<dyn IStateStore>) -> bool {
+            std::ptr::eq(Arc::as_ptr(a) as *const (), Arc::as_ptr(b) as *const ())
+        }
+        let path = std::env::temp_dir().join(format!(
+            "octopus-code-store-{}.sqlite",
+            unix_nanos_for_test()
+        ));
+        let blueprint = format!(
+            "workflow_name: kept\nversion: \"1.0.0\"\npersistence:\n  store: sqlite\n  sqlite_path: \"{}\"\nsteps:\n  - id: a\n    activity: A\n",
+            path.display()
+        );
+        let mut engine = Engine::new("");
+        let code: Arc<dyn IStateStore> = InMemoryStateStore::new();
+        engine.set_state_store(code.clone());
+        engine.register_blueprint_yaml(&blueprint).unwrap();
+        assert!(same(&engine.state_store, &code));
+        assert!(!path.exists(), "the blueprint's store was opened");
     }
 
     #[cfg(feature = "sqlite")]
@@ -3270,6 +3301,37 @@ steps:
             .execute_sync("orders", vmap! { "applicant" => "a-8" })
             .unwrap();
         assert_eq!(other.status, ExecutionStatus::AwaitingSignal);
+    }
+
+    /// The tutorial's 35: a job's own URL for a job that doesn't exist is a
+    /// URL built wrong. It answers 404 and keeps nothing, so the provider
+    /// knows; it used to answer 202 and keep the signal for an hour.
+    #[test]
+    fn a_jobs_own_webhook_url_for_no_job_answers_404() {
+        std::env::set_var("OCTOPUS_TEST_WEBHOOK_KEY_35", "wk");
+        let (engine, _) = waiting_engine(
+            "k",
+            &webhook_yaml("{name: carrier, source: webhook, verify: {api_key: {header: X-Key, secret_env: OCTOPUS_TEST_WEBHOOK_KEY_35}}}"),
+        );
+        let hook = |id: &str| {
+            engine.call_webhook(
+                "orders",
+                "carrier",
+                Some(id),
+                &headers(&[("X-Key", "wk")]),
+                br#"{"status":"delivered"}"#,
+            )
+        };
+        let nobody = hook("job_00000000-0000-0000-0000-000000000000");
+        assert_eq!(nobody.status, 404);
+        assert_eq!(body_of(&nobody, "error").as_str(), Some("NotFound"));
+        // A job that exists still gets it.
+        let st = engine.execute_sync("orders", ValueMap::new()).unwrap();
+        assert_eq!(hook(&st.job_id).status, 202);
+        assert_eq!(
+            settled(&engine, &st.job_id).status,
+            ExecutionStatus::Completed
+        );
     }
 
     // --- D32: job IDs and repeats ---

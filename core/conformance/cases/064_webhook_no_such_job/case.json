@@ -1,0 +1,93 @@
+{
+  "description": "A job's own webhook URL naming no job answers 404 and keeps nothing (the tutorial's 35); it used to answer 202 and keep the signal, so a URL built wrong failed silently. The job is stored from the request that starts it, so a provider can't call before it exists. The real job's URL still works.",
+  "pending": {
+    "until": "D24",
+    "engines": [
+      "python",
+      "java"
+    ]
+  },
+  "workflow": "conf_webhook_no_job",
+  "env": {
+    "CONF_CARRIER_SECRET": "conf-carrier-secret"
+  },
+  "activities": {
+    "Dispatch": [
+      {
+        "return": {
+          "dispatched": true
+        }
+      }
+    ],
+    "RecordDelivery": [
+      {
+        "return": {
+          "recorded": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {
+        "job_id": "conf-job-064"
+      },
+      "expect": {
+        "status": "AWAITING_SIGNAL",
+        "calls": {
+          "RecordDelivery": 0
+        }
+      },
+      "then": [
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_no_job/webhook/carrier_update/conf-job-nobody",
+            "headers": {
+              "X-Signature": "7690f49962672472f6896e2fe509a38ce7a3a0f90de5f9f0580941e163b359cb",
+              "Content-Type": "application/json"
+            },
+            "raw_body": "{\"status\":\"delivered\"}"
+          },
+          "expect": {
+            "http_status": 404,
+            "http_body": {
+              "error": "NotFound"
+            },
+            "calls": {
+              "RecordDelivery": 0
+            },
+            "stored": {
+              "status": "AWAITING_SIGNAL"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/api/v1.0.0/conf_webhook_no_job/webhook/carrier_update/{job_id}",
+            "headers": {
+              "X-Signature": "7690f49962672472f6896e2fe509a38ce7a3a0f90de5f9f0580941e163b359cb",
+              "Content-Type": "application/json"
+            },
+            "raw_body": "{\"status\":\"delivered\"}"
+          },
+          "settle": true,
+          "expect": {
+            "http_status": 202,
+            "http_body": {
+              "job_id": "{job_id}",
+              "status": "accepted"
+            },
+            "calls": {
+              "RecordDelivery": 1
+            },
+            "stored": {
+              "status": "COMPLETED"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

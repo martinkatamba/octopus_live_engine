@@ -238,6 +238,26 @@ def test_a_webhook_on_the_shared_url(tmp_path, monkeypatch):
     assert "_signal_paths" not in r.json()
 
 
+
+def test_a_jobs_own_webhook_url_for_no_job_answers_404(tmp_path, monkeypatch):
+    """The tutorial's 35: it used to answer 202 and keep the signal, so a
+    callback URL built wrong failed silently."""
+    monkeypatch.setenv("D24_TEST_SECRET", SECRET)
+    e, calls = _engine(tmp_path, ORDERS, "orders")
+    client = TestClient(e.create_api_app(api_key=KEY))
+    st = asyncio.run(e.execute_sync("orders", {"order_id": "ord-2"}))
+    raw = json.dumps({"type": "payment.succeeded", "data": {"order_id": "ord-2"}}).encode()
+    headers = {"X-Signature": "sha256=" + hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest(),
+               "Content-Type": "application/json"}
+    r = client.post("/api/v1.0.0/orders/webhook/payment_result/job_00000000-0000-0000-0000-000000000000",
+                    content=raw, headers=headers)
+    assert r.status_code == 404
+    assert r.json()["error"] == "NotFound"
+    r = client.post(f"/api/v1.0.0/orders/webhook/payment_result/{st.job_id}", content=raw, headers=headers)
+    assert (r.status_code, r.json()) == (202, {"job_id": st.job_id, "status": "accepted"})
+    assert _settled(e, st.job_id).status == ExecutionStatus.COMPLETED
+
+
 @pytest.mark.parametrize(
     "step, message",
     [
