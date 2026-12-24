@@ -1024,7 +1024,7 @@ func (p *PipelineManager) maskPayload(payload map[string]interface{}, bp *models
 	if bp == nil {
 		return copyMap(payload)
 	}
-	fields, maskVal := bp.GetMaskConfig(step)
+	fields, maskVal := bp.StepMaskConfig(step)
 	return MaskPayload(payload, fields, maskVal)
 }
 
@@ -1041,8 +1041,10 @@ func (p *PipelineManager) snapshot(state *models.ExecutionState, bp *models.Work
 	}
 	cp.Traces = make([]models.StepExecutionTrace, len(state.Traces))
 	for i, t := range state.Traces {
-		t.InputPayload = MaskPayload(t.InputPayload, fields, maskValue)
-		t.OutputPayload = MaskPayload(t.OutputPayload, fields, maskValue)
+		// A step's own mask_value stays on its trace (the tutorial's 17).
+		stepValue := bp.MaskValueForStepID(t.StepID)
+		t.InputPayload = MaskPayload(t.InputPayload, fields, stepValue)
+		t.OutputPayload = MaskPayload(t.OutputPayload, fields, stepValue)
 		cp.Traces[i] = t
 	}
 	p.applyAsyncOutcomes(&cp, fields, maskValue)

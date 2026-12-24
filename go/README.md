@@ -441,7 +441,7 @@ put this line at the top of its `main` package:
 
 ## Who can see the visualizer
 
-The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`octopus_live.NewLiveEngine("<key>")`), they require it in the `X-API-Key` header instead, from anywhere. `/health`, `/execute`, `/initiate` and your declared routes are not affected by this rule.
+The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`octopus_live.NewLiveEngine("<key>")`), they require it in the `X-API-Key` header instead, from anywhere. The key then guards `/execute`, `/initiate` and your declared routes too: a request without it gets 401. `/health` stays open. To guard only the tooling, leave the key out and set a `ToolingAuthorizer` (below).
 
 ```go
 import "github.com/martinkatamba/octopus_live_engine/go/pkg/domain/models"

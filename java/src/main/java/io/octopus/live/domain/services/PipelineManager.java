@@ -1261,11 +1261,13 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         }
         for (StepExecutionTrace t : cp.getTraces()) {
             if (t == null) continue;
+            // A step's own mask_value stays on its trace (the tutorial's 17).
+            String stepValue = blueprint.maskValueForStepId(t.getStepId());
             if (t.getInputPayload() != null) {
-                t.setInputPayload(MaskingService.maskPayload(t.getInputPayload(), m.getFields(), m.getMaskValue()));
+                t.setInputPayload(MaskingService.maskPayload(t.getInputPayload(), m.getFields(), stepValue));
             }
             if (t.getOutputPayload() != null) {
-                t.setOutputPayload(MaskingService.maskPayload(t.getOutputPayload(), m.getFields(), m.getMaskValue()));
+                t.setOutputPayload(MaskingService.maskPayload(t.getOutputPayload(), m.getFields(), stepValue));
             }
         }
         return cp;
@@ -1402,7 +1404,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             Map<String, Object> payload
     ) {
         if (payload == null) return new HashMap<>();
-        WorkflowBlueprint.MaskConfigResult maskCfg = blueprint.getMaskConfig(step);
+        WorkflowBlueprint.MaskConfigResult maskCfg = blueprint.stepMaskConfig(step);
         return MaskingService.maskPayload(payload, maskCfg.getFields(), maskCfg.getMaskValue());
     }
 

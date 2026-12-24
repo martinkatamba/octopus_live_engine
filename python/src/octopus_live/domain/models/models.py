@@ -80,7 +80,10 @@ class WorkflowStep:
 class MaskingConfig:
     enabled: bool = True
     fields: List[str] = dc_field(default_factory=list)
-    mask_value: str = "********"
+    # Empty when not given, so a block without one (a step's, say) doesn't
+    # reset a mask_value set elsewhere to the default; the default,
+    # "********", is get_mask_config's (the tutorial's 17).
+    mask_value: str = ""
 
 
 @dataclass
@@ -534,6 +537,39 @@ class WorkflowBlueprint:
                 add_fields(step.mask_fields)
 
         return fields, mask_value
+
+    def step_mask_config(self, step: Optional[WorkflowStep] = None) -> tuple[List[str], str]:
+        """What a step's payloads are masked with: every field masked
+        anywhere in the blueprint (a step's fields are hidden in every step,
+        not only its own), and the step's own `mask_value` when its
+        `masking` sets one, else the blueprint's. The live stream and traces
+        use it (the tutorial's 16 and 17)."""
+        fields, mask_value = self.all_mask_fields()
+        own = getattr(step, "masking", None) if step is not None else None
+        if own is not None and getattr(own, "enabled", True) and getattr(own, "mask_value", None):
+            mask_value = own.mask_value
+        return fields, mask_value
+
+    def mask_value_for_step_id(self, step_id: str) -> str:
+        """The `mask_value` a stored trace is masked with: its step's own (a
+        `<step>.compensation` trace counts as its step's), found in branches
+        and declared routes too, else the blueprint's."""
+        wanted = step_id[: -len(".compensation")] if step_id.endswith(".compensation") else step_id
+
+        def find(steps: List[WorkflowStep]) -> Optional[WorkflowStep]:
+            for st in steps:
+                if st.id == wanted:
+                    return st
+                if st.condition:
+                    found = find(st.condition.then_steps) or find(st.condition.else_steps)
+                    if found:
+                        return found
+            return None
+
+        step = find(self.steps)
+        for ep in self.api:
+            step = step or find(ep.steps)
+        return self.step_mask_config(step)[1]
 
     def all_mask_fields(self) -> tuple[List[str], str]:
         """Every field masked anywhere in the blueprint: top level and every

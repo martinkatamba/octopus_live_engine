@@ -1158,6 +1158,74 @@ steps:
         }
     }
 
+    /// The tutorial's 16 and 17: a field a step masks is masked in every
+    /// step's live events and traces, not only its own, and the step's own
+    /// `mask_value` stays on its trace (the stored job re-masked it with the
+    /// blueprint's).
+    #[test]
+    fn a_step_s_masked_field_is_masked_everywhere_with_its_own_mask_value_on_its_trace() {
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: cards
+version: "1.0.0"
+masking:
+  fields: [cvv]
+  mask_value: "[hidden]"
+steps:
+  - id: tokenize
+    activity: Tokenize
+    masking:
+      fields: [card_number]
+      mask_value: "[tok]"
+  - id: save
+    activity: Save
+"#,
+            )
+            .unwrap();
+        engine.register_activity_func(
+            "Tokenize",
+            Arc::new(|_: &ValueMap| Ok(vmap! { "token" => "tok_1" })),
+        );
+        engine.register_activity_func(
+            "Save",
+            Arc::new(|_: &ValueMap| Ok(vmap! { "saved" => true })),
+        );
+        let (rx, unsubscribe) = engine.subscribe_events("job-cards").unwrap();
+        let input =
+            vmap! { "job_id" => "job-cards", "card_number" => "4242424242424242", "cvv" => "123" };
+        let st = engine.execute_sync("cards", input).unwrap();
+        let events: Vec<String> = rx.try_iter().map(|e| e.data.to_string()).collect();
+        unsubscribe();
+        assert!(!events.is_empty());
+        for e in &events {
+            assert!(
+                !e.contains("4242424242424242"),
+                "a live event shows the card: {}",
+                e
+            );
+            assert!(!e.contains("\"123\""), "a live event shows the cvv: {}", e);
+        }
+        let stored = engine.get_execution_state(&st.job_id).unwrap();
+        let trace = |id: &str| {
+            stored
+                .traces
+                .iter()
+                .find(|t| t.step_id == id)
+                .unwrap()
+                .clone()
+        };
+        let card = |t: &crate::domain::models::StepExecutionTrace| {
+            t.input_payload
+                .get("card_number")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(card(&trace("tokenize")).as_deref(), Some("[tok]"));
+        assert_eq!(card(&trace("save")).as_deref(), Some("[hidden]"));
+    }
+
     #[test]
     fn a_background_compensation_s_output_is_masked_in_the_stored_job() {
         let mut engine = Engine::new("");

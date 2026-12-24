@@ -3000,6 +3000,19 @@ through the Python SDK.
               stops in each engine (cancelling on the core is an item of
               its own above). Tests: `python/tests/test_d35_retries.py`,
               `go/tests/d35_retries_test.go`, Java's `RetriesTimeoutsTest`.
+        - [x] 16 and 17 (every engine): a field a step masks is masked
+              in every step's live events, not only that step's (each
+              event was masked with its own step's fields alone); the
+              step's own `mask_value` stays on its trace (the stored job
+              re-masked every trace with the blueprint's), and a masking
+              block without a `mask_value` no longer resets the blueprint's
+              to `********`. Tests in each engine
+              (`python/tests/test_step_masking.py`, both engines).
+        - [x] 15 (docs): the Python and Go READMEs said an engine API key
+              guards only the tooling; it guards `/execute`, `/initiate`
+              and the declared routes too, in every SDK, as Java's README
+              already said. The code is unchanged: loosening it would open
+              routes that teams may rely on the key to close.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's

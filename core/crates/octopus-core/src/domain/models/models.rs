@@ -301,7 +301,7 @@ impl MaskingConfig {
             return Some(Self {
                 enabled: true,
                 fields,
-                mask_value: "********".to_string(),
+                mask_value: String::new(),
             });
         }
         let map = v.as_object()?;
@@ -310,12 +310,12 @@ impl MaskingConfig {
         if fields.is_empty() {
             fields = to_string_vec(map.get("mask_fields"));
         }
+        // Left empty when not given, so a block without one (a step's, say)
+        // doesn't reset a `mask_value` set elsewhere to the default; the
+        // default is `get_mask_config`'s (the tutorial's 17).
         let mut mask_value = get_str(map, "mask_value");
         if mask_value.is_empty() {
             mask_value = get_str(map, "mask");
-        }
-        if mask_value.is_empty() {
-            mask_value = "********".to_string();
         }
         Some(Self {
             enabled,
@@ -893,6 +893,44 @@ impl WorkflowBlueprint {
         }
 
         (fields, mask_value)
+    }
+
+    /// What a step's payloads are masked with: every field masked anywhere
+    /// in the blueprint (a step's fields are hidden in every step, not only
+    /// its own), and the step's own `mask_value` when its `masking` sets
+    /// one, else the blueprint's. The live stream, traces and the
+    /// visualizer use it (the tutorial's 16 and 17).
+    pub fn step_mask_config(&self, step: Option<&WorkflowStep>) -> (Vec<String>, String) {
+        let (fields, mask_value) = self.all_mask_fields();
+        let own = step
+            .and_then(|s| s.masking.as_ref())
+            .filter(|m| m.enabled && !m.mask_value.is_empty())
+            .map(|m| m.mask_value.clone());
+        (fields, own.unwrap_or(mask_value))
+    }
+
+    /// The `mask_value` a stored trace is masked with: its step's own (a
+    /// `<step>.compensation` trace counts as its step's), found in branches
+    /// and declared routes too, else the blueprint's.
+    pub fn mask_value_for_step_id(&self, step_id: &str) -> String {
+        fn find(steps: &[WorkflowStep], id: &str) -> Option<WorkflowStep> {
+            for s in steps {
+                if s.id == id {
+                    return Some(s.clone());
+                }
+                if let Some(found) = find(&s.get_then_steps(), id) {
+                    return Some(found);
+                }
+                if let Some(found) = find(&s.get_else_steps(), id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        let id = step_id.strip_suffix(".compensation").unwrap_or(step_id);
+        let step =
+            find(&self.steps, id).or_else(|| self.api.iter().find_map(|ep| find(&ep.steps, id)));
+        self.step_mask_config(step.as_ref()).1
     }
 
     pub fn get_mask_config(&self, step: Option<&WorkflowStep>) -> (Vec<String>, String) {

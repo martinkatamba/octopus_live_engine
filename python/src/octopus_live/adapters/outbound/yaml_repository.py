@@ -171,12 +171,12 @@ class YamlBlueprintRepository(IBlueprintRepository):
         raw_masking = raw.get("masking")
         if raw_masking:
             if isinstance(raw_masking, list):
-                masking_cfg = MaskingConfig(enabled=True, fields=raw_masking, mask_value="********")
+                masking_cfg = MaskingConfig(enabled=True, fields=raw_masking, mask_value="")
             elif isinstance(raw_masking, dict):
                 masking_cfg = MaskingConfig(
                     enabled=bool(raw_masking.get("enabled", True)),
                     fields=raw_masking.get("fields") or raw_masking.get("mask_fields") or [],
-                    mask_value=raw_masking.get("mask_value") or raw_masking.get("mask") or "********"
+                    mask_value=raw_masking.get("mask_value") or raw_masking.get("mask") or ""
                 )
 
         telemetry_cfg = None
@@ -187,12 +187,12 @@ class YamlBlueprintRepository(IBlueprintRepository):
             if "masking" in raw_telemetry:
                 tm = raw_telemetry["masking"]
                 if isinstance(tm, list):
-                    t_masking = MaskingConfig(enabled=True, fields=tm, mask_value="********")
+                    t_masking = MaskingConfig(enabled=True, fields=tm, mask_value="")
                 elif isinstance(tm, dict):
                     t_masking = MaskingConfig(
                         enabled=bool(tm.get("enabled", True)),
                         fields=tm.get("fields") or tm.get("mask_fields") or [],
-                        mask_value=tm.get("mask_value") or tm.get("mask") or "********"
+                        mask_value=tm.get("mask_value") or tm.get("mask") or ""
                     )
             telemetry_cfg = TelemetryConfig(
                 mask_fields=t_mask_fields,
@@ -203,12 +203,12 @@ class YamlBlueprintRepository(IBlueprintRepository):
         raw_redaction = raw.get("redaction")
         if raw_redaction:
             if isinstance(raw_redaction, list):
-                redaction_cfg = MaskingConfig(enabled=True, fields=raw_redaction, mask_value="********")
+                redaction_cfg = MaskingConfig(enabled=True, fields=raw_redaction, mask_value="")
             elif isinstance(raw_redaction, dict):
                 redaction_cfg = MaskingConfig(
                     enabled=bool(raw_redaction.get("enabled", True)),
                     fields=raw_redaction.get("fields") or raw_redaction.get("mask_fields") or [],
-                    mask_value=raw_redaction.get("mask_value") or raw_redaction.get("mask") or "********"
+                    mask_value=raw_redaction.get("mask_value") or raw_redaction.get("mask") or ""
                 )
 
         # Parse error_handling and global_exception_handler
@@ -419,12 +419,12 @@ class YamlBlueprintRepository(IBlueprintRepository):
         raw_step_masking = raw_step.get("masking")
         if raw_step_masking:
             if isinstance(raw_step_masking, list):
-                step_masking = MaskingConfig(enabled=True, fields=raw_step_masking, mask_value="********")
+                step_masking = MaskingConfig(enabled=True, fields=raw_step_masking, mask_value="")
             elif isinstance(raw_step_masking, dict):
                 step_masking = MaskingConfig(
                     enabled=bool(raw_step_masking.get("enabled", True)),
                     fields=raw_step_masking.get("fields") or raw_step_masking.get("mask_fields") or [],
-                    mask_value=raw_step_masking.get("mask_value") or raw_step_masking.get("mask") or "********"
+                    mask_value=raw_step_masking.get("mask_value") or raw_step_masking.get("mask") or ""
                 )
 
         return WorkflowStep(
