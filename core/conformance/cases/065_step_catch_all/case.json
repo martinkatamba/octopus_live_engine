@@ -1,0 +1,33 @@
+{
+  "description": "D36, the tutorial's 37. A step's catch-all entry (`*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler; it was never used, and the global handler answered. A named entry still wins, wherever it's listed, and a catch-all doesn't stop retries (D35).",
+  "workflow": "conf_step_catch_all",
+  "shared_engine": true,
+  "activities": {
+    "Charge": [
+      {"fail": "card ending 4242 declined", "error_type": "CardDeclined"},
+      {"fail": "the gateway is down", "error_type": "GatewayDown"},
+      {"fail": "the gateway is down", "error_type": "GatewayDown"}
+    ],
+    "After": [{"return": {"after": true}}],
+    "Report": [{"return": {"reported": true}}]
+  },
+  "runs": [
+    {
+      "input": {"order": 1},
+      "expect": {
+        "status": "FAILED",
+        "fields": {"error_code": 402, "error_type": "CardDeclined"},
+        "traces": [{"step_id": "step_charge", "status": "FAILED", "attempts": 1}]
+      }
+    },
+    {
+      "input": {"order": 2},
+      "expect": {
+        "status": "FAILED",
+        "fields": {"error_code": 418, "error_type": "GatewayDown"},
+        "traces": [{"step_id": "step_charge", "status": "FAILED", "attempts": 2}],
+        "calls": {"Report": 0, "After": 0}
+      }
+    }
+  ]
+}

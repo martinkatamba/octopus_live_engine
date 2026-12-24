@@ -2961,6 +2961,9 @@ through the Python SDK.
 - [x] Decide D35 (decided 2026-12-24: #191 merged), what isn't retried (proposed 2026-12-24, from the
       tutorial's 8; see decisions.md). Implemented on its branch the same
       night with case 063; it ships with the D33 release.
+- [ ] Decide D36, a step's catch-all (proposed 2026-12-24, from the
+      tutorial's 37; see decisions.md). Implemented on its branch the same
+      day with case 065, so merging that PR decides it.
 - [ ] Java's background steps (`async: true`) ignore `retry_policy` and
       `timeout_seconds`: they go to the dispatcher, which calls the
       activity once. The core, Go and Python retry them. Found
@@ -2987,6 +2990,10 @@ through the Python SDK.
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
+      - **Found on 10.0.0 (2026-12-24), prepared after it:**
+        - [x] 37 (every engine), as D36 proposes: a step's catch-all entry
+              answers before the middlewares' entries and the global
+              handler; it was never used. Case 065.
       - **Prepared on `main` (2026-12-24, for the D33 release):**
         - [x] 14 and 27 (D33 above).
         - [x] 21, 22 and 25 (Python): an unmapped error answers 500

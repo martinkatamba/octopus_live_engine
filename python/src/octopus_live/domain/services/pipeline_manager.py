@@ -795,25 +795,41 @@ class PipelineManager:
             trace.input_payload["_compensation_activity"] = step.compensation
         state.traces.append(trace)
 
-    def _find_blueprint_exception_config(self, blueprint: WorkflowBlueprint, exc: Exception, failing_step_id: Optional[str] = None, steps_run: Optional[List[WorkflowStep]] = None) -> Optional[MiddlewareExceptionConfig]:
+    def _find_blueprint_exception_config(self, blueprint: WorkflowBlueprint, exc: Exception, failing_step_id: Optional[str] = None, steps_run: Optional[List[WorkflowStep]] = None, catch_alls: bool = True) -> Optional[MiddlewareExceptionConfig]:
+        """The entry that answers an error: the step's named entries, its
+        catch-all, the middlewares' named entries, their catch-all, then the
+        global handler. With `catch_alls` false, only the named entries
+        (D35's retry rule, which a catch-all doesn't change). A catch-all
+        (`*`, `exception`, `error`) is never named: `exception` used to match
+        every error by its base class, `error` by message, and `*` never."""
+        def named(ec: MiddlewareExceptionConfig) -> bool:
+            return not _is_catch_all(ec.exception) and exception_matches(ec, exc)
+
         # 1. The failing step's own exceptions, as the core does: not another
         # step's, nor another route's (up to 4.1.0 every step's counted).
+        # Its named entries, then its catch-all (D36; the tutorial's 37).
         failing_step = self._find_step(steps_run or [], failing_step_id)
         if failing_step is not None:
             for ec in failing_step.exceptions or []:
-                if exception_matches(ec, exc):
+                if named(ec):
                     return ec
+            if catch_alls:
+                for ec in failing_step.exceptions or []:
+                    if _is_catch_all(ec.exception):
+                        return ec
 
         # 2. Declared middlewares
         for mw in blueprint.middlewares:
             for ec in mw.exceptions:
-                if exception_matches(ec, exc):
+                if named(ec):
                     return ec
+        if not catch_alls:
+            return None
 
-        # 3. Wildcard '*' or 'Exception' match in middlewares
+        # 3. A middleware's catch-all (`error` too, as the core's)
         for mw in blueprint.middlewares:
             for ec in mw.exceptions:
-                if ec.exception == "*" or ec.exception.lower() == "exception":
+                if _is_catch_all(ec.exception):
                     return ec
 
         # 3. Global Exception Handler (Declarative Blueprint safety net)
@@ -847,8 +863,8 @@ class PipelineManager:
             return False
         if blueprint is None:
             return True
-        ec = self._find_blueprint_exception_config(blueprint, exc, step.id, [step])
-        if ec is None or _is_catch_all(ec.exception) or not ec.code_given:
+        ec = self._find_blueprint_exception_config(blueprint, exc, step.id, [step], catch_alls=False)
+        if ec is None or not ec.code_given:
             return True
         return not (isinstance(ec.code, int) and 400 <= ec.code < 500)
 

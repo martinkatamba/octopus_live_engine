@@ -1018,8 +1018,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             int code = ((OctopusMiddlewareException) ex).getStatusCode();
             if (code >= 400 && code < 500) return false;
         }
-        MiddlewareExceptionConfig ec = findExceptionConfig(step, blueprint, ex);
-        return ec == null || isCatchAll(ec.getException()) || ec.getCode() < 400 || ec.getCode() >= 500;
+        MiddlewareExceptionConfig ec = findExceptionEntry(step, blueprint, ex, false);
+        return ec == null || ec.getCode() < 400 || ec.getCode() >= 500;
     }
 
     /** A retry_policy value, as a number or a numeric string; {@code fallback} when unset, unparseable or not positive. */
@@ -1184,6 +1184,17 @@ public class PipelineManager implements ILiveWorkflowUseCase {
     }
 
     private MiddlewareExceptionConfig findExceptionConfig(WorkflowStep step, WorkflowBlueprint blueprint, Exception ex) {
+        return findExceptionEntry(step, blueprint, ex, true);
+    }
+
+    /**
+     * The entry that answers an error: the step's named entries, its
+     * catch-all, the middlewares' named entries, their catch-all, then the
+     * global handler. With {@code catchAlls} false, only the named entries
+     * (D35's retry rule, which a catch-all doesn't change).
+     */
+    private MiddlewareExceptionConfig findExceptionEntry(WorkflowStep step, WorkflowBlueprint blueprint, Exception ex,
+                                                         boolean catchAlls) {
         if (ex == null) {
             return null;
         }
@@ -1191,13 +1202,22 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         String exMsg = ex.getMessage() != null ? ex.getMessage() : "";
         java.util.Set<String> exTypes = exceptionTypeNames(ex);
 
-        // 1. Check step-level declared exceptions first
+        // 1. The step's own entries: its named ones, then its catch-all
+        // (D36; the tutorial's 37). A catch-all is never named: `error` and
+        // `exception` used to match by type or message, and `*` never.
         if (step != null && step.getExceptions() != null && !step.getExceptions().isEmpty()) {
             for (var ec : step.getExceptions()) {
-                if (ec.getException() == null || ec.getException().isBlank()) continue;
+                if (ec.getException() == null || ec.getException().isBlank() || isCatchAll(ec.getException())) continue;
 
                 if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                     return ec;
+                }
+            }
+            if (catchAlls) {
+                for (var ec : step.getExceptions()) {
+                    if (isCatchAll(ec.getException())) {
+                        return ec;
+                    }
                 }
             }
         }
@@ -1207,12 +1227,15 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             for (var mw : blueprint.getMiddlewares()) {
                 if (mw.getExceptions() == null) continue;
                 for (var ec : mw.getExceptions()) {
-                    if (ec.getException() == null || ec.getException().isBlank()) continue;
+                    if (ec.getException() == null || ec.getException().isBlank() || isCatchAll(ec.getException())) continue;
 
                     if (exceptionMatches(ec.getException(), exType, exMsg, exTypes)) {
                         return ec;
                     }
                 }
+            }
+            if (!catchAlls) {
+                return null;
             }
 
             // 3. Middleware Wildcard '*'
@@ -1410,6 +1433,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
     /** An exceptions entry that matches any error: `*`, `exception` or `throwable` (the global handler matches as `*`). */
     private static boolean isCatchAll(String exception) {
-        return "*".equals(exception) || "exception".equalsIgnoreCase(exception) || "throwable".equalsIgnoreCase(exception);
+        // `*`, `exception` and `error`, as every engine's; `throwable` too, in Java.
+        return "*".equals(exception) || "exception".equalsIgnoreCase(exception)
+                || "error".equalsIgnoreCase(exception) || "throwable".equalsIgnoreCase(exception);
     }
 }

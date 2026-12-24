@@ -1,0 +1,22 @@
+workflow_name: conf_step_catch_all
+version: "1.0.0"
+error_handling:
+  global_handler:
+    activity: Report
+    code: 500
+    message: "Something went wrong"
+steps:
+  - id: step_charge
+    activity: Charge
+    retry_policy:
+      max_attempts: 2
+      initial_interval_ms: 1
+    exceptions:
+      - exception: "*"
+        code: 418
+        message: "The charge failed"
+      - exception: CardDeclined
+        code: 402
+        message: "The card was declined"
+  - id: step_after
+    activity: After

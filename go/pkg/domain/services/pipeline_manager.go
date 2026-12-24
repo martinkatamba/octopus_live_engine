@@ -711,7 +711,7 @@ func (p *PipelineManager) retryable(step *models.WorkflowStep, bp *models.Workfl
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
-	if ec := p.findExceptionConfig(step, bp, err); ec != nil && !isCatchAll(ec.Exception) && ec.Code >= 400 && ec.Code < 500 {
+	if ec := p.findExceptionEntry(step, bp, err, false); ec != nil && ec.Code >= 400 && ec.Code < 500 {
 		return false
 	}
 	return true
@@ -936,6 +936,14 @@ func copyMap(m map[string]interface{}) map[string]interface{} {
 }
 
 func (p *PipelineManager) findExceptionConfig(step *models.WorkflowStep, blueprint *models.WorkflowBlueprint, err error) *models.MiddlewareExceptionConfig {
+	return p.findExceptionEntry(step, blueprint, err, true)
+}
+
+// findExceptionEntry is the entry that answers an error: the step's named
+// entries, its catch-all, the middlewares' named entries, their catch-all,
+// then the global handler. With catchAlls false, only the named entries
+// (D35's retry rule, which a catch-all doesn't change).
+func (p *PipelineManager) findExceptionEntry(step *models.WorkflowStep, blueprint *models.WorkflowBlueprint, err error, catchAlls bool) *models.MiddlewareExceptionConfig {
 	if err == nil {
 		return nil
 	}
@@ -958,14 +966,31 @@ func (p *PipelineManager) findExceptionConfig(step *models.WorkflowStep, bluepri
 		return false
 	}
 
-	// 1. Check step-level declared exceptions first
-	if step != nil && len(step.Exceptions) > 0 {
+	// A named entry: the error's type, or a word of its message. A catch-all
+	// is never named: `error` and `exception` used to match by message, so a
+	// step's catch-all answered only for messages that happened to contain
+	// the word, and `*` never (D36).
+	named := func(ec models.MiddlewareExceptionConfig) bool {
+		if isCatchAll(ec.Exception) {
+			return false
+		}
+		return isType(ec.Exception) ||
+			(ec.Exception != "" && strings.Contains(strings.ToLower(errStr), strings.ToLower(ec.Exception)))
+	}
+
+	// 1. The step's own entries: its named ones, then its catch-all (D36;
+	// the tutorial's 37).
+	if step != nil {
 		for _, ec := range step.Exceptions {
-			if isType(ec.Exception) {
+			if named(ec) {
 				return &ec
 			}
-			if ec.Exception != "" && strings.Contains(strings.ToLower(errStr), strings.ToLower(ec.Exception)) {
-				return &ec
+		}
+		if catchAlls {
+			for _, ec := range step.Exceptions {
+				if isCatchAll(ec.Exception) {
+					return &ec
+				}
 			}
 		}
 	}
@@ -974,15 +999,13 @@ func (p *PipelineManager) findExceptionConfig(step *models.WorkflowStep, bluepri
 	if blueprint != nil {
 		for _, mw := range blueprint.Middlewares {
 			for _, ec := range mw.Exceptions {
-				// 1. Exact match on error type name
-				if isType(ec.Exception) {
-					return &ec
-				}
-				// 2. Substring or prefix match in error string
-				if ec.Exception != "" && strings.Contains(strings.ToLower(errStr), strings.ToLower(ec.Exception)) {
+				if named(ec) {
 					return &ec
 				}
 			}
+		}
+		if !catchAlls {
+			return nil
 		}
 
 		// 3. Middleware Wildcard '*'

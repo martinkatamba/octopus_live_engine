@@ -992,13 +992,25 @@ release before D33, the core gave the global handler's activity `*`.
 
 **Which entry wins.** For a failed step, the engine tries, in order:
 
-1. the failed step's own `exceptions`;
-2. each middleware's `exceptions`, in the order the middlewares are listed;
-3. a middleware entry whose `exception` is `*`, `exception` or `error` (a catch-all);
-4. the [global error handler](#global-error-handler).
+1. the failed step's own named entries (the error's type, or a word of its
+   message);
+2. the failed step's catch-all: an entry whose `exception` is `*`,
+   `exception` or `error`;
+3. each middleware's named entries, in the order the middlewares are listed;
+4. a middleware's catch-all;
+5. the [global error handler](#global-error-handler).
 
-The first match wins. With no match, the answer is a 500 with the error's own
-message.
+The first match wins, so a named entry beats a catch-all wherever it's
+listed. With no match, the answer is a 500 with the error's own message. A
+catch-all never stops retries: only a named entry's 4xx `code` does (D35).
+
+*History:* up to core 0.11.0 (Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java
+9.0.0, `go/v1.9.0`), a step's catch-all was never tried (D36): `*` matched
+nothing, and `exception` and `error` matched only an error whose message
+held the word (on Python's own engine and Java, `exception` matched every
+error by its base type, and in Java `error` any type whose name held it), so
+the global handler answered instead. Python's own engine didn't take `error`
+as a middleware catch-all, and Java didn't take it at all.
 
 ## Global error handler
 
