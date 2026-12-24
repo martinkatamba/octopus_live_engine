@@ -24,7 +24,7 @@ workflow_name: kept
 version: "1.0.0"
 persistence:
   store: sqlite
-  sqlite_path: "{blueprint_file}"
+  sqlite_path: '{blueprint_file.as_posix()}'  # forward slashes, single-quoted: no YAML escapes on Windows
 steps:
   - id: a
     activity: A
