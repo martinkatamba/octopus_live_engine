@@ -168,6 +168,13 @@ internal static class CoreJson
         {
             state.StatusCode = answered.GetInt32();
         }
+        if (o.TryGetProperty("error_headers", out var eh) && eh.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var h in eh.EnumerateObject())
+            {
+                if (h.Value.ValueKind == JsonValueKind.String) state.ErrorHeaders[h.Name] = h.Value.GetString()!;
+            }
+        }
         if (o.TryGetProperty("data", out var data)) state.Data = ToDictionary(data);
         if (o.TryGetProperty("output_data", out var output) && output.ValueKind == JsonValueKind.Object)
         {
@@ -238,6 +245,7 @@ internal static class CoreJson
             ["error_code"] = s.ErrorCode,
             ["error_type"] = s.ErrorType,
             ["status_code"] = s.StatusCode,
+            ["error_headers"] = s.ErrorHeaders is { Count: > 0 } ? s.ErrorHeaders : null,
         };
         foreach (var key in map.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList()) map.Remove(key);
         return Write(map);

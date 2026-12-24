@@ -47,6 +47,13 @@ public class ExecutionState {
      */
     @JsonProperty("status_code")
     private Integer statusCode;
+    /**
+     * The headers of the exceptions entry or global handler that mapped the
+     * job's failure, which its answer carries (the tutorial's issue 1).
+     */
+    @JsonProperty("error_headers")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private Map<String, String> errorHeaders = new java.util.LinkedHashMap<>();
     /** The declared route's own code while its request runs the job; never stored. */
     @JsonIgnore
     private int routeStatusCode;
@@ -98,6 +105,10 @@ public class ExecutionState {
     public void setError(String error) { this.error = error; }
     public Integer getErrorCode() { return errorCode; }
     public void setErrorCode(Integer errorCode) { this.errorCode = errorCode; }
+    public Map<String, String> getErrorHeaders() { return errorHeaders; }
+    public void setErrorHeaders(Map<String, String> errorHeaders) {
+        this.errorHeaders = errorHeaders != null ? new java.util.LinkedHashMap<>(errorHeaders) : new java.util.LinkedHashMap<>();
+    }
     public String getErrorType() { return errorType; }
     public void setErrorType(String errorType) { this.errorType = errorType; }
     public Integer getStatusCode() { return statusCode; }
@@ -183,6 +194,7 @@ public class ExecutionState {
         cp.errorCode = errorCode;
         cp.errorType = errorType;
         cp.statusCode = statusCode;
+        cp.errorHeaders = new java.util.LinkedHashMap<>(errorHeaders != null ? errorHeaders : Map.of());
         cp.routeStatusCode = routeStatusCode;
         return cp;
     }

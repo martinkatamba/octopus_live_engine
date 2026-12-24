@@ -345,6 +345,12 @@ public class ExecutionState
     public int? StatusCode { get; set; }
 
     /// <summary>
+    /// The headers of the <c>exceptions</c> entry or global handler that mapped the job's
+    /// failure, which its answer carries (the tutorial's issue 1). Empty when nothing mapped it.
+    /// </summary>
+    public Dictionary<string, string> ErrorHeaders { get; set; } = new();
+
+    /// <summary>
     /// The real output a declared <c>api:</c> route answers with, when the core ran the
     /// job: everything else about the job is masked (decision D5). Never stored.
     /// </summary>

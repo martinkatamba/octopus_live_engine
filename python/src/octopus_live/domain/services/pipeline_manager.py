@@ -320,6 +320,7 @@ class PipelineManager:
             if exc_cfg:
                 state.error = exc_cfg.message or getattr(ex, "message", str(ex))
                 state.error_code = exc_cfg.code or getattr(ex, "code", getattr(ex, "status_code", 500 if exc_cfg.exception == "*" else 400))
+                state.error_headers = {str(k): str(v) for k, v in (exc_cfg.headers or {}).items()}
                 already_executed = any(t.activity_name == exc_cfg.activity for t in state.traces)
                 if exc_cfg.activity and self.activity_executor and not already_executed:
                     formatted_tb = traceback.format_exc()
@@ -763,6 +764,9 @@ class PipelineManager:
             input_payload=self._mask_payload(dict(state.data), blueprint, step) or {},
             output_payload=self._mask_payload({"iterations": len(loop_results), "results": loop_results, "failures": failures}, blueprint, step) or {}
         )
+        if step.compensation:
+            # A loop step is compensated like any other (the tutorial's 24).
+            trace.input_payload["_compensation_activity"] = step.compensation
         state.traces.append(trace)
 
     def _find_blueprint_exception_config(self, blueprint: WorkflowBlueprint, exc: Exception, failing_step_id: Optional[str] = None, steps_run: Optional[List[WorkflowStep]] = None) -> Optional[MiddlewareExceptionConfig]:
