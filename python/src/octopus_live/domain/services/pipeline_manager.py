@@ -104,9 +104,11 @@ class PipelineManager:
         while len(self._async_outcomes) > 2000:
             self._async_outcomes.popitem(last=False)
 
-    async def _run_with_retries(self, step: WorkflowStep, activity_name: str, payload: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[Exception], int]:
+    async def _run_with_retries(self, step: WorkflowStep, activity_name: str, payload: Dict[str, Any],
+                                blueprint: Optional[WorkflowBlueprint] = None) -> Tuple[Optional[Dict[str, Any]], Optional[Exception], int]:
         """Runs an activity under the step's retry_policy (one attempt by
-        default). Returns (output, error, attempts)."""
+        default). Returns (output, error, attempts). An error isn't retried
+        when `_retryable` says so (D35)."""
         policy = step.retry_policy or {}
         max_attempts = max(1, int(policy.get("max_attempts") or 1))
         delay = float(policy.get("initial_interval_ms") or 200) / 1000.0
@@ -119,7 +121,7 @@ class PipelineManager:
             try:
                 return await self._call_activity(step, activity_name, payload), None, attempt
             except Exception as ex:
-                if attempt >= max_attempts or not _retryable(ex):
+                if attempt >= max_attempts or not self._retryable(ex, step, blueprint):
                     return None, ex, attempt
             await asyncio.sleep(delay)
             delay *= coefficient
@@ -597,7 +599,7 @@ class PipelineManager:
             "index": index,
             "total_steps": state.total_steps,
         })
-        output, ex, trace.attempts = await self._run_with_retries(step, activity_name, state.data)
+        output, ex, trace.attempts = await self._run_with_retries(step, activity_name, state.data, blueprint)
         trace.duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
         trace.finished_at = datetime.now(timezone.utc).isoformat()
 
@@ -698,7 +700,7 @@ class PipelineManager:
         # Dispatch without awaiting; the stored job records the outcome as
         # ASYNC_COMPLETED or ASYNC_FAILED (decision D7).
         async def _run_bg():
-            output, bg_err, _ = await self._run_with_retries(step, activity_name, payload_copy)
+            output, bg_err, _ = await self._run_with_retries(step, activity_name, payload_copy, blueprint)
             if bg_err is not None:
                 logger.error("Async background activity '%s' failed: %s", activity_name, bg_err)
             self._record_async_outcome(state.job_id, step.id, output, bg_err)
@@ -748,8 +750,13 @@ class PipelineManager:
             item_payload[item_var_name] = item
 
             if step.activity:
+                # Each item under the step's retry_policy and timeout_seconds,
+                # as the core, Go and Java run it (up to 9.0.0 Python called
+                # the activity once, with no time limit).
+                res, item_err, _ = await self._run_with_retries(step, step.activity, item_payload, blueprint)
                 try:
-                    res = await self.activity_executor.execute_activity(step.activity, item_payload)
+                    if item_err is not None:
+                        raise item_err
                 except Exception as ex:
                     # An item failure fails the step unless the loop sets
                     # continue_on_error (decision D19).
@@ -826,6 +833,23 @@ class PipelineManager:
 
         return None
 
+    def _retryable(self, exc: Exception, step: WorkflowStep, blueprint: Optional[WorkflowBlueprint]) -> bool:
+        """Whether a failed attempt is tried again (D35): not when the error
+        carries a 4xx code of its own (a validation or authorization error),
+        nor when an `exceptions` entry that names its type (the step's, then
+        a middleware's; not a catch-all or the global handler) gives it a 4xx
+        `code`. Before D35 that entry's code didn't count, so a declined card
+        was charged `max_attempts` times before it answered 402 (the
+        tutorial's 8)."""
+        if not _retryable(exc):
+            return False
+        if blueprint is None:
+            return True
+        ec = self._find_blueprint_exception_config(blueprint, exc, step.id, [step])
+        if ec is None or _is_catch_all(ec.exception) or not ec.code_given:
+            return True
+        return not (isinstance(ec.code, int) and 400 <= ec.code < 500)
+
     @classmethod
     def _find_step(cls, steps: List[WorkflowStep], step_id: Optional[str]) -> Optional[WorkflowStep]:
         """The step with this id among these steps and their branches."""
@@ -865,7 +889,13 @@ class ActivityTimeout(OctopusMiddlewareException):
     default_message = "Activity timed out"
 
 
+def _is_catch_all(exception: Optional[str]) -> bool:
+    """`*`, `exception` and `error` match every error, as the core's do."""
+    name = (exception or "").strip().lower()
+    return name in ("*", "exception", "error")
+
+
 def _retryable(exc: Exception) -> bool:
-    """Client errors (a 4xx code) are not retried."""
+    """Client errors (a 4xx code of the error's own) are not retried."""
     code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
     return not (isinstance(code, int) and 400 <= code < 500)

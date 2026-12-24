@@ -1,0 +1,19 @@
+{
+  "description": "D35, the tutorial's 8. An error that an `exceptions` entry naming its type maps to a 4xx code isn't retried, as an error carrying its own 4xx status isn't: a declined card is charged once, not `max_attempts` times.",
+  "workflow": "conf_mapped_4xx_not_retried",
+  "activities": {
+    "Charge": [{"fail": "card ending 4242 declined", "error_type": "CardDeclined"}],
+    "After": [{"return": {"after": true}}]
+  },
+  "runs": [
+    {
+      "input": {},
+      "expect": {
+        "status": "FAILED",
+        "fields": {"error_code": 402},
+        "traces": [{"step_id": "step_charge", "status": "FAILED", "attempts": 1}],
+        "calls": {"Charge": 1, "After": 0}
+      }
+    }
+  ]
+}

@@ -542,6 +542,9 @@ def create_live_router(
                             "activity": t.activity_name,
                             "status": t.status,
                             "duration_ms": t.duration_ms,
+                            # How many times the activity ran, as the trace
+                            # records it (the tutorial's 10).
+                            "attempts": t.attempts,
                             "input": t.input_payload,
                             "output": t.output_payload,
                             "error": t.error_message,

@@ -415,7 +415,7 @@ func (p *PipelineManager) runSteps(
 				})
 
 				startT := time.Now()
-				outPayload, actErr, attempts := p.runActivity(ctx, &step, step.Activity, state.Data)
+				outPayload, actErr, attempts := p.runActivity(ctx, &step, bp, step.Activity, state.Data)
 				duration := float64(time.Since(startT).Microseconds()) / 1000.0
 
 				trace := models.StepExecutionTrace{
@@ -551,7 +551,7 @@ func (p *PipelineManager) dispatchAsyncActivity(ctx context.Context, step *model
 	case nil:
 		jobID, stepCopy := state.JobID, *step
 		go func() {
-			out, err, _ := p.runActivity(context.Background(), &stepCopy, actName, dataCopy)
+			out, err, _ := p.runActivity(context.Background(), &stepCopy, bp, actName, dataCopy)
 			p.onAsyncDone(jobID, stepCopy.ID, actName, out, err)
 		}()
 	default:
@@ -613,7 +613,7 @@ func (p *PipelineManager) executeLoopStep(ctx context.Context, step *models.Work
 		if step.Activity == "" {
 			continue
 		}
-		out, err, _ := p.runActivity(ctx, step, step.Activity, itemPayload)
+		out, err, _ := p.runActivity(ctx, step, bp, step.Activity, itemPayload)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("item %d: %v", i, err))
 			collected.fail(i, item, err.Error())
@@ -696,19 +696,30 @@ func toInterfaceSlice(v interface{}) []interface{} {
 	return out
 }
 
-// retryable reports whether an error is worth retrying: rejections such as
-// validation or authorization errors (4xx) are not.
-func retryable(err error) bool {
+// retryable reports whether a failed attempt is tried again (D35): not
+// when the error carries a 4xx status of its own (a validation or
+// authorization error), nor when an `exceptions` entry that names its type
+// (the step's, then a middleware's; not a catch-all or the global handler)
+// gives it a 4xx code. Before D35 that entry's code didn't count, so a
+// declined card was charged max_attempts times before it answered 402 (the
+// tutorial's 8).
+func (p *PipelineManager) retryable(step *models.WorkflowStep, bp *models.WorkflowBlueprint, err error) bool {
 	var mwErr *OctopusMiddlewareError
 	if errors.As(err, &mwErr) && mwErr.Code >= 400 && mwErr.Code < 500 {
 		return false
 	}
-	return !errors.Is(err, context.Canceled)
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if ec := p.findExceptionConfig(step, bp, err); ec != nil && !isCatchAll(ec.Exception) && ec.Code >= 400 && ec.Code < 500 {
+		return false
+	}
+	return true
 }
 
 // runActivity executes an activity honouring the step's timeout_seconds and
 // retry_policy (sync steps default to a single attempt).
-func (p *PipelineManager) runActivity(ctx context.Context, step *models.WorkflowStep, name string, input map[string]interface{}) (map[string]interface{}, error, int) {
+func (p *PipelineManager) runActivity(ctx context.Context, step *models.WorkflowStep, bp *models.WorkflowBlueprint, name string, input map[string]interface{}) (map[string]interface{}, error, int) {
 	rp := models.StepRetryPolicy(step, models.RetryPolicy{MaxAttempts: 1, InitialInterval: 200 * time.Millisecond, BackoffCoefficient: 2})
 	delay := rp.InitialInterval
 	var out map[string]interface{}
@@ -717,7 +728,7 @@ func (p *PipelineManager) runActivity(ctx context.Context, step *models.Workflow
 	for attempt < rp.MaxAttempts {
 		attempt++
 		out, err = p.runOnce(ctx, step, name, input)
-		if err == nil || !retryable(err) || attempt >= rp.MaxAttempts {
+		if err == nil || !p.retryable(step, bp, err) || attempt >= rp.MaxAttempts {
 			break
 		}
 		select {

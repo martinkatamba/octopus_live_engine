@@ -532,7 +532,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
 
                     int[] attempts = {1};
                     try {
-                        Map<String, Object> outPayload = runActivity(step, step.getActivity(), state.getData(), attempts);
+                        Map<String, Object> outPayload = runActivity(step, blueprint, step.getActivity(), state.getData(), attempts);
                         long durationNano = System.nanoTime() - startTime;
                         double durationMs = durationNano / 1_000_000.0;
 
@@ -871,7 +871,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             }
             Map<String, Object> out;
             try {
-                out = runActivity(step, step.getActivity(), itemPayload, new int[1]);
+                out = runActivity(step, blueprint, step.getActivity(), itemPayload, new int[1]);
             } catch (RuntimeException ex) {
                 // An item failure fails the step unless the loop sets
                 // continue_on_error (decision D19).
@@ -943,11 +943,11 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      * again, after a wait that starts at {@code initial_interval_ms} (200),
      * grows by {@code backoff_coefficient} (2, at least 1) and is capped at
      * {@code maximum_interval_ms}, until {@code max_attempts} (1) attempts in
-     * all have run. An error with a 4xx status isn't retried. Returns the
+     * all have run. An error isn't retried when {@link #retryable} says so (D35). Returns the
      * output, or throws the last attempt's error; {@code attempts[0]} is set
      * to the number of attempts either way.
      */
-    private Map<String, Object> runActivity(WorkflowStep step, String name, Map<String, Object> input, int[] attempts) {
+    private Map<String, Object> runActivity(WorkflowStep step, WorkflowBlueprint blueprint, String name, Map<String, Object> input, int[] attempts) {
         Map<String, Object> policy = step.getRetryPolicy() != null ? step.getRetryPolicy() : Map.of();
         int maxAttempts = (int) Math.max(1, policyNumber(policy.get("max_attempts"), 1));
         double delayMs = policyNumber(policy.get("initial_interval_ms"), 200);
@@ -960,7 +960,7 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             try {
                 return runAttempt(step, name, input);
             } catch (RuntimeException ex) {
-                if (attempt >= maxAttempts || !retryable(ex)) {
+                if (attempt >= maxAttempts || !retryable(step, blueprint, ex)) {
                     throw ex;
                 }
                 try {
@@ -1004,13 +1004,22 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         }
     }
 
-    /** Rejections, such as validation or authorization errors (4xx), aren't worth retrying. */
-    private static boolean retryable(RuntimeException ex) {
+    /**
+     * Whether a failed attempt is tried again (D35): not when the error
+     * carries a 4xx status of its own (a validation or authorization error),
+     * nor when an {@code exceptions} entry that names its type (the step's,
+     * then a middleware's; not a catch-all or the global handler) gives it a
+     * 4xx {@code code}. Before D35 that entry's code didn't count, so a
+     * declined card was charged {@code max_attempts} times before it
+     * answered 402 (the tutorial's 8).
+     */
+    private boolean retryable(WorkflowStep step, WorkflowBlueprint blueprint, RuntimeException ex) {
         if (ex instanceof OctopusMiddlewareException) {
             int code = ((OctopusMiddlewareException) ex).getStatusCode();
-            return code < 400 || code >= 500;
+            if (code >= 400 && code < 500) return false;
         }
-        return true;
+        MiddlewareExceptionConfig ec = findExceptionConfig(step, blueprint, ex);
+        return ec == null || isCatchAll(ec.getException()) || ec.getCode() < 400 || ec.getCode() >= 500;
     }
 
     /** A retry_policy value, as a number or a numeric string; {@code fallback} when unset, unparseable or not positive. */

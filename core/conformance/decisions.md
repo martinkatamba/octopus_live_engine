@@ -44,6 +44,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D32 | **Decided 2026-12-22** (proposed 2026-12-21). A job ID comes only from the `X-Job-ID` header or the body's `job_id`, in the engines that take a client's ID as today (Python, .NET and Java; Go and Rust with `AllowClientJobIDs`): the tracing headers `X-Request-ID` and `X-Correlation-ID`, and `?job_id=`, never become job IDs. A repeated job ID replays the first answer (D6) only for the same caller sending the same request; another caller's request is refused with `409`, the same caller's different request with `422`, and a request while the job runs with `409`, and nothing runs. A failed or rolled-back job replays its failure too. Repeats are found in the job store too, so they survive a restart, and a new run never overwrites a stored job. See [D32 in detail](#d32-job-ids-and-repeats). | 021 (unchanged), 051–055 | all |
 | D33 | **Decided 2026-12-24** (proposed the same day). What middleware sets reaches activities only under names a client can't send. What a bearer middleware's claims mapper returns (by default every claim) goes under `_injected_<name>` only, never under its bare name, and the raw claims under `_auth_claims`; no engine copies a claim into the data under its own name. The caller's `user_id` (D30) is given as `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and `_injected_roles`. An activity an `exceptions` entry runs for a middleware's refusal gets the refusal, the request's path, method and address, and the caller's claims: never its headers, query string or body. See [D33 in detail](#d33-what-middleware-gives-activities). | 056 | all |
 | D34 | **Proposed 2026-12-24**, implemented on a branch the same night; decided when its PR merges. A `compensate` step may set `status_code` (400–599, default 500): the code its rollback answers. Its answer is `error: "Compensated"` with the step's `reason` as `detail`, which every engine shows (the core and Go hid it). A compensation that fails marks the job `compensation_failed: true`, which its failure answer and the job lists show; the status stays `ROLLED_BACK`. See [D34 in detail](#d34-what-a-rollback-answers). | 059 | all |
+| D35 | **Proposed 2026-12-24**, implemented on a branch the same night; decided when its PR merges. A failed attempt isn't retried when an `exceptions` entry that names the error's type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx `code`, as an error carrying its own 4xx status already isn't. A declined card mapped to 402 is charged once, not `max_attempts` times. See [D35 in detail](#d35-what-isnt-retried). | 063 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -83,6 +84,44 @@ tests), and ships in the D33 release (core 0.11.0, Python 10.0.0, .NET 9.0.0,
 Rust 8.0.0, Java 9.0.0, `go/v1.9.0`).
 D34 is proposed (2026-12-24) and in every engine on its branch (case 059);
 it ships with the D33 release if its PR merges.
+D35 is proposed (2026-12-24) and in every engine on its branch (case 063);
+it ships with the D33 release if its PR merges.
+
+## D35: what isn't retried
+
+**Proposed 2026-12-24**, from the tutorial's issue 8 (in
+`octopus_live_wire_tutorials/python/OPEN_ISSUES.md`). Implemented on its
+branch the same night so the decision can be judged with the code; merging
+the PR decides it, and a change of mind is a change to that PR.
+
+**Why.** The reference said "an error with a 4xx status isn't retried",
+and every engine meant a status the error carries itself (a
+`status_code` or `code` on the raised exception, an
+`OctopusMiddlewareError`'s code). An `exceptions` entry that answers the
+same error with `code: 402` didn't count: the step was retried to
+`max_attempts` and then answered 402. A card the bank declined was
+charged `max_attempts` times. The blueprint already says what the error
+means; the retry loop ignored it.
+
+**The rule.** A failed attempt isn't tried again when:
+
+1. the error carries a 4xx status of its own (as before), or
+2. an `exceptions` entry that names the error's type, or a base type, or
+   a word of its message (the step's own entries first, then a
+   middleware's, as the failure is mapped, D8 and D14) gives it a 4xx
+   `code`.
+
+A catch-all (`*`, `exception`, `error`) and the global handler don't stop
+retries, even with a 4xx code: they say how to answer whatever went
+wrong, not that this error is the client's. An entry without a `code`
+answers 400, as before, but doesn't stop retries either: only a code the
+blueprint gives counts. Background steps and a loop's items follow the
+same rule wherever they follow the step's `retry_policy` (Java's
+background steps don't retry at all yet; a separate item).
+
+**Majors.** Part of the D33 release's majors: a blueprint whose entry maps
+an error to a 4xx now runs its activity once where it ran it up to
+`max_attempts` times.
 
 ## D34: what a rollback answers
 

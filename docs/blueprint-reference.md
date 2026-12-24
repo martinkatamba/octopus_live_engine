@@ -500,9 +500,40 @@ nothing.
 | `backoff_coefficient` | retry | 2 | Each wait is the previous one times this (at least 1). |
 | `maximum_interval_ms` | retry | no cap | The longest wait between attempts. |
 
-An error with a 4xx status (a validation error, say) isn't retried; any other
-failure is, until the attempts run out. The step's trace records the number
-of attempts.
+A failure is retried until the attempts run out, except (D35):
+
+- an error that carries a 4xx status of its own (a validation error, say,
+  or an exception with a 4xx `status_code` or `code`);
+- an error that an `exceptions` entry naming its type (or a base type, or
+  a word of its message) answers with a 4xx `code` the entry gives: the
+  step's own entries, then the middlewares'. A declined card mapped to
+  `code: 402` is charged once. A catch-all (`*`, `exception`, `error`), the
+  global handler and an entry without a `code` don't stop retries.
+
+Up to the release before D35 only the first counted, so a step whose entry
+mapped an error to 402 ran `max_attempts` times and then answered 402.
+
+A loop step's items each run under the step's `retry_policy` and
+`timeout_seconds` (in Python's own engine from 10.0.0; before, once each,
+with no time limit). The step's trace records the number of attempts, and
+the timeline (`/timeline/<job_id>`) shows it as each step's `attempts`
+(Python's timeline from 10.0.0; the others already did).
+
+**What a timeout stops.** Past `timeout_seconds` the step stops waiting
+and the attempt fails, but whether the call itself stops depends on the
+engine:
+
+| Engine | The timed-out call |
+|---|---|
+| The core (Rust, .NET, and Python's default engine) | Abandoned: it runs to its end in the background, and its result is dropped. |
+| Go | Its `ctx` is cancelled: it stops when it checks the context. |
+| Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
+| Python's own engine | An `async def` activity is cancelled; a plain function runs on in its worker thread. |
+
+A call that runs on keeps its side effects, and with a `retry_policy` the
+next attempt can start while it still runs. Give an activity that can time
+out its own deadline (a client timeout shorter than `timeout_seconds`), or
+make it safe to run twice.
 
 ### Background steps and signals
 
@@ -890,11 +921,35 @@ answer, and can run a function when it happens.
 | Key | Meaning |
 |---|---|
 | `exception` | What to match: an error type name (case-insensitive), or text that appears anywhere in the error's message (D8). An error also matches an entry naming one of its base types (D14). Alias: `name`. |
-| `code` | The HTTP status to answer with. Alias: `status_code`. |
+| `code` | The HTTP status to answer with; 400 when not given. Alias: `status_code`. A 4xx `code` given on an entry that names the error also stops the step's retries (D35, see [retries](#timeouts-delays-and-retries)). |
 | `message` | The text the caller gets, in place of the error's own. Alias: `detail`. |
-| `activity` | A function to run when the entry matches. Alias: `handler_activity`. |
+| `activity` | A function to run when the entry matches; see below for what it gets. Alias: `handler_activity`. |
 | `async` | Run that function in the background. Aliases: `is_async`, `fire_and_forget`. |
 | `headers` | Headers to add to the error answer. |
+
+**A step's entry's `activity`, or the global handler's,** runs when a step
+fails and that entry maps the failure. It doesn't get the step's input: it
+gets the failure, with the job's data under `data`:
+
+```json
+{"exception": "OutOfStockError", "error": "OutOfStockError",
+ "error_type": "OutOfStockError", "error_message": "INK-04 is out of stock",
+ "message": "Sorry, that item is sold out.", "status_code": 409,
+ "job_id": "job_...", "workflow_name": "shop",
+ "failing_step_id": "step_check_stock", "route": "/api/v1/orders",
+ "path": "/api/v1/orders", "method": "POST", "client_host": "127.0.0.1",
+ "timestamp": "2026-12-24T05:00:00Z", "data": {"lines": ["..."]}}
+```
+
+`error_message` is the error's own text and `message` what the client is
+told (the entry's `message`, or the error's). So a handler reads the order
+from `payload["data"]["lines"]`, not `payload["lines"]`. Java and Python
+also send `stack_trace` (and `traceback`, the same). `client_host` is the
+caller's address in Python; the core, Go and Java send `127.0.0.1` for now.
+`data` is the job's data as stored: masked fields are masked in the core
+and Go, and real values in Java and Python. A handler with `async: true`
+runs in the background, so if it fails nothing tells the caller: its
+trace (`exc_<activity>`) records it.
 
 **A middleware entry's `activity`** runs when that middleware refuses a
 request. It gets the refusal and where it happened: `exception` and

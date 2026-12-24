@@ -306,4 +306,41 @@ class RetriesTimeoutsTest {
         assertEquals(2, calls.get("A").get());
         assertEquals(2, calls.get("B").get());
     }
+    static class CardDeclined extends RuntimeException {
+        CardDeclined(String m) { super(m); }
+    }
+
+    /**
+     * D35, the tutorial's 8: an error that an exceptions entry naming its
+     * type maps to a 4xx code isn't retried, as an error carrying its own
+     * 4xx status isn't. An entry without a 4xx code leaves retries alone.
+     */
+    @Test
+    void anErrorAnEntryMapsTo4xxIsNotRetried(@TempDir Path dir) throws Exception {
+        for (String code : List.of("code: 402", "code: 503", "")) {
+            Path sub = Files.createTempDirectory(dir, "bp");
+            LiveEngine engine = engine(sub, """
+                workflow_name: pay
+                steps:
+                  - id: step_charge
+                    activity: Charge
+                    retry_policy: {max_attempts: 3, initial_interval_ms: 1}
+                    exceptions:
+                      - exception: CardDeclined
+                        CODE
+                """.replace("CODE", code));
+            AtomicInteger calls = new AtomicInteger();
+            engine.registerActivity("Charge", in -> {
+                calls.incrementAndGet();
+                throw new CardDeclined("card ending 4242 declined");
+            });
+            engine.loadBlueprintsFromDirectory(sub.toString());
+
+            ExecutionState state = run(engine, "pay", "j-" + calls.hashCode());
+            int want = code.equals("code: 402") ? 1 : 3;
+            assertEquals(want, calls.get(), code);
+            assertEquals(want, trace(state, "step_charge").getAttempts(), code);
+            if (want == 1) assertEquals(402, state.getErrorCode());
+        }
+    }
 }
