@@ -569,6 +569,8 @@ public class LiveHttpServer {
                         item.put("status_code", listedCode(s));
                         StepExecutionTrace settle = s.settledBy();
                         item.put("settled_by", settle != null ? settle.getStepId() : null);
+                        // D34: a compensation failed while the job rolled back.
+                        item.put("compensation_failed", s.compensationFailed());
                         item.put("source_ip", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                         item.put("client_host", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                         double dur = s.getDurationMs() != null ? Math.round(s.getDurationMs() * 100.0) / 100.0 : 0.0;
@@ -1146,6 +1148,8 @@ public class LiveHttpServer {
                     item.put("status_code", listedCode(s));
                     StepExecutionTrace settle = s.settledBy();
                     item.put("settled_by", settle != null ? settle.getStepId() : null);
+                    // D34: a compensation failed while the job rolled back.
+                    item.put("compensation_failed", s.compensationFailed());
                     item.put("source_ip", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                     item.put("client_host", s.getClientHost() != null ? s.getClientHost() : "127.0.0.1");
                     double dur = s.getDurationMs() != null ? Math.round(s.getDurationMs() * 100.0) / 100.0 : 0.0;
@@ -1333,7 +1337,10 @@ public class LiveHttpServer {
                     failedState.setWorkflowName(bp != null ? bp.getWorkflowName() : "default");
                     failedState.setStartedAt(java.time.Instant.now().toString());
                 }
-                failedState.setStatus(ExecutionStatus.FAILED);
+                // A rolled-back job stays ROLLED_BACK.
+                if (failedState.getStatus() != ExecutionStatus.ROLLED_BACK) {
+                    failedState.setStatus(ExecutionStatus.FAILED);
+                }
                 failedState.setFinishedAt(java.time.Instant.now().toString());
                 failedState.setRoute(path);
                 failedState.setMethod(method);
@@ -1355,6 +1362,14 @@ public class LiveHttpServer {
             errBody.put("status_code", sc);
             if (errDetails != null && !errDetails.isEmpty()) {
                 errBody.put("details", errDetails);
+            }
+            if (failedState != null) {
+                errBody.put("job_id", failedState.getJobId());
+                errBody.put("status", failedState.getStatus() != null ? failedState.getStatus().name() : "FAILED");
+                // D34: a compensation failed while the job rolled back.
+                if (failedState.compensationFailed()) {
+                    errBody.put("compensation_failed", true);
+                }
             }
             sendJson(exchange, sc, errBody);
         }

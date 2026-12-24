@@ -1,0 +1,22 @@
+workflow_name: conf_rollback_answer
+version: "1.0.0"
+compensation_mode: sync
+api:
+  - route: /api/v1/conf_rollback_answer/order
+    method: POST
+    steps:
+      - id: step_reserve
+        activity: Reserve
+        compensation: ReleaseStock
+      - id: step_reject
+        compensate: true
+        reason: "Order rejected by the fraud check"
+        status_code: 422
+  - route: /api/v1/conf_rollback_answer/charge
+    method: POST
+    steps:
+      - id: step_reserve
+        activity: Reserve
+        compensation: ReleaseStock
+      - id: step_charge
+        activity: Charge

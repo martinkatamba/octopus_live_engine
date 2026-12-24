@@ -174,7 +174,7 @@ root), **route** (an `api:` entry), **step**, **condition**, **loop**,
 | [`route`](#routes-api) | route | The path the route answers on. |
 | [`rule`](#conditions) | condition | An expression such as `total > 100 and not vip`. |
 | [`settle`](#ending-early-and-jumping) | step | End the job here, successfully. Alias: `terminate`. |
-| [`status_code`](#routes-api) | route, step | The HTTP status of a successful answer; on a `settle` step, the answer when the job [settles there](#ending-early-and-jumping). |
+| [`status_code`](#routes-api) | route, step | The HTTP status of a successful answer; on a `settle` step, the answer when the job [settles there](#ending-early-and-jumping); on a `compensate` step, the answer when it [rolls back](#sagas-compensation-and-pivot) (D34). |
 | [`steps`](#steps) | top, route | The steps to run, in order. |
 | [`summary`, `tags`](#routes-api) | route | API docs (`/docs`) text and grouping. |
 | [`telemetry`](#masking) | top | Holds `masking` and `mask_fields`. |
@@ -673,6 +673,13 @@ long form; Python's own engine (without the core) and Java refuse
 | `compensation` | string | The function that undoes this step. It gets the job's data as it was when the step completed. |
 | `pivot` | bool | Once this step has run, the steps before it are no longer compensated if a later step fails (D9). |
 | `compensate` | bool | Stop here: compensate the completed steps and end the job as `ROLLED_BACK`, with `reason` as its error. Aliases: `rollback`, `trigger_compensation`. |
+| `status_code` | number | On a `compensate` step: the HTTP status its rollback answers, from 400 to 599 (D34). Without it, 500. |
+
+A `compensate` step's answer is `{"error": "Compensated", "detail":
+<reason>, "status_code": <code>, "job_id", "status": "ROLLED_BACK"}`. No
+`exceptions` entry or global handler applies to it: nothing raised. Up to
+the release before D34 it always answered 500, and the core and Go showed
+"An internal error occurred" in place of the reason.
 
 When a step fails, the steps that completed before it are compensated, newest
 first. The failed step's own compensation doesn't run: an activity that fails
@@ -684,15 +691,24 @@ returned, so the state it returns can't have their output. On the core it is
 merged into the stored job's data when each one finishes, masked like the rest
 of the job (D4); the other engines don't record it yet.
 
-On the core (Rust, and the Python and .NET SDKs), each compensation leaves a
-trace in the job, after the step traces and in the order they ran, with the
+Each compensation leaves a trace in the job, after the step traces and in the order they ran, with the
 step ID of the step it undoes followed by `.compensation` (`step_charge.compensation`)
 and the compensation as its activity. Its status is `COMPENSATED` (with its
 output), `FAILED` (with the error), `SKIPPED` (no activity has that name) or,
 under `compensation_mode: async`, `DISPATCHED`. The state a request returns
 keeps `DISPATCHED`; the stored job's trace becomes `COMPENSATED` or `FAILED`
-when the compensation finishes. A rolled-back job with no such
-trace undid nothing, as after a pivot. The visualizer's step inspector shows
+when the compensation finishes (on the core; Go, Java and Python's own
+engine run them inline only). A rolled-back job with no such trace undid
+nothing, as after a pivot. Up to the release before D34 only the core
+recorded these traces.
+
+**A compensation that fails** (D34). Its trace is `FAILED` and the others
+still run. The job stays `ROLLED_BACK`, and is `compensation_failed: true`:
+its failure answer says so, and so do the job lists (`/api/jobs` and a
+workflow's `jobs`), so jobs whose undo didn't complete can be found
+without reading every timeline. Under `compensation_mode: async` the
+answer goes first, so only the job lists show it, once the compensations
+have run. The visualizer's step inspector shows
 what became of the step's compensation, and the banner counts the ones that
 ran.
 
@@ -1384,8 +1400,9 @@ ignored:
 | `await_signal` or `human_step` (step) given as a list or a number | A name, or the long form's map. |
 | In `await_signal`'s long form: an unknown key, no `name`, a `source` other than `human` or `webhook`, a webhook wait without `verify`, `roles` or `allow_self` on a webhook wait, or `events`, `event_field`, `correlate` or `verify` on a person's wait (D24, from core 0.9.0; core 0.8.0 refused the long form outright) | The keys the [table](#waiting-for-a-signal) lists, on their kind of wait. |
 | Two webhook waits with one name but different settings | One name per webhook wait: its URL names it. The same wait in two branches is fine. |
-| `status_code` on a step without `settle` or `terminate` | Put it on the route, or on a `settle` step. |
+| `status_code` on a step without `settle`, `terminate` or `compensate` | Put it on the route, or on a `settle` or `compensate` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
+| `status_code` outside 400–599 on a `compensate` step (D34) | A code from 400 to 599: a rolled-back job is a failure. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on an `await_signal` or `human_step` step (D24, from core 0.9.0; before, they were ignored) | The wait inside a branch: `then_steps: [{id: approve, await_signal: manager_approval}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |

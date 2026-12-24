@@ -1049,10 +1049,21 @@ impl WorkflowBlueprint {
         // condition (the engine settles before it checks one).
         fn check_settle(wf_name: &str, st: &WorkflowStep) -> Result<(), String> {
             let settles = st.settle || st.terminate;
+            let rolls_back = st.compensate || st.rollback || st.trigger_compensation;
             if let Some(code) = st.status_code {
+                // D34: a compensate step's code is its rollback's answer.
+                if rolls_back && !settles {
+                    if !(400..=599).contains(&code) {
+                        return Err(format!(
+                            "blueprint {:?} step {:?}: a compensate step's status_code must be from 400 to 599; a rolled-back job is a failure",
+                            wf_name, st.id
+                        ));
+                    }
+                    return Ok(());
+                }
                 if !settles {
                     return Err(format!(
-                        "blueprint {:?} step {:?}: status_code is only for a settle or terminate step",
+                        "blueprint {:?} step {:?}: status_code is only for a settle, terminate or compensate step",
                         wf_name, st.id
                     ));
                 }
@@ -1353,6 +1364,9 @@ impl ExecutionState {
         if let Some(code) = self.status_code {
             m.insert("status_code".to_string(), Value::Int(code as i64));
         }
+        if self.compensation_failed() {
+            m.insert("compensation_failed".to_string(), Value::Bool(true));
+        }
         if !self.error_headers.is_empty() {
             m.insert(
                 "error_headers".to_string(),
@@ -1422,6 +1436,16 @@ impl ExecutionState {
                 .unwrap_or_default(),
             route_status_code: None,
         })
+    }
+
+    /// Whether a compensation failed while the job rolled back (D34): a
+    /// `<step>.compensation` trace that is `FAILED`. The status stays
+    /// `ROLLED_BACK`; this says the undo didn't complete. Read from the
+    /// traces, which every store keeps, so it needs no field of its own.
+    pub fn compensation_failed(&self) -> bool {
+        self.traces
+            .iter()
+            .any(|t| t.status == "FAILED" && t.step_id.ends_with(".compensation"))
     }
 
     /// The trace of the `settle` (or `terminate`) step that ended the job,

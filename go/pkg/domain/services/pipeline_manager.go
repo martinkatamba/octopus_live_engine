@@ -292,7 +292,15 @@ func (p *PipelineManager) runSteps(
 			if reason == "" {
 				reason = fmt.Sprintf("Declarative compensation triggered at step '%s'", step.ID)
 			}
+			// D34: the blueprint's own reason, shown, with the step's
+			// status_code (400-599), else 500.
+			compensated, code := "Compensated", 500
+			if step.StatusCode != nil {
+				code = *step.StatusCode
+			}
 			state.Error = &reason
+			state.ErrorType = &compensated
+			state.ErrorCode = &code
 			state.Status = models.StatusRolledBack
 
 			if bp.CompensationMode == "async" {
@@ -756,10 +764,44 @@ func (p *PipelineManager) runOnce(ctx context.Context, step *models.WorkflowStep
 
 // compensate runs the compensations and merges their output into the job
 // data, so the final state shows what was undone (decision D4).
+//
+// Each compensation leaves a trace, as the core's do and the reference
+// lists: "<step>.compensation", COMPENSATED with its output, FAILED with its
+// error, or SKIPPED when no activity has that name. A FAILED one makes the
+// job compensation_failed (D34).
 func (p *PipelineManager) compensate(ctx context.Context, state *models.ExecutionState, saga []SagaAction) {
-	output, _ := p.sagaManager.RunCompensations(ctx, saga)
-	for k, v := range output {
-		state.Data[k] = v
+	for i := len(saga) - 1; i >= 0; i-- {
+		action := saga[i]
+		if action.Compensation == "" {
+			continue
+		}
+		start := time.Now()
+		trace := models.StepExecutionTrace{
+			StepID:       action.StepID + ".compensation",
+			ActivityName: action.Compensation,
+			InputPayload: action.Payload,
+			StartedAt:    start.UTC().Format(time.RFC3339Nano),
+		}
+		if p.activityExecutor.HasActivity(action.Compensation) {
+			trace.Attempts = 1
+			out, err := p.activityExecutor.ExecuteActivity(ctx, action.Compensation, action.Payload)
+			if err != nil {
+				trace.Status = "FAILED"
+				trace.ErrorMessage = fmt.Sprintf("compensation '%s' failed for step '%s': %v", action.Compensation, action.StepID, err)
+			} else {
+				trace.Status = "COMPENSATED"
+				trace.OutputPayload = out
+				for k, v := range out {
+					state.Data[k] = v
+				}
+			}
+		} else {
+			trace.Status = "SKIPPED"
+			trace.ErrorMessage = fmt.Sprintf("no activity named '%s' is registered", action.Compensation)
+		}
+		trace.FinishedAt = models.NowUTC()
+		trace.DurationMs = float64(time.Since(start).Microseconds()) / 1000.0
+		state.Traces = append(state.Traces, trace)
 	}
 }
 

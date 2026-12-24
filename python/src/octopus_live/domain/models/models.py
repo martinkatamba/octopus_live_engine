@@ -419,10 +419,17 @@ class WorkflowBlueprint:
         for step in steps or []:
             where = f"blueprint {self.workflow_name!r} step {step.id!r}"
             settles = step.settle or step.terminate
+            rolls_back = step.compensate or step.rollback or step.trigger_compensation
             code = step.status_code
-            if code is not None:
+            if code is not None and rolls_back and not settles:
+                # D34: a compensate step's code is its rollback's answer.
+                if isinstance(code, bool) or not isinstance(code, int) or not 400 <= code <= 599:
+                    raise ValueError(
+                        f"{where}: a compensate step's status_code must be from 400 to 599; a rolled-back job is a failure"
+                    )
+            elif code is not None:
                 if not settles:
-                    raise ValueError(f"{where}: status_code is only for a settle or terminate step")
+                    raise ValueError(f"{where}: status_code is only for a settle, terminate or compensate step")
                 if isinstance(code, bool) or not isinstance(code, int) or not 200 <= code <= 299:
                     raise ValueError(
                         f"{where}: a settle step's status_code must be from 200 to 299; a settled job is"

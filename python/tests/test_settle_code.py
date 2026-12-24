@@ -241,7 +241,7 @@ def test_the_python_stores_keep_the_code(tmp_path, kind):
 
 @pytest.mark.parametrize("mode", ENGINES)
 @pytest.mark.parametrize("step,want", [
-    ("      - id: stop\n        activity: Mark\n        status_code: 201\n", "only for a settle or terminate step"),
+    ("      - id: stop\n        activity: Mark\n        status_code: 201\n", "only for a settle, terminate or compensate step"),
     ("      - id: stop\n        settle: true\n        condition:\n          field: total\n"
      "          operator: equals\n          value: 0\n", "can't have condition"),
 ])

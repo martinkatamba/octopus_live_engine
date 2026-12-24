@@ -427,7 +427,11 @@ public class PipelineManager implements ILiveWorkflowUseCase {
             // Declarative compensation trigger
             if (step.isCompensate()) {
                 String reason = step.getReason() != null ? step.getReason() : "Declarative compensation triggered at step '" + step.getId() + "'";
+                // D34: the blueprint's own reason, shown, with the step's
+                // status_code (400-599), else 500.
                 state.setError(reason);
+                state.setErrorType("Compensated");
+                state.setErrorCode(step.getStatusCode() != null ? step.getStatusCode() : 500);
                 state.setStatus(ExecutionStatus.ROLLED_BACK);
 
                 if ("async".equalsIgnoreCase(blueprint.getCompensationMode())) {
@@ -631,9 +635,41 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      * job data, so the final state shows what was undone (decision D4).
      */
     private void compensate(ExecutionState state, List<SagaManager.SagaAction> sagaActions) {
-        Map<String, Object> output = new HashMap<>();
-        sagaManager.runCompensations(sagaActions, output);
-        state.getData().putAll(output);
+        // Each compensation leaves a trace, as the core's do and the
+        // reference lists: "<step>.compensation", COMPENSATED with its
+        // output, FAILED with its error, or SKIPPED when no activity has that
+        // name. A FAILED one makes the job compensation_failed (D34).
+        for (int i = sagaActions.size() - 1; i >= 0; i--) {
+            SagaManager.SagaAction action = sagaActions.get(i);
+            if (action.getCompensation() == null || action.getCompensation().trim().isEmpty()) {
+                continue;
+            }
+            long start = System.nanoTime();
+            StepExecutionTrace trace = new StepExecutionTrace();
+            trace.setStepId(action.getStepId() + ".compensation");
+            trace.setActivityName(action.getCompensation());
+            trace.setInputPayload(action.getPayload());
+            trace.setStartedAt(Instant.now().toString());
+            if (activityExecutor.hasActivity(action.getCompensation())) {
+                trace.setAttempts(1);
+                try {
+                    Map<String, Object> out = activityExecutor.executeActivity(action.getCompensation(), action.getPayload());
+                    trace.setStatus("COMPENSATED");
+                    trace.setOutputPayload(out != null ? out : new HashMap<>());
+                    if (out != null) state.getData().putAll(out);
+                } catch (Exception ex) {
+                    trace.setStatus("FAILED");
+                    trace.setErrorMessage("compensation '" + action.getCompensation() + "' failed for step '"
+                        + action.getStepId() + "': " + ex.getMessage());
+                }
+            } else {
+                trace.setStatus("SKIPPED");
+                trace.setErrorMessage("no activity named '" + action.getCompensation() + "' is registered");
+            }
+            trace.setFinishedAt(Instant.now().toString());
+            trace.setDurationMs((System.nanoTime() - start) / 1_000_000.0);
+            state.getTraces().add(trace);
+        }
     }
 
     /**

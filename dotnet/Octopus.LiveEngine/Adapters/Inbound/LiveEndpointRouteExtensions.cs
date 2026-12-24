@@ -1127,7 +1127,8 @@ public static class LiveEndpointRouteExtensions
                         }
                         if (existingState != null)
                         {
-                            existingState.Status = ExecutionStatus.FAILED;
+                            // A rolled-back job stays ROLLED_BACK.
+                            if (existingState.Status != ExecutionStatus.ROLLED_BACK) existingState.Status = ExecutionStatus.FAILED;
                             existingState.Error = errorDetail;
                             existingState.ErrorType = errorName;
                             existingState.ErrorCode = statusCode;
@@ -1176,13 +1177,18 @@ public static class LiveEndpointRouteExtensions
                             var after = existingState ?? new ExecutionState { JobId = jobId, WorkflowName = wfName };
                             await pipeline.ProcessPostAsync(ctx, "", statusCode, sw.Elapsed.TotalMilliseconds, after);
                         }
-                        return Results.Json(new
+                        var failureBody = new Dictionary<string, object?>
                         {
-                            error = errorName,
-                            detail = errorDetail,
-                            status_code = statusCode,
-                            details = omEx.Details
-                        }, statusCode: statusCode);
+                            ["error"] = errorName,
+                            ["detail"] = errorDetail,
+                            ["status_code"] = statusCode,
+                            ["details"] = omEx.Details,
+                            ["job_id"] = jobId,
+                            ["status"] = existingState?.Status == ExecutionStatus.ROLLED_BACK ? "ROLLED_BACK" : "FAILED",
+                        };
+                        // D34: a compensation failed while the job rolled back.
+                        if (existingState?.CompensationFailed() == true) failureBody["compensation_failed"] = true;
+                        return Results.Json(failureBody, statusCode: statusCode);
                     }
                     catch (Exception ex)
                     {
@@ -1217,7 +1223,8 @@ public static class LiveEndpointRouteExtensions
                         }
                         if (existingState != null)
                         {
-                            existingState.Status = ExecutionStatus.FAILED;
+                            // A rolled-back job stays ROLLED_BACK.
+                            if (existingState.Status != ExecutionStatus.ROLLED_BACK) existingState.Status = ExecutionStatus.FAILED;
                             existingState.Error = errorDetail;
                             existingState.ErrorType = errorName;
                             existingState.ErrorCode = statusCode;
@@ -1266,13 +1273,18 @@ public static class LiveEndpointRouteExtensions
                             var after = existingState ?? new ExecutionState { JobId = jobId, WorkflowName = wfName };
                             await pipeline.ProcessPostAsync(ctx, "", statusCode, sw.Elapsed.TotalMilliseconds, after);
                         }
-                        return Results.Json(new
+                        var failureBody = new Dictionary<string, object?>
                         {
-                            error = errorName,
-                            detail = errorDetail,
-                            status_code = statusCode,
-                            details = new Dictionary<string, object>()
-                        }, statusCode: statusCode);
+                            ["error"] = errorName,
+                            ["detail"] = errorDetail,
+                            ["status_code"] = statusCode,
+                            ["details"] = new Dictionary<string, object>(),
+                            ["job_id"] = jobId,
+                            ["status"] = existingState?.Status == ExecutionStatus.ROLLED_BACK ? "ROLLED_BACK" : "FAILED",
+                        };
+                        // D34: a compensation failed while the job rolled back.
+                        if (existingState?.CompensationFailed() == true) failureBody["compensation_failed"] = true;
+                        return Results.Json(failureBody, statusCode: statusCode);
                     }
 
                     sw.Stop();

@@ -1,0 +1,9 @@
+workflow_name: conf_rollback_code_range
+version: "1.0.0"
+steps:
+  - id: step_reserve
+    activity: Reserve
+  - id: step_reject
+    compensate: true
+    reason: "Rejected"
+    status_code: 200

@@ -431,7 +431,11 @@ impl PipelineManager {
                 } else {
                     step.reason.clone()
                 };
+                // D34: the blueprint's own reason, shown, with the step's
+                // status_code (400-599), else 500.
                 state.error = Some(reason.clone());
+                state.error_type = Some("Compensated".to_string());
+                state.error_code = Some(step.status_code.map(|c| c as i32).unwrap_or(500));
                 state.status = ExecutionStatus::RolledBack;
 
                 self.compensate(bp, &mut state, &saga_actions);

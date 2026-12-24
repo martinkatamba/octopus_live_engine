@@ -2909,6 +2909,10 @@ through the Python SDK.
         5). Each README's "Upgrading to" comes with the release.
   - [ ] The release: majors (core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust
         8.0.0, Java 9.0.0, `go/v1.9.0`).
+- [ ] Decide D34, what a rollback answers (proposed 2026-12-24, from the
+      tutorial's 11 and 12; see decisions.md). Implemented on its branch
+      the same night with cases 059 and 060, so merging that PR decides
+      it; it ships with the D33 release.
 - [ ] Fix what the tutorial found (36 issues, 32 open). 1–31 were found with
       `octopus-live-wire` 7.0.0 and `octopus-core` 0.8.0, triaged
       2026-12-21 against `main`, and checked again by the tutorial on
@@ -2953,6 +2957,15 @@ through the Python SDK.
               N: ...", which nothing matched); a loop step's
               `compensation` runs when a later step fails (no engine ran
               it). Case 058.
+        - [x] 11 and 12, as D34 proposes (decided when its PR merges):
+              a `compensate` step's `status_code` (400–599) is its answer,
+              `error: Compensated` with the `reason` shown (the core and
+              Go hid it); a failed compensation makes the job
+              `compensation_failed: true` in its answer and the job lists,
+              read from its `<step>.compensation` traces, which Go, Java
+              and Python's own engine now record as the core does. Java
+              and .NET no longer turn a stored `ROLLED_BACK` into
+              `FAILED`. Cases 059 and 060; `python/tests/test_d34_rollback.py`.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's

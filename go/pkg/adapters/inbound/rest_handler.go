@@ -251,7 +251,12 @@ func RegisterLiveRoutesWithConfig(
 				}
 			}
 		}
-		c.JSON(code, gin.H{"error": errType, "detail": msg, "status_code": code, "job_id": jobID, "status": status})
+		body := gin.H{"error": errType, "detail": msg, "status_code": code, "job_id": jobID, "status": status}
+		// D34: a compensation failed while the job rolled back.
+		if state != nil && state.CompensationFailed() {
+			body["compensation_failed"] = true
+		}
+		c.JSON(code, body)
 	}
 
 	// publicData is what /execute returns: masked, without injected values
@@ -582,6 +587,8 @@ func RegisterLiveRoutesWithConfig(
 			"finished_at":   s.FinishedAt,
 			"error":         s.Error,
 			"error_type":    s.ErrorType,
+			// D34: a compensation failed while the job rolled back.
+			"compensation_failed": s.CompensationFailed(),
 		}
 	}
 

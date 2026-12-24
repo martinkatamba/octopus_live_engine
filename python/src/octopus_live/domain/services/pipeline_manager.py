@@ -21,6 +21,17 @@ from .saga_manager import SagaManager
 logger = logging.getLogger("OctopusLive.PipelineManager")
 
 
+
+class Compensated(Exception):
+    """A `compensate` step's rollback (D34): its `reason` is the answer's
+    detail and `code` (the step's `status_code`, else 500) its status. No
+    `exceptions` entry or global handler maps it."""
+
+    def __init__(self, reason: str, code: int = 500):
+        super().__init__(reason)
+        self.reason = reason
+        self.code = code
+
 class PipelineManager:
     """Core domain service for executing declarative workflow pipelines synchronously in-memory."""
 
@@ -316,8 +327,13 @@ class PipelineManager:
             state.duration_ms = round((time.perf_counter() - exec_start_time) * 1000.0, 2)
 
             # Check if any middleware or global handler declared an exception policy for this error
-            exc_cfg = self._find_blueprint_exception_config(blueprint, ex, state.current_step_id, steps_to_run)
-            if exc_cfg:
+            # (a rollback a step asks for is its own answer, D34: nothing maps it).
+            exc_cfg = None if isinstance(ex, Compensated) else self._find_blueprint_exception_config(
+                blueprint, ex, state.current_step_id, steps_to_run)
+            if isinstance(ex, Compensated):
+                state.error = ex.reason
+                state.error_code = ex.code
+            elif exc_cfg:
                 state.error = exc_cfg.message or getattr(ex, "message", str(ex))
                 state.error_code = exc_cfg.code or getattr(ex, "code", getattr(ex, "status_code", 500 if exc_cfg.exception == "*" else 400))
                 state.error_headers = {str(k): str(v) for k, v in (exc_cfg.headers or {}).items()}
@@ -384,7 +400,7 @@ class PipelineManager:
                     state.status = ExecutionStatus.ROLLED_BACK
                     await self._publish_state(state, blueprint, "workflow_rolled_back")
                 else:
-                    state.data = await SagaManager.rollback(pending, self.activity_executor, state.data)
+                    state.data = await SagaManager.rollback(pending, self.activity_executor, state.data, state.traces)
                     state.status = ExecutionStatus.ROLLED_BACK
                     await self._publish_state(state, blueprint, "workflow_rolled_back")
             else:
@@ -452,7 +468,8 @@ class PipelineManager:
             # Declarative compensation trigger
             if step.compensate or step.rollback or step.trigger_compensation:
                 logger.warning("Declarative compensation triggered at step '%s'", step.id)
-                raise RuntimeError(step.reason or f"Declarative compensation triggered at step '{step.id}'")
+                raise Compensated(step.reason or f"Declarative compensation triggered at step '{step.id}'",
+                                  step.status_code or 500)
 
             # 1. Condition evaluation & Branching
             deferred_branch: Optional[List[WorkflowStep]] = None
