@@ -880,6 +880,16 @@ answer, and can run a function when it happens.
 | `async` | Run that function in the background. Aliases: `is_async`, `fire_and_forget`. |
 | `headers` | Headers to add to the error answer. |
 
+**A middleware entry's `activity`** runs when that middleware refuses a
+request. It gets the refusal and where it happened: `exception` and
+`error` (the refusal's type), `message` (what the client is told),
+`original_error`, `status_code`, `details`, `path` and `route`, `method`,
+`client_ip` and `client_host`, and `auth_claims` when a bearer middleware
+before it verified a token. Never the request's headers, query string or
+body (D33): they carry the caller's credentials. Up to the release before
+D33, Python and Java gave it every header (`Authorization` and `X-API-Key`
+included) and the query string, and Java the body.
+
 The error answer's body is
 `{"error": "<type>", "detail": "<message>", "status_code": <code>}`, with
 `details` when the error carries any.
@@ -991,7 +1001,7 @@ blueprints name differently once.
 
 | Name (aliases) | Settings (default) |
 |---|---|
-| `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims. Records the caller: `auth: jwt`, `user_id` (the `user_id` claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`). `allow_anonymous` (false): let a request without a token on. |
+| `BearerAuthAndClaimsMiddleware` (`BearerAuth`, `BearerAuthAndClaims`, `JwtAuthMiddleware`, `JwtAuth`) | `jwt_secret` (the `OCTOPUS_JWT_SECRET` environment variable): checks HS256 JWTs, including `exp` and `nbf`. `token_header` (`Authorization`). With no secret and no validator registered in code, it refuses every request. Later middlewares see the token's claims; activities get them as `_injected_<claim>` (see [Who called, and how](#who-called-and-how)). Records the caller: `auth: jwt`, `user_id` (the `user_id` claim, else `sub`) and `client_id` (the `client_id` claim, else `azp`). `allow_anonymous` (false): let a request without a token on. |
 | `ApiKeyAuthMiddleware` (`ApiKeyAuth`, `ApiKey`) | `api_keys` or `valid_keys`: the accepted keys, a list or a map from a name to a key or to `{key, roles}`. With neither, the keys in the `OCTOPUS_API_KEYS` environment variable, `name=key` or `name=key:role1\|role2` pairs separated by commas. `activity`: an activity that looks up a key no other key matches; `cache_seconds` (0): how long a caller it found is remembered. With no keys and no activity, it refuses every request. `header_name` (`X-API-Key`). Records the caller: `auth: api_key`, `client_id`, the key's name (or `key:` and 8 hex digits of its SHA-256, for a key in a list), and `roles`. `allow_anonymous` (false): let a request without a key on. See [Roles](#roles). |
 | `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the auth middleware that accepted the caller: a token's `roles` or `role` claim, or an API key's roles. `roles_header`: a header (comma-separated) that gives the roles of a request nobody authenticated, for a gateway that sets it; without it, no header counts. See [Roles](#roles). |
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
@@ -1077,10 +1087,37 @@ request ran. Without `fields` the activity gets the default set: `job_id`,
 `user_id`. Job data can't be listed: a step that needs the order belongs in
 the workflow.
 
-**Activities** get the caller as `_injected_auth`, `_injected_client_id`
-and `_injected_roles` (from the D31 release), like other injected values, and never under the bare names, so a
-`client_id` the request sends is left alone. `/execute` and `?raw=1` never
-show them.
+**Activities** get the caller as `_injected_auth`, `_injected_client_id`,
+`_injected_user_id` (from the D33 release) and `_injected_roles` (from the
+D31 release), like other injected values, and never under the bare names,
+so a `client_id` the request sends is left alone. `/execute` and `?raw=1`
+never show them.
+
+**What middleware gives activities (D33).** Everything middleware sets is
+under a name a client can't send: a client's `_injected_*` and
+`_auth_claims` are dropped before the job runs.
+
+- A bearer middleware's claims mapper (by default, every claim of the
+  token) gives each value as `_injected_<name>`: `_injected_sub`,
+  `_injected_customer_tier`, and so on. The verified claims, whole, are
+  `_auth_claims`.
+- A bare name in the data (`user_id`, `roles`, `customer_tier`) is always
+  what the client sent. So an activity, or a condition, that acts on the
+  caller reads `_injected_<name>`:
+
+  ```yaml
+  condition:
+    variable: _injected_customer_tier   # the token's claim, not the body's
+    operator: "=="
+    value: VIP
+  ```
+
+Up to the release before D33 (core 0.10, Python 9, .NET 8, Rust 7, Java 8,
+`go/v1.8`), the mapper's values were also copied under their bare names,
+and Python and .NET copied a few well-known claims (`user_id`,
+`customer_tier`, `tenant_id`, `roles`, `email`). A body could send the same
+names, so for a caller whose token lacked a claim, or an API key caller,
+the body's value reached the activity as if the token had said it.
 
 **Either credential.** With `auth: any` at the top of the blueprint, one
 valid credential among the auth middlewares covering a path is enough:

@@ -77,7 +77,9 @@ token's claims, copied into the data, into the request's fingerprint, so a
 retry with a refreshed token was `422` (the tutorial's issue 36); core
 0.10.1, .NET 8.0.1, Rust 7.0.1 and `go/v1.8.1` leave them out, as Python
 9.0.0 and Java 8.0.0 do (case 055).
-D33 is decided (2026-12-24) and in no engine yet.
+D33 is in every engine on `main` from 2026-12-24 (case 056 and each SDK's own
+tests), and ships in the D33 release (core 0.11.0, Python 10.0.0, .NET 9.0.0,
+Rust 8.0.0, Java 9.0.0, `go/v1.9.0`).
 
 ## D33: what middleware gives activities
 
@@ -159,6 +161,32 @@ and `_injected_user_id` and no bare `sub`, and a body's `user_id` and
 `roles` stay the body's, for a bearer caller whose token lacks them and
 for an API key caller. The refusal activity's input is checked by each
 SDK's own tests, as the runners can't see it.
+
+### Implemented (2026-12-24)
+
+- **The core**: `apply_injections` writes a mapper's keys as
+  `_injected_<key>` only; `apply_caller` takes the caller's `user_id` and
+  writes `_injected_user_id`. `RouteRequest` has a `user_id`, which the C
+  ABI's `octopus_call_route` (a new optional field; the contract stays
+  version 1), the Python binding's `call_route`, the Rust SDK's host and
+  the core's runner pass on.
+- **The hosts**: .NET's `InjectAuthContext` and the Python router (both
+  engines) write `_injected_*` only, and no longer copy claims when there's
+  no mapper (.NET) or the mapper leaves them out (Python); both add
+  `_injected_user_id`. Go's `extractInjections` and Java's
+  `applyInjections` do the same.
+- **A refusal's activity**: Python's `handle_exception` (which a refusal on
+  the core comes back to) and Java's `LiveMiddleware.handleException` give
+  the core's input; `route` and `client_ip` are added where they were
+  missing, and Java adds `original_error` and `details`.
+- **Conditions** read the data as activities do, so a condition on a claim
+  (`variable: customer_tier`) names `_injected_customer_tier` now; the
+  examples' auth portals and checkout do. An activity that runs both on a
+  token-protected route and after a login step (the Rust examples' top-level
+  flows) reads `_injected_<key>`, else the step's output.
+- **Answers** no longer carry the token's claims: they were in the job data
+  under their bare names, which `/execute`, `?raw=1` and the visualizer
+  showed.
 
 ## D32: job IDs and repeats
 

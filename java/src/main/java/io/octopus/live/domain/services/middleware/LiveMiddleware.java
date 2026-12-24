@@ -119,11 +119,10 @@ public abstract class LiveMiddleware {
             activityPayload.put("method", ctx.getMethod());
             activityPayload.put("client_ip", ctx.getClientIp());
             activityPayload.put("client_host", ctx.getClientIp());
-            activityPayload.put("headers", ctx.getHeaders());
-            activityPayload.put("query_params", ctx.getQueryParams());
-            if (ctx.getBody() != null) {
-                activityPayload.put("data", ctx.getBody());
-            }
+            activityPayload.put("details", exc instanceof OctopusMiddlewareException ome ? ome.getDetails() : Map.of());
+            activityPayload.put("original_error", exc.getMessage());
+            // The core's input (D33): never the request's headers, query
+            // string or body, which carry credentials.
             if (ctx.getAuthClaims() != null) {
                 activityPayload.put("auth_claims", ctx.getAuthClaims());
             }

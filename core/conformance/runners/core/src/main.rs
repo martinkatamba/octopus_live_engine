@@ -257,6 +257,7 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         auth_claims: context.get("auth_claims").cloned(),
         auth: context.get("auth").cloned(),
         client_id: context.get("client_id").cloned(),
+        user_id: context.get("user_id").cloned(),
         roles: context.get("roles").cloned(),
         raw: matches!(query.get("raw").map(String::as_str), Some("1" | "true")),
     };

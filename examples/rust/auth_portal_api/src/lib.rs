@@ -303,11 +303,15 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
     );
 
     // Activity: FetchUserProfile
+    // The token's values are given as `_injected_<key>` (D33): a body can't set
+    // them. On the profile route the bearer middleware always sets them; in the
+    // top-level flow they come from the login step's output instead.
     engine.register_activity(
         "FetchUserProfile",
         |input: &ValueMap| -> Result<ValueMap, String> {
             let user_id = input
-                .get("user_id")
+                .get("_injected_user_id")
+                .or_else(|| input.get("user_id"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("usr_unknown");
             let user = USER_DATABASE.iter().find(|u| u.user_id == user_id);
@@ -335,14 +339,14 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
                         .and_then(|v| v.as_str())
                         .unwrap_or("guest");
                     let email = input
-                        .get("email")
+                        .get("_injected_email")
                         .and_then(|v| v.as_str())
                         .unwrap_or("guest@example.com");
                     let tier = input
-                        .get("customer_tier")
+                        .get("_injected_customer_tier")
                         .and_then(|v| v.as_str())
                         .unwrap_or("STANDARD");
-                    let roles = match input.get("roles") {
+                    let roles = match input.get("_injected_roles") {
                         Some(Value::Array(r)) => Value::Array(r.clone()),
                         _ => Value::Array(vec![Value::String("customer".to_string())]),
                     };
@@ -443,13 +447,13 @@ pub fn build_engine() -> octopus_live_engine::OctopusLiveEngine {
             let final_total = to_f64(input.get("final_total"), subtotal);
 
             let customer_id = input
-                .get("customer_id")
-                .or_else(|| input.get("user_id"))
+                .get("_injected_customer_id")
+                .or_else(|| input.get("_injected_user_id"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("usr_anon");
 
             let tier = input
-                .get("customer_tier")
+                .get("_injected_customer_tier")
                 .and_then(|v| v.as_str())
                 .unwrap_or("STANDARD");
 

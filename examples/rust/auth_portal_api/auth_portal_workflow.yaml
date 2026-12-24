@@ -281,7 +281,7 @@ api:
       - id: step_branch_by_tier
         branching_step: true
         condition:
-          variable: customer_tier
+          variable: _injected_customer_tier  # the token's claim (D33)
           operator: "=="
           value: "VIP"
           then_steps:

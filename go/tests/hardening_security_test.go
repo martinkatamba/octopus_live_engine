@@ -25,7 +25,7 @@ func newSecurityEngine(t *testing.T, apiKey string, opts models.EngineOptions, m
 	engine := pkg.NewOctopusLiveEngine(apiKey)
 	engine.SetOptions(opts)
 	engine.RegisterActivity("Me", func(ctx context.Context, in map[string]interface{}) (map[string]interface{}, error) {
-		return map[string]interface{}{"user_id": in["user_id"], "claims": in["_auth_claims"]}, nil
+		return map[string]interface{}{"user_id": in["_injected_user_id"], "sent_user_id": in["user_id"], "claims": in["_auth_claims"]}, nil
 	})
 	engine.RegisterActivity("Boom", func(ctx context.Context, in map[string]interface{}) (map[string]interface{}, error) {
 		return nil, errors.New("pq: connection to db-prod-7 failed, password=hunter2")
@@ -72,15 +72,20 @@ func injectUser(user string) gin.HandlerFunc {
 	}
 }
 
-// S1: values injected by the server (e.g. the authenticated user) must win
-// over request parameters, and reserved keys can't be supplied by clients.
+// S1: values injected by the server (e.g. the authenticated user) can't be
+// overridden by request parameters, and reserved keys can't be supplied by
+// clients. They're given as _injected_<key> only (D33): a bare user_id is
+// what the client sent.
 func TestInjectedIdentityCannotBeOverridden(t *testing.T) {
 	r := newSecurityEngine(t, "", models.EngineOptions{}, injectUser("alice"))
-	w := do(r, "GET", "/api/v1.0.0/acct/me?user_id=mallory", "", "", nil)
+	w := do(r, "GET", "/api/v1.0.0/acct/me?user_id=mallory&_injected_user_id=mallory", "", "", nil)
 	var out map[string]interface{}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	if out["user_id"] != "alice" {
-		t.Fatalf("activity saw user_id=%v, want alice (client override)", out["user_id"])
+		t.Fatalf("activity saw _injected_user_id=%v, want alice (client override)", out["user_id"])
+	}
+	if out["sent_user_id"] != "mallory" {
+		t.Fatalf("activity saw user_id=%v, want the client's mallory (D33)", out["sent_user_id"])
 	}
 
 	r = newSecurityEngine(t, "", models.EngineOptions{})

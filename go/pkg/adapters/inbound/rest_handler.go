@@ -169,10 +169,11 @@ func RegisterLiveRoutesWithConfig(
 				delete(payload, k)
 			}
 		}
+		// As _injected_<key> only (D33): a name the body can send stays what
+		// the client sent.
 		if injVal, exists := c.Get("workflow_injections"); exists {
 			if injMap, ok := injVal.(map[string]interface{}); ok {
 				for k, v := range injMap {
-					payload[k] = v
 					payload["_injected_"+k] = v
 				}
 			}
@@ -182,10 +183,10 @@ func RegisterLiveRoutesWithConfig(
 				payload["_auth_claims"] = claimsMap
 			}
 		}
-		// The caller an auth middleware recorded (D30), and its roles (D31),
-		// never under the bare names, so a client_id the request sends is
-		// left alone.
-		for _, key := range []string{services.CallerAuth, services.CallerClientID, services.CallerRoles} {
+		// The caller an auth middleware recorded (D30, D33), and its roles
+		// (D31), never under the bare names, so a client_id the request sends
+		// is left alone.
+		for _, key := range []string{services.CallerAuth, services.CallerClientID, services.CallerUserID, services.CallerRoles} {
 			if v, exists := c.Get(key); exists && v != nil {
 				payload["_injected_"+key] = v
 			}

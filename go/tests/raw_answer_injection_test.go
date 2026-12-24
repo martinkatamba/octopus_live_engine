@@ -24,7 +24,7 @@ func TestRawAnswersLeaveInjectionsOutOfTheTraces(t *testing.T) {
 	engine := pkg.NewOctopusLiveEngine("")
 	engine.RegisterActivity("Who", func(ctx context.Context, in map[string]interface{}) (map[string]interface{}, error) {
 		_, claims := in["_auth_claims"]
-		return map[string]interface{}{"saw_user": in["user_id"], "saw_claims": claims}, nil
+		return map[string]interface{}{"saw_user": in["_injected_user_id"], "saw_claims": claims}, nil
 	})
 	step := models.WorkflowStep{ID: "who", Activity: "Who", IsOutput: true}
 	if err := engine.RegisterBlueprint(&models.WorkflowBlueprint{
@@ -69,14 +69,15 @@ func TestRawAnswersLeaveInjectionsOutOfTheTraces(t *testing.T) {
 			}
 			tr := traces[0].(map[string]interface{})
 			in, _ := tr["input_payload"].(map[string]interface{})
-			if in["user_id"] != "alice" {
-				t.Errorf("trace input user_id = %v, want alice", in["user_id"])
+			// What the client sent, never an injection (D33).
+			if in["user_id"] != "mallory" {
+				t.Errorf("trace input user_id = %v, want the client's mallory", in["user_id"])
 			}
 			outp, _ := tr["output_payload"].(map[string]interface{})
 			if outp["saw_claims"] != true {
 				t.Errorf("trace output saw_claims = %v, want true", outp["saw_claims"])
 			}
-			for _, leak := range []string{"_injected_", "_auth_claims", "alice@example.com", "forged", "mallory"} {
+			for _, leak := range []string{"_injected_", "_auth_claims", "alice@example.com", "forged"} {
 				if strings.Contains(string(text), leak) {
 					t.Errorf("the raw answer carries %s: %s", leak, text)
 				}

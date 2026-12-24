@@ -459,8 +459,11 @@ fn main() {
                 .get("order_id")
                 .and_then(|v| v.as_str())
                 .unwrap_or("ord_unknown");
+            // The token's email is `_injected_email` (D33); the top-level flow
+            // has the login step's instead.
             let email = input
-                .get("email")
+                .get("_injected_email")
+                .or_else(|| input.get("email"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("customer@enterprise.com");
             println!(

@@ -11,14 +11,15 @@ import (
 )
 
 // POST /initiate applies middleware injections as /execute does: values set by
-// trusted middleware win over the body, and a client can't send reserved keys.
+// trusted middleware are given as _injected_<key> (D33), the body's own keys
+// stay the body's, and a client can't send reserved keys.
 func TestInitiateAppliesInjections(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		mw   []gin.HandlerFunc
-		want interface{} // user_id the activity should see
+		want interface{} // user_id the activity should see: always the body's (D33)
 	}{
-		{"with middleware", []gin.HandlerFunc{injectUser("alice")}, "alice"},
+		{"with middleware", []gin.HandlerFunc{injectUser("alice")}, "mallory"},
 		{"without middleware", nil, "mallory"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

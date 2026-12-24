@@ -16,7 +16,7 @@ from octopus_live.domain.services.middleware import (
 class TaxCalculationActivities:
     @staticmethod
     def NormalizeCartAndAddress(payload: dict) -> dict:
-        tier = payload.get("customer_tier", "STANDARD")
+        tier = payload.get("_injected_customer_tier", "STANDARD")
         return {
             "normalized": True,
             "tier_detected": tier,
@@ -73,7 +73,7 @@ api:
 
       - id: step_branch_by_tier
         condition:
-          variable: customer_tier
+          variable: _injected_customer_tier  # the token's claim (D33)
           operator: "=="
           value: "VIP"
           then_steps:
@@ -742,7 +742,7 @@ def test_bearer_middleware_verifies_hs256_or_refuses(tmp_path, monkeypatch, secr
     class ClaimActivities:
         @staticmethod
         def WhoAmI(payload: dict) -> dict:
-            return {"sub_seen": payload.get("sub")}
+            return {"sub_seen": payload.get("_injected_sub")}
 
     yaml_file = tmp_path / "jwt_wf.yaml"
     yaml_file.write_text(

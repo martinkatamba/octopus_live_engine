@@ -306,6 +306,9 @@ class LiveMiddleware(BaseHTTPMiddleware):
             # Execute handler activity if declared
             if exc_cfg.activity and self.activity_executor:
                 try:
+                    # The core's input (D33): never the request's headers,
+                    # query string or body, which carry credentials.
+                    client = self.client_ip(request)
                     activity_payload = {
                         "exception": exc_name,
                         "error": exc_name,
@@ -313,10 +316,10 @@ class LiveMiddleware(BaseHTTPMiddleware):
                         "original_error": str(exc),
                         "status_code": status_code,
                         "path": request.url.path,
+                        "route": request.url.path,
                         "method": request.method,
-                        "headers": dict(request.headers),
-                        "query_params": dict(request.query_params),
-                        "client_host": request.client.host if request.client else None,
+                        "client_ip": client,
+                        "client_host": client,
                         "details": details,
                     }
                     if hasattr(request.state, "auth_claims"):

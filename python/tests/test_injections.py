@@ -1,6 +1,8 @@
 """What trusted middleware sets wins over the request, on every route and both
 engines, as in Go, Rust and the core: a client can't replace an injected value,
-send `_injected_*` or `_auth_claims`, or choose its own address."""
+send `_injected_*` or `_auth_claims`, or choose its own address. Injected
+values are given as `_injected_<key>` only (D33): a name the body can send
+stays what the client sent."""
 
 import importlib.util
 import threading
@@ -86,9 +88,12 @@ def _client(mode, tmp_path, with_middleware):
 @pytest.mark.parametrize("route", ROUTES)
 def test_middleware_values_win(mode, route, tmp_path):
     got = _client(mode, tmp_path, with_middleware=True)(route)
-    assert got["user_id"] == "alice"
     assert got["_injected_user_id"] == "alice"
-    assert got["tenant_id"] == "t1"  # from the token's claims
+    # D33: the body's own keys stay the body's; no claim is copied under its
+    # bare name.
+    assert got["user_id"] == "mallory"
+    assert got["tenant_id"] == "other-tenant"
+    assert "sub" not in got
     assert got["_auth_claims"] == {"sub": "alice", "tenant_id": "t1"}
     assert "_injected_role" not in got
     assert (got["client_ip"], got["client_host"]) == ("127.0.0.1", "127.0.0.1")
@@ -153,8 +158,10 @@ def test_answers_leave_injected_values_out(mode, path, tmp_path):
     body = res.json()
     data = body["data"] if "raw=1" in path else body
     assert data["seen"] is True
-    if path != "/api/v1.0.0/inj/declared":  # that one answers with the route's output only
-        assert data["user_id"] == "alice"
+    # D33: nothing middleware set is in the data under a bare name either, so
+    # the answer never names the caller.
+    assert "user_id" not in data
+    assert "alice" not in res.text
     assert not [k for k in data if k.startswith("_injected_")], data
     assert "_auth_claims" not in data
     assert "_injected_" not in res.text and "_auth_claims" not in res.text

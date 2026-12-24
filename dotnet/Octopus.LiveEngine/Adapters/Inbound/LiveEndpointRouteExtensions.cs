@@ -215,31 +215,25 @@ public static class LiveEndpointRouteExtensions
             {
                 payload.Remove(k);
             }
+            // As _injected_<key> only (D33): a name the body can send stays what the
+            // client sent.
             if (ctx.Items.TryGetValue("workflow_injections", out var injObj) && injObj is Dictionary<string, object> injections)
             {
                 foreach (var (k, v) in injections)
                 {
-                    payload[k] = v;
                     payload["_injected_" + k] = v;
                 }
-            }
-            else if (ctx.Items.TryGetValue("auth_claims", out var claimsObj) && claimsObj is Dictionary<string, object> claims)
-            {
-                if (claims.TryGetValue("user_id", out var uid) && uid != null) payload["user_id"] = uid;
-                if (claims.TryGetValue("sub", out var sub) && sub != null && !payload.ContainsKey("user_id")) payload["user_id"] = sub;
-                if (claims.TryGetValue("customer_tier", out var ct) && ct != null) payload["customer_tier"] = ct;
-                if (claims.TryGetValue("roles", out var r) && r != null) payload["roles"] = r;
-                if (claims.TryGetValue("email", out var em) && em != null) payload["email"] = em;
             }
             if (ctx.Items.TryGetValue("auth_claims", out var rawClaims) && rawClaims is Dictionary<string, object> authClaims)
             {
                 payload["_auth_claims"] = authClaims;
             }
-            // The caller auth middleware recorded (D30), and its roles (D31), as
+            // The caller auth middleware recorded (D30, D33), and its roles (D31), as
             // _injected_* only: a client_id the request sends is left alone (the core's
             // apply_caller).
             if (ctx.Items.TryGetValue("auth", out var auth) && auth != null) payload["_injected_auth"] = auth;
             if (ctx.Items.TryGetValue("client_id", out var client) && client != null) payload["_injected_client_id"] = client;
+            if (ctx.Items.TryGetValue("user_id", out var user) && user != null) payload["_injected_user_id"] = user;
             if (ctx.Items.TryGetValue("roles", out var callerRoles) && callerRoles != null) payload["_injected_roles"] = callerRoles;
         }
 

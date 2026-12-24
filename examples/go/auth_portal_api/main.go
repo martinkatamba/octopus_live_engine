@@ -274,8 +274,9 @@ func RegisterAuthPortalActivities(engine *octopus_live.OctopusLiveEngine) {
 	})
 
 	// 3. FetchUserProfile
+	// The token's values are given as _injected_<key> (D33): a body can't set them.
 	engine.RegisterActivity("FetchUserProfile", func(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
-		userID, _ := input["user_id"].(string)
+		userID, _ := input["_injected_user_id"].(string)
 		var user *UserRecord
 		for _, u := range UserDatabase {
 			if u.UserID == userID {
@@ -287,18 +288,18 @@ func RegisterAuthPortalActivities(engine *octopus_live.OctopusLiveEngine) {
 
 		if user == nil {
 			roles := []string{"customer"}
-			if r, ok := input["roles"].([]string); ok {
+			if r, ok := input["_injected_roles"].([]string); ok {
 				roles = r
 			}
 			username, _ := input["username"].(string)
 			if username == "" {
 				username = "guest"
 			}
-			email, _ := input["email"].(string)
+			email, _ := input["_injected_email"].(string)
 			if email == "" {
 				email = "guest@example.com"
 			}
-			tier, _ := input["customer_tier"].(string)
+			tier, _ := input["_injected_customer_tier"].(string)
 			if tier == "" {
 				tier = "STANDARD"
 			}
@@ -394,14 +395,14 @@ func RegisterAuthPortalActivities(engine *octopus_live.OctopusLiveEngine) {
 		subtotal := toFloat(input["subtotal"], 0.0)
 		discount := toFloat(input["discount_applied"], 0.0)
 		finalTotal := toFloat(input["final_total"], subtotal)
-		customerID, _ := input["customer_id"].(string)
+		customerID, _ := input["_injected_customer_id"].(string)
 		if customerID == "" {
-			customerID, _ = input["user_id"].(string)
+			customerID, _ = input["_injected_user_id"].(string)
 		}
 		if customerID == "" {
 			customerID = "usr_anon"
 		}
-		tier, _ := input["customer_tier"].(string)
+		tier, _ := input["_injected_customer_tier"].(string)
 		if tier == "" {
 			tier = "STANDARD"
 		}

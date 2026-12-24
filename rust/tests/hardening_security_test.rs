@@ -17,7 +17,8 @@ fn new_security_engine(
     engine.set_options(opts);
     engine.register_activity("Me", |in_map: &ValueMap| -> Result<ValueMap, String> {
         Ok(vmap! {
-            "user_id" => in_map.get("user_id").cloned().unwrap_or(Value::Null),
+            "user_id" => in_map.get("_injected_user_id").cloned().unwrap_or(Value::Null),
+            "sent_user_id" => in_map.get("user_id").cloned().unwrap_or(Value::Null),
             "claims" => in_map.get("_auth_claims").cloned().unwrap_or(Value::Null),
         })
     });
@@ -121,13 +122,18 @@ fn test_injected_identity_cannot_be_overridden() {
     let w = do_req(
         &r,
         "GET",
-        "/api/v1.0.0/acct/me?user_id=mallory",
+        "/api/v1.0.0/acct/me?user_id=mallory&_injected_user_id=mallory",
         "",
         "",
         &[],
     );
     let out = w.json().unwrap();
     assert_eq!(out.get("user_id").and_then(|v| v.as_str()), Some("alice"));
+    // D33: injected under `_injected_*` only; the client's user_id stays its own.
+    assert_eq!(
+        out.get("sent_user_id").and_then(|v| v.as_str()),
+        Some("mallory")
+    );
 
     let r = new_security_engine("", EngineOptions::default(), Vec::new());
     let w = do_req(

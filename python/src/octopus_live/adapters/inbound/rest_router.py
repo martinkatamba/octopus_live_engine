@@ -137,25 +137,23 @@ def create_live_router(
         for k in [k for k in payload if isinstance(k, str) and (k.startswith("_injected_") or k == "_auth_claims")]:
             del payload[k]
 
-        # 1. Values from auth middlewares (BearerAuthAndClaimsMiddleware maps claims to them)
+        # 1. Values from auth middlewares (BearerAuthAndClaimsMiddleware maps
+        # claims to them), as `_injected_<key>` only (D33): a name the body
+        # can send stays what the client sent.
         injections = getattr(request.state, "workflow_injections", None)
-        if not isinstance(injections, dict):
-            injections = {}
-        for k, v in injections.items():
-            payload[k] = v
-            payload[f"_injected_{k}"] = v
+        if isinstance(injections, dict):
+            for k, v in injections.items():
+                payload[f"_injected_{k}"] = v
 
-        # 2. Raw auth claims; a few well-known ones fill in what the mapper left out
+        # 2. The verified claims, whole
         claims = getattr(request.state, "auth_claims", None)
         if isinstance(claims, dict):
             payload["_auth_claims"] = claims
-            for key in ("customer_tier", "tenant_id", "user_id"):
-                if key in claims and key not in injections:
-                    payload[key] = claims[key]
 
-        # 3. The caller auth middleware recorded (D30), and its roles (D31), as
-        # `_injected_*` only: a `client_id` the request sends is left alone.
-        for key in ("auth", "client_id", "roles"):
+        # 3. The caller auth middleware recorded (D30, D33), and its roles
+        # (D31), as `_injected_*` only: a `client_id` the request sends is
+        # left alone.
+        for key in ("auth", "client_id", "user_id", "roles"):
             value = getattr(request.state, key, None)
             if value is not None:
                 payload[f"_injected_{key}"] = value

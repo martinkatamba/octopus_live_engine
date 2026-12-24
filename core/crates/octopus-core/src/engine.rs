@@ -785,6 +785,13 @@ api:
                 let mut out = ValueMap::new();
                 out.insert(
                     "saw_user".into(),
+                    input
+                        .get("_injected_user_id")
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                out.insert(
+                    "sent_user".into(),
                     input.get("user_id").cloned().unwrap_or(Value::Null),
                 );
                 out.insert(
@@ -826,6 +833,11 @@ api:
         assert_eq!(plain.status, 200);
         let out = plain.body.as_object().unwrap();
         assert_eq!(out.get("saw_user").and_then(|v| v.as_str()), Some("alice"));
+        // D33: the body's `user_id` stays the body's.
+        assert_eq!(
+            out.get("sent_user").and_then(|v| v.as_str()),
+            Some("mallory")
+        );
         assert_eq!(out.get("saw_claims"), Some(&Value::Bool(true)));
 
         let raw = ask(true);
@@ -845,14 +857,12 @@ api:
             .get("input_payload")
             .and_then(|v| v.as_object())
             .unwrap();
-        assert_eq!(input.get("user_id").and_then(|v| v.as_str()), Some("alice"));
-        for leak in [
-            "_injected_",
-            "_auth_claims",
-            "alice@example.com",
-            "forged",
-            "mallory",
-        ] {
+        // What the client sent, never an injection (D33).
+        assert_eq!(
+            input.get("user_id").and_then(|v| v.as_str()),
+            Some("mallory")
+        );
+        for leak in ["_injected_", "_auth_claims", "alice@example.com", "forged"] {
             assert!(
                 !body.contains(leak),
                 "the raw answer carries {leak}: {body}"
@@ -2552,6 +2562,7 @@ api:
                 payload: payload.clone(),
                 auth: Some(Value::String("api_key".into())),
                 client_id: Some(Value::String("partner-acme".into())),
+                user_id: None,
                 roles: Some(Value::Array(vec![Value::from("partner")])),
                 ..Default::default()
             },
@@ -2582,6 +2593,77 @@ api:
         let body = answer.body.as_object().unwrap().clone();
         assert_eq!(body["_injected_auth"], Value::Null);
         assert_eq!(body["_injected_roles"], Value::Null);
+    }
+
+    #[test]
+    fn a_tokens_claims_reach_activities_under_injected_names_only() {
+        // D33: what a claims mapper returns (by default every claim) is
+        // given as `_injected_<name>`, never under the bare name, so a body
+        // can't pass for the token; the caller's `user_id` is
+        // `_injected_user_id`.
+        let mut engine = Engine::new("");
+        engine
+            .register_blueprint_yaml(
+                r#"
+workflow_name: claims
+version: "1.0.0"
+api:
+  - route: /api/claims
+    method: POST
+    steps:
+      - id: who
+        activity: Who
+        is_output: true
+"#,
+            )
+            .unwrap();
+        engine.register_activity_func(
+            "Who",
+            Arc::new(|input: &ValueMap| {
+                let mut out = ValueMap::new();
+                for k in [
+                    "_injected_sub",
+                    "_injected_exp",
+                    "_injected_user_id",
+                    "sub",
+                    "exp",
+                    "user_id",
+                    "roles",
+                ] {
+                    out.insert(k.into(), input.get(k).cloned().unwrap_or(Value::Null));
+                }
+                Ok(out)
+            }),
+        );
+        let route = engine
+            .declared_routes()
+            .into_iter()
+            .find(|r| r.route == "/api/claims")
+            .unwrap();
+        let claims = vmap! { "sub" => "ada", "exp" => 4102444800i64 };
+        let mut payload = ValueMap::new();
+        payload.insert("user_id".into(), Value::from("mallory"));
+        payload.insert("roles".into(), Value::Array(vec![Value::from("admin")]));
+        let answer = engine.call_route(
+            &route,
+            RouteRequest {
+                payload,
+                injections: Some(Value::Object(claims.clone())),
+                auth_claims: Some(Value::Object(claims)),
+                auth: Some(Value::from("jwt")),
+                user_id: Some(Value::from("ada")),
+                ..Default::default()
+            },
+        );
+        let body = answer.body.as_object().unwrap().clone();
+        assert_eq!(body["_injected_sub"], Value::from("ada"));
+        assert_eq!(body["_injected_exp"], Value::from(4102444800i64));
+        assert_eq!(body["_injected_user_id"], Value::from("ada"));
+        assert_eq!(body["sub"], Value::Null);
+        assert_eq!(body["exp"], Value::Null);
+        // What the client sent stays the client's, and is labelled as such.
+        assert_eq!(body["user_id"], Value::from("mallory"));
+        assert_eq!(body["roles"], Value::Array(vec![Value::from("admin")]));
     }
 
     #[test]
@@ -3198,19 +3280,34 @@ api:
     #[test]
     fn a_retry_with_a_refreshed_token_is_the_same_request() {
         let (engine, calls) = orders_engine(None);
-        let first = place_with_token(&engine, vmap! { "email" => "ada@example.com" }, "t-3", 1_000);
+        let first = place_with_token(
+            &engine,
+            vmap! { "email" => "ada@example.com" },
+            "t-3",
+            1_000,
+        );
         assert_eq!(first.status, 200);
 
         // A new token (new `iat` and `exp`) for the same caller and body:
         // the first answer, nothing runs.
-        let retry = place_with_token(&engine, vmap! { "email" => "ada@example.com" }, "t-3", 2_000);
+        let retry = place_with_token(
+            &engine,
+            vmap! { "email" => "ada@example.com" },
+            "t-3",
+            2_000,
+        );
         assert_eq!(retry.status, 200);
         assert_eq!(retry.body, first.body);
         assert_eq!(*calls.lock().unwrap(), 1);
 
         // What the client sends still counts: another email, or a field the
         // middleware set to something else.
-        let changed = place_with_token(&engine, vmap! { "email" => "zed@example.com" }, "t-3", 2_000);
+        let changed = place_with_token(
+            &engine,
+            vmap! { "email" => "zed@example.com" },
+            "t-3",
+            2_000,
+        );
         assert_eq!(changed.status, 422);
         let mut body = vmap! { "email" => "ada@example.com" };
         body.insert("note".into(), Value::from("leave at the door"));
@@ -3225,7 +3322,10 @@ api:
         };
         payload.insert("_injected_sub".into(), Value::from("ada"));
         payload.insert("_injected_roles".into(), Value::from("partner"));
-        payload.insert("_auth_claims".into(), Value::Object(vmap! { "sub" => "ada", "tier" => "gold" }));
+        payload.insert(
+            "_auth_claims".into(),
+            Value::Object(vmap! { "sub" => "ada", "tier" => "gold" }),
+        );
         let hash = |p: &ValueMap| request_origin(p).get("sha256").cloned();
         // `roles` differs from what middleware recorded: the client sent it.
         let mut client_only = vmap! { "email" => "ada@example.com", "roles" => "admin" };
