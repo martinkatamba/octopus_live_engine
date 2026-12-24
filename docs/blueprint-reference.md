@@ -240,7 +240,7 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python also checks the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body). Python also checks the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
@@ -719,7 +719,7 @@ ran.
 | `settle` | bool | End the job here as `COMPLETED`. The step's trace output is `{settled: true, reason}`. Alias: `terminate`. |
 | `reason` | string | The message for `settle` (default "Workflow settled gracefully") or `compensate`. |
 | `status_code` | number | On a `settle` step: the HTTP status a declared route answers when the job settles here, from 200 to 299. Without it, the route's own `status_code`. |
-| `jump_to` | string | After this step, continue at the step with this `id`. Earlier ids are allowed, which makes a loop, so make sure a condition ends it. |
+| `jump_to` | string | After this step, continue at the step with this `id`. Earlier ids are allowed, which makes a loop, so make sure a condition ends it. An id that is no step of the same flow (the workflow's steps, or the route's, branches included) is refused when the blueprint loads (from core 0.11.0; before, the jump was ignored). |
 | `jump_to_step_index` | number | After this step, continue at this position (from 0) in the current step list. Alias: `rewind_to_step_index`. A position past the end is ignored. |
 
 ```yaml
@@ -825,7 +825,7 @@ condition:
 | Key | Meaning |
 |---|---|
 | `field` | The path to test. Dots go into maps and `[n]` into lists: `order.items[0].sku`. A missing field is null. Alias: `variable`. |
-| `operator` | One of the operators below. An operator the engine doesn't know is false. |
+| `operator` | One of the operators below. An operator no engine knows (say `greater_then`), in a condition or a group, is refused when the blueprint loads (D3, from core 0.11.0; before, it was false). |
 | `value` | What to compare with. Not needed for `is_null`, `is_true` and the like. |
 | `match` | In a group: `all` (default) or `any`. |
 | `rule` | An expression; see below. A rule that doesn't parse is refused when the blueprint loads (D2). |
@@ -1403,6 +1403,8 @@ ignored:
 | `status_code` on a step without `settle`, `terminate` or `compensate` | Put it on the route, or on a `settle` or `compensate` step. |
 | `status_code` outside 200–299 on a `settle` step | A code from 200 to 299; failures take theirs from `exceptions`. |
 | `status_code` outside 400–599 on a `compensate` step (D34) | A code from 400 to 599: a rolled-back job is a failure. |
+| An `operator` no engine knows, in a `condition` or a `conditions` group (D3) | One of the [operators](#operators). |
+| A `jump_to` that names no step of its flow | The `id` of a step in the same flow: the workflow's steps, or the route's. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on a `settle` step | The settle step inside a branch: `then_steps: [{id: stop, settle: true}]`. |
 | `condition`, `conditions`, `branching_step`, `then_steps` or `else_steps` on an `await_signal` or `human_step` step (D24, from core 0.9.0; before, they were ignored) | The wait inside a branch: `then_steps: [{id: approve, await_signal: manager_approval}]`. |
 | `auth` (top) other than `all` or `any` | `all` or `any`. |
@@ -1421,6 +1423,11 @@ The `auth`, API key and audit field checks (decision D30) are made from
 core 0.7.0 and every SDK's release with it: Python 6.0.0, .NET 5.0.0,
 Rust 4.0.0, Java 6.0.0 and `go/v1.5.0`. Before that `auth` and `fields`
 were ignored, and API keys could only be given as a list.
+
+The unknown operator and `jump_to` checks are made from core 0.11.0 and
+every SDK's release with it: Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java
+9.0.0 and `go/v1.9.0`. Before that an unknown operator was false, so a typo
+quietly took the other branch, and a `jump_to` to nowhere was ignored.
 
 `OCTOPUS_API_KEYS` is read, and checked, and API keys' roles and
 `cache_seconds` are checked (decision D31), from core 0.8.0 and every SDK's

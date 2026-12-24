@@ -1,0 +1,15 @@
+workflow_name: conf_unknown_operator
+version: "1.0.0"
+steps:
+  - id: step_price
+    activity: Price
+  - id: step_free_shipping
+    conditions:
+      match: any
+      conditions:
+        - field: subtotal_cents
+          operator: greater_then
+          value: 5000
+    then:
+      - id: step_ship_free
+        activity: ShipFree

@@ -2966,6 +2966,17 @@ through the Python SDK.
               and Python's own engine now record as the core does. Java
               and .NET no longer turn a stored `ROLLED_BACK` into
               `FAILED`. Cases 059 and 060; `python/tests/test_d34_rollback.py`.
+        - [x] 6 and 7 (every engine): an operator no engine knows, in a
+              `condition` or a `conditions` group, is refused at load, as
+              D3 decided; a `jump_to` that names no step of its flow is
+              refused at load (both used to load, then be false or
+              ignored). Cases 061 and 062.
+        - [x] 3 and 18 (Python): building the app refuses a route whose
+              `input_model` or `output_model` names no registered model
+              (it took any body); `OctopusLiveEngine(tooling=...)` raises
+              `ValueError` naming the four modes for anything else (it
+              behaved as `local`). Tests: `python/tests/test_load_refusals.py`,
+              `python/tests/test_tooling_access.py`.
       - **Security first:** 13 and 19 (D32 above); 14, token claims copied
         into the data under bare names (`sub`, `roles`) that a body can
         also set (every engine, D33 above); 27, a middleware's
@@ -2978,8 +2989,8 @@ through the Python SDK.
         code:** 1, `exceptions[].headers` and `global_handler.headers`
         parsed but never sent; 4, the global handler's activity gets
         `error_type: "*"`; 6, an unknown operator loads and is false (D3
-        already decided to refuse it at load; not yet done); 7, a `jump_to`
-        to a missing step loads and is ignored; 23, a loop step's failure
+        already decided to refuse it at load; prepared above); 7, a `jump_to`
+        to a missing step loads and is ignored (prepared above); 23, a loop step's failure
         skips its `exceptions` and the global handler, and its wrapped
         message reaches the client; 29, the visualizer's rate-limit label
         says "60 req/min" whatever the limit (also in Python's own

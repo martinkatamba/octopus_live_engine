@@ -1,0 +1,8 @@
+workflow_name: conf_jump_to_nowhere
+version: "1.0.0"
+steps:
+  - id: step_charge
+    activity: Charge
+    jump_to: step_reciept
+  - id: step_receipt
+    activity: Receipt

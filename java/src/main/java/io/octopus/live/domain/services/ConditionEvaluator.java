@@ -136,28 +136,95 @@ public class ConditionEvaluator {
      * @throws IllegalArgumentException naming the blueprint, the step and the rule
      */
     public static void validateBlueprintConditions(WorkflowBlueprint bp) {
-        validateSteps(bp, bp.getSteps());
+        java.util.Set<String> flow = new java.util.HashSet<>();
+        stepIds(bp.getSteps(), flow);
+        validateSteps(bp, bp.getSteps(), flow);
         if (bp.getApi() != null) {
             for (WorkflowBlueprint.ApiEndpointConfig ep : bp.getApi()) {
-                validateSteps(bp, ep.getSteps());
+                java.util.Set<String> epFlow = new java.util.HashSet<>();
+                stepIds(ep.getSteps(), epFlow);
+                validateSteps(bp, ep.getSteps(), epFlow);
             }
         }
     }
 
-    private static void validateSteps(WorkflowBlueprint bp, List<WorkflowStep> steps) {
+    /**
+     * The operators a condition may name (D3): what {@code compareValues}
+     * applies, long names and their short forms alike, compared
+     * case-insensitively. The core's list, so every engine refuses the same.
+     */
+    public static final java.util.Set<String> KNOWN_OPERATORS = java.util.Set.of(
+        "equals", "eq", "==", "equal",
+        "not_equals", "ne", "!=", "neq", "not_equal",
+        "greater_than", "gt", ">",
+        "greater_than_or_equal", "greater_or_equal", "gte", ">=",
+        "less_than", "lt", "<",
+        "less_than_or_equal", "less_or_equal", "lte", "<=",
+        "in", "not_in", "contains", "starts_with", "ends_with",
+        "is_null", "is_none", "null", "none",
+        "is_not_null", "is_not_none", "not_null", "not_none", "exists",
+        "is_true", "true", "is_false", "false",
+        "regex_match", "regex", "matches_regex", "matches", "pattern", "=~",
+        "not_matches", "not_regex", "!~",
+        "is_business_day", "is_weekday",
+        "older_than_days", "days_older_than", "age_greater_than_days");
+
+    /** Whether a condition may name this operator (D3). */
+    public static boolean isKnownOperator(String op) {
+        return op != null && KNOWN_OPERATORS.contains(op.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private static void stepIds(List<WorkflowStep> steps, java.util.Set<String> out) {
         if (steps == null) return;
         for (WorkflowStep step : steps) {
             if (step == null) continue;
+            out.add(step.getId());
+            stepIds(step.getThenSteps(), out);
+            stepIds(step.getElseSteps(), out);
+        }
+    }
+
+    /**
+     * Refuses, when the blueprint loads: a rule that does not parse (D2), an
+     * operator no engine knows, in a condition or a conditions group (D3, the
+     * tutorial's 6), and a jump_to that names no step of its flow (the
+     * tutorial's 7). Each used to load and be false, or ignored, at run time.
+     */
+    private static void validateSteps(WorkflowBlueprint bp, List<WorkflowStep> steps, java.util.Set<String> flow) {
+        if (steps == null) return;
+        for (WorkflowStep step : steps) {
+            if (step == null) continue;
+            String where = "blueprint \"" + bp.getWorkflowName() + "\", step \"" + step.getId() + "\"";
             if (step.getCondition() != null && notBlank(step.getCondition().getRule())) {
                 Parsed parsed = parsedRule(step.getCondition().getRule());
                 if (parsed.error != null) {
-                    throw new IllegalArgumentException("blueprint \"" + bp.getWorkflowName() + "\", step \"" + step.getId()
-                            + "\": invalid rule \"" + step.getCondition().getRule() + "\": " + parsed.error);
+                    throw new IllegalArgumentException(where
+                            + ": invalid rule \"" + step.getCondition().getRule() + "\": " + parsed.error);
                 }
             }
-            validateSteps(bp, step.getThenSteps());
-            validateSteps(bp, step.getElseSteps());
+            if (step.getCondition() != null && notBlank(step.getCondition().getOperator())
+                    && !isKnownOperator(step.getCondition().getOperator())) {
+                throw unknownOperator(where, step.getCondition().getOperator());
+            }
+            if (step.getConditions() != null && step.getConditions().getConditions() != null) {
+                for (SingleCondition c : step.getConditions().getConditions()) {
+                    if (c != null && notBlank(c.getOperator()) && !isKnownOperator(c.getOperator())) {
+                        throw unknownOperator(where, c.getOperator());
+                    }
+                }
+            }
+            if (notBlank(step.getJumpTo()) && !flow.contains(step.getJumpTo())) {
+                throw new IllegalArgumentException(where + ": jump_to names '" + step.getJumpTo()
+                        + "', which is no step of this flow");
+            }
+            validateSteps(bp, step.getThenSteps(), flow);
+            validateSteps(bp, step.getElseSteps(), flow);
         }
+    }
+
+    private static IllegalArgumentException unknownOperator(String where, String op) {
+        return new IllegalArgumentException(where + ": unknown operator \"" + op
+                + "\" (D3); see the operators in the blueprint reference");
     }
 
     // ---- field paths ---------------------------------------------------------

@@ -32,13 +32,19 @@ ToolingAuthorizer = Callable[[Request], Union[bool, Awaitable[bool]]]
 
 
 def parse_tooling(value: Optional[str]) -> str:
-    """The core's names; anything else (and None) is the default, local."""
+    """The core's names; None or empty is the default, local. Any other value
+    raises ValueError naming the four, so a typo such as ``"opne"`` doesn't
+    start an engine that quietly behaves as local (the tutorial's 18)."""
     v = (value or "").strip().lower()
+    if v in ("", LOCAL):
+        return LOCAL
     if v in ("api_key", "apikey"):
         return API_KEY
     if v in (OPEN, DISABLED):
         return v
-    return LOCAL
+    raise ValueError(
+        f"tooling={value!r} is not a tooling mode; use one of 'local', 'api_key', 'open' or 'disabled'"
+    )
 
 
 def decide_tooling_access(

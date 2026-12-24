@@ -208,10 +208,88 @@ impl ConditionEvaluator {
     }
 }
 
-/// Checks every `rule:` in a blueprint, including branches and declared
-/// routes, so a rule that does not parse is refused when the blueprint loads.
+/// The operators a condition may name (D3): what [`compare_values`]
+/// applies, long names and their short forms alike, case-insensitive.
+///
+/// [`compare_values`]: ConditionEvaluator::compare_values
+pub const KNOWN_OPERATORS: &[&str] = &[
+    "equals",
+    "eq",
+    "==",
+    "equal",
+    "not_equals",
+    "ne",
+    "!=",
+    "neq",
+    "not_equal",
+    "greater_than",
+    "gt",
+    ">",
+    "greater_than_or_equal",
+    "greater_or_equal",
+    "gte",
+    ">=",
+    "less_than",
+    "lt",
+    "<",
+    "less_than_or_equal",
+    "less_or_equal",
+    "lte",
+    "<=",
+    "in",
+    "not_in",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "is_null",
+    "is_none",
+    "null",
+    "none",
+    "is_not_null",
+    "is_not_none",
+    "not_null",
+    "not_none",
+    "exists",
+    "is_true",
+    "true",
+    "is_false",
+    "false",
+    "regex_match",
+    "regex",
+    "matches_regex",
+    "matches",
+    "pattern",
+    "=~",
+    "not_matches",
+    "not_regex",
+    "!~",
+    "is_business_day",
+    "is_weekday",
+    "older_than_days",
+    "days_older_than",
+    "age_greater_than_days",
+];
+
+/// Whether a condition may name this operator (D3).
+pub fn is_known_operator(op: &str) -> bool {
+    let op = op.trim().to_lowercase();
+    KNOWN_OPERATORS.contains(&op.as_str())
+}
+
+/// Checks every condition in a blueprint, including branches and declared
+/// routes, when it loads: a `rule:` that does not parse (D2), an operator
+/// no engine knows, in a `condition` or a `conditions` group (D3, the
+/// tutorial's 6), and a `jump_to` that names no step of its flow (the
+/// tutorial's 7). Each used to load and be false, or ignored, at run time.
 pub fn validate_blueprint_conditions(bp: &WorkflowBlueprint) -> Result<(), String> {
-    fn walk(steps: &[WorkflowStep], workflow: &str) -> Result<(), String> {
+    fn ids(steps: &[WorkflowStep], out: &mut Vec<String>) {
+        for step in steps {
+            out.push(step.id.clone());
+            ids(&step.get_then_steps(), out);
+            ids(&step.get_else_steps(), out);
+        }
+    }
+    fn walk(steps: &[WorkflowStep], workflow: &str, flow: &[String]) -> Result<(), String> {
         for step in steps {
             if let Some(ref cond) = step.condition {
                 if !cond.rule.is_empty() {
@@ -222,15 +300,41 @@ pub fn validate_blueprint_conditions(bp: &WorkflowBlueprint) -> Result<(), Strin
                         )
                     })?;
                 }
+                if !cond.operator.is_empty() && !is_known_operator(&cond.operator) {
+                    return Err(unknown_operator(workflow, &step.id, &cond.operator));
+                }
             }
-            walk(&step.get_then_steps(), workflow)?;
-            walk(&step.get_else_steps(), workflow)?;
+            if let Some(ref group) = step.conditions {
+                for clause in &group.conditions {
+                    if !clause.operator.is_empty() && !is_known_operator(&clause.operator) {
+                        return Err(unknown_operator(workflow, &step.id, &clause.operator));
+                    }
+                }
+            }
+            if !step.jump_to.is_empty() && !flow.contains(&step.jump_to) {
+                return Err(format!(
+                    "blueprint '{}', step '{}': jump_to names '{}', which is no step of this flow",
+                    workflow, step.id, step.jump_to
+                ));
+            }
+            walk(&step.get_then_steps(), workflow, flow)?;
+            walk(&step.get_else_steps(), workflow, flow)?;
         }
         Ok(())
     }
-    walk(&bp.steps, &bp.workflow_name)?;
+    fn unknown_operator(workflow: &str, step: &str, op: &str) -> String {
+        format!(
+            "blueprint '{}', step '{}': unknown operator {:?} (D3); see the operators in the blueprint reference",
+            workflow, step, op
+        )
+    }
+    let mut flow = Vec::new();
+    ids(&bp.steps, &mut flow);
+    walk(&bp.steps, &bp.workflow_name, &flow)?;
     for ep in &bp.api {
-        walk(&ep.steps, &bp.workflow_name)?;
+        let mut flow = Vec::new();
+        ids(&ep.steps, &mut flow);
+        walk(&ep.steps, &bp.workflow_name, &flow)?;
     }
     Ok(())
 }

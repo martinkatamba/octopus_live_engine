@@ -105,7 +105,16 @@ def test_loopback_and_names():
     assert parse_tooling(None) == "local"
     assert parse_tooling("APIKEY") == "api_key"
     assert parse_tooling("Open") == "open"
-    assert parse_tooling("nonsense") == "local"
+    assert parse_tooling("") == "local"
+
+
+@pytest.mark.parametrize("typo", ["opne", "api-key", "off", "nonsense"])
+def test_a_misspelled_tooling_mode_is_refused(typo):
+    # The tutorial's 18: a typo used to start an engine that behaved as local.
+    with pytest.raises(ValueError, match="'local', 'api_key', 'open' or 'disabled'"):
+        parse_tooling(typo)
+    with pytest.raises(ValueError, match=repr(typo)):
+        OctopusLiveEngine(tooling=typo)
 
 
 # --- The routes, on whichever engine OCTOPUS_LIVE_ENGINE picks ------------------

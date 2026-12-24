@@ -244,12 +244,57 @@ func (e *ConditionEvaluator) operand(o ruleOperand, context map[string]interface
 	return o.literal
 }
 
-// ValidateBlueprintConditions checks every rule: in a blueprint, including
-// branches and declared routes, so a rule that does not parse is refused
-// when the blueprint loads.
+// KnownOperators are the operators a condition may name (D3): what
+// compareValues applies, long names and their short forms alike, compared
+// case-insensitively. The core's list, so every engine refuses the same.
+var KnownOperators = []string{
+	"equals", "eq", "==", "equal",
+	"not_equals", "ne", "!=", "neq", "not_equal",
+	"greater_than", "gt", ">",
+	"greater_than_or_equal", "greater_or_equal", "gte", ">=",
+	"less_than", "lt", "<",
+	"less_than_or_equal", "less_or_equal", "lte", "<=",
+	"in", "not_in", "contains", "starts_with", "ends_with",
+	"is_null", "is_none", "null", "none",
+	"is_not_null", "is_not_none", "not_null", "not_none", "exists",
+	"is_true", "true", "is_false", "false",
+	"regex_match", "regex", "matches_regex", "matches", "pattern", "=~",
+	"not_matches", "not_regex", "!~",
+	"is_business_day", "is_weekday",
+	"older_than_days", "days_older_than", "age_greater_than_days",
+}
+
+// IsKnownOperator reports whether a condition may name op (D3).
+func IsKnownOperator(op string) bool {
+	op = strings.ToLower(strings.TrimSpace(op))
+	for _, k := range KnownOperators {
+		if k == op {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateBlueprintConditions checks every condition in a blueprint,
+// including branches and declared routes, when it loads: a rule: that does
+// not parse (D2), an operator no engine knows, in a condition or a
+// conditions group (D3, the tutorial's 6), and a jump_to that names no step
+// of its flow (the tutorial's 7). Each used to load and be false, or
+// ignored, at run time.
 func ValidateBlueprintConditions(bp *models.WorkflowBlueprint) error {
-	var walk func(steps []models.WorkflowStep) error
-	walk = func(steps []models.WorkflowStep) error {
+	var ids func(steps []models.WorkflowStep, out map[string]bool)
+	ids = func(steps []models.WorkflowStep, out map[string]bool) {
+		for i := range steps {
+			out[steps[i].ID] = true
+			ids(steps[i].GetThenSteps(), out)
+			ids(steps[i].GetElseSteps(), out)
+		}
+	}
+	unknown := func(step, op string) error {
+		return fmt.Errorf("blueprint '%s', step '%s': unknown operator %q (D3); see the operators in the blueprint reference", bp.WorkflowName, step, op)
+	}
+	var walk func(steps []models.WorkflowStep, flow map[string]bool) error
+	walk = func(steps []models.WorkflowStep, flow map[string]bool) error {
 		for i := range steps {
 			step := &steps[i]
 			if step.Condition != nil && step.Condition.Rule != "" {
@@ -257,20 +302,37 @@ func ValidateBlueprintConditions(bp *models.WorkflowBlueprint) error {
 					return fmt.Errorf("blueprint '%s', step '%s': invalid rule %q: %v", bp.WorkflowName, step.ID, step.Condition.Rule, err)
 				}
 			}
-			if err := walk(step.GetThenSteps()); err != nil {
+			if step.Condition != nil && step.Condition.Operator != "" && !IsKnownOperator(step.Condition.Operator) {
+				return unknown(step.ID, step.Condition.Operator)
+			}
+			if step.Conditions != nil {
+				for _, c := range step.Conditions.Conditions {
+					if c.Operator != "" && !IsKnownOperator(c.Operator) {
+						return unknown(step.ID, c.Operator)
+					}
+				}
+			}
+			if step.JumpTo != "" && !flow[step.JumpTo] {
+				return fmt.Errorf("blueprint '%s', step '%s': jump_to names '%s', which is no step of this flow", bp.WorkflowName, step.ID, step.JumpTo)
+			}
+			if err := walk(step.GetThenSteps(), flow); err != nil {
 				return err
 			}
-			if err := walk(step.GetElseSteps()); err != nil {
+			if err := walk(step.GetElseSteps(), flow); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	if err := walk(bp.Steps); err != nil {
+	flow := map[string]bool{}
+	ids(bp.Steps, flow)
+	if err := walk(bp.Steps, flow); err != nil {
 		return err
 	}
 	for _, ep := range bp.API {
-		if err := walk(ep.Steps); err != nil {
+		flow := map[string]bool{}
+		ids(ep.Steps, flow)
+		if err := walk(ep.Steps, flow); err != nil {
 			return err
 		}
 	}

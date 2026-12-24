@@ -1053,7 +1053,24 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         return resolved[:auth_at[-1] + 1] + [check] + resolved[auth_at[-1] + 1:]
 
     # FastAPI Application Factory
+    def _check_route_models(self) -> None:
+        """Refuses a declared route whose ``input_model`` or ``output_model``
+        names no registered model. Such a route used to accept any body, or
+        any answer, so a typo in a model name turned validation off (the
+        tutorial's 3)."""
+        for bp in self.blueprint_repo.list_all():
+            for ep in bp.api:
+                for key in ("input_model", "output_model"):
+                    name = getattr(ep, key, None)
+                    if name and name not in self._models:
+                        raise ValueError(
+                            f"blueprint '{bp.workflow_name}', route {ep.method} {ep.route}: {key} "
+                            f"'{name}' is not registered; register it with engine.register_model"
+                            f"({name!r}, ...) or @engine.model() before building the app"
+                        )
+
     def create_api_app(self, title: str = "OCTOPUS Live Engine", api_key: Optional[str] = None) -> FastAPI:
+        self._check_route_models()
         @asynccontextmanager
         async def _lifespan(app: FastAPI):
             if getattr(self, "embedded_worker_enabled", True):

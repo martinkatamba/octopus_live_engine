@@ -249,7 +249,6 @@ def test_declarative_multi_route_api():
             ApiEndpointConfig(
                 route="/api/v1/checkout/quick-tax",
                 method="GET",
-                input_model="QuickTaxRequest",
                 output_model="QuickTaxResponse",
                 status_code=200,
                 summary="Quick tax quote",

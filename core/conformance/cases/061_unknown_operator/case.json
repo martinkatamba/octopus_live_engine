@@ -1,0 +1,6 @@
+{
+  "description": "D3, the tutorial's 6. An operator no engine knows (`greater_then`, in a `conditions` group) is refused at load; it used to load and be false.",
+  "workflow": "conf_unknown_operator",
+  "activities": {"Price": [{"return": {"subtotal_cents": 6000}}], "ShipFree": [{"return": {"free": true}}]},
+  "runs": [{"input": {}, "expect": {"load_fails": true}}]
+}
