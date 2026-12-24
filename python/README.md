@@ -545,6 +545,26 @@ print(result.data)
 engine.start_server(port=8001)
 ```
 
+### Reading jobs
+
+Read jobs through the engine, from tests and from your own code:
+
+```python
+state = await engine.get_execution_state(job_id)    # None if there's no such job
+print(state.status, state.error_code)
+for trace in state.traces:                          # the steps that ran, in order
+    print(trace.step_id, trace.status)
+
+recent = await engine.list_execution_states("order_tax_pipeline", limit=20)  # newest first
+jobs = await engine.list_jobs("order_tax_pipeline")  # the job lists' items, on the core
+```
+
+Don't open the engine's SQLite file with Python's `sqlite3` in the same
+process. The core writes it with its own copy of SQLite; two copies in one
+process don't see each other's file locks, which can corrupt the file, and
+a test that did it crashed with a bus error. A report or a check that needs
+SQL runs in another process (the `sqlite3` command line, a subprocess).
+
 ## Typed activities
 
 From 4.1.0 an activity can take and return Pydantic models instead of dicts.

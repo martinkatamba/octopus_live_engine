@@ -525,15 +525,25 @@ engine:
 
 | Engine | The timed-out call |
 |---|---|
-| The core (Rust, .NET, and Python's default engine) | Abandoned: it runs to its end in the background, and its result is dropped. |
+| Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| Python's own engine | An `async def` activity is cancelled; a plain function runs on in its worker thread. |
+| Rust and .NET (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
 next attempt can start while it still runs. Give an activity that can time
 out its own deadline (a client timeout shorter than `timeout_seconds`), or
 make it safe to run twice.
+
+On the core, an activity can read the time it has left:
+`octopus_core.activity_time_left()` in Python (seconds, or `None` without
+`timeout_seconds`), `octopus_core::deadline::activity_time_left()` in Rust,
+from inside the call. Use it to give a client call its own timeout.
+
+*History:* up to core 0.11.0 (Python 10.0.0), Python's default engine
+abandoned a timed-out `async def` activity like any other: it ran to its
+end after the step had failed, so a slow payment gateway still charged
+the card after the `504`.
 
 ### Background steps and signals
 

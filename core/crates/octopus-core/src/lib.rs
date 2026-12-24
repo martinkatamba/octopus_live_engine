@@ -21,6 +21,7 @@ pub const CONTRACT_VERSION: u32 = 1;
 
 pub mod adapters;
 pub mod crypto;
+pub mod deadline;
 pub mod domain;
 pub mod engine;
 pub mod json;

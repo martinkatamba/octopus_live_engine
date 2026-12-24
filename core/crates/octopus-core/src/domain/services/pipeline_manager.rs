@@ -1240,12 +1240,14 @@ impl PipelineManager {
             return self.activity_executor.execute_activity(name, input);
         }
         let timeout = Duration::from_secs(step.timeout_seconds as u64);
+        let deadline = Instant::now() + timeout;
         let (tx, rx) = std::sync::mpsc::channel();
         let exec = Arc::clone(&self.activity_executor);
         let act_name = name.to_string();
         let inp = input.clone();
         crate::workers::spawn(move || {
-            let res = exec.execute_activity(&act_name, &inp);
+            // A host that can stop the call reads its time left (D39).
+            let res = crate::deadline::within(deadline, || exec.execute_activity(&act_name, &inp));
             let _ = tx.send(res);
         });
         match rx.recv_timeout(timeout) {

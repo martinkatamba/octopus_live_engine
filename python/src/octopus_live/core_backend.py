@@ -202,7 +202,11 @@ class _ActivityBridge:
             if fn is not None and not inspect.iscoroutinefunction(fn):
                 result = fn(payload)
                 return result if isinstance(result, dict) else {"result": result}
-            return self._run(self.executor.execute_activity(name, payload))
+            # A coroutine whose step has `timeout_seconds` is cancelled when
+            # the time is up (D39), as on Python's own engine; up to 10.0.0
+            # it ran to its end after the step had failed. A plain function
+            # can't be stopped and runs on.
+            return _wait(self.executor.execute_activity(name, payload), self.loop, _time_left())
         except Exception as ex:
             raise ActivityFailure(ex) from ex
 
@@ -213,6 +217,15 @@ class _ActivityBridge:
         return _wait(coro, self.loop)
 
 
+def _time_left() -> Optional[float]:
+    """The seconds the core gives the activity call on this thread (D39), or
+    None: no `timeout_seconds`, or an `octopus_core` without the deadline."""
+    import octopus_core
+
+    left = getattr(octopus_core, "activity_time_left", None)
+    return left() if left is not None else None
+
+
 #: Runs a coroutine for a caller already on a running loop's thread.
 _OFF_LOOP = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="octopus-off-loop")
 
@@ -221,19 +234,26 @@ async def _awaited(aw):
     return await aw
 
 
-def _wait(value: Any, loop: Optional[asyncio.AbstractEventLoop]) -> Any:
+def _wait(value: Any, loop: Optional[asyncio.AbstractEventLoop], timeout: Optional[float] = None) -> Any:
     """`value`, awaited when it is awaitable: on `loop` (the server's) from
     another thread, else on a private loop. A caller on a running loop's own
-    thread cannot block it, so the private loop gets a thread of its own."""
+    thread cannot block it, so the private loop gets a thread of its own.
+    With `timeout`, the coroutine is cancelled when it runs out (D39)."""
     if not inspect.isawaitable(value):
         return value
     if loop is not None and loop.is_running() and not _on_loop_thread(loop):
-        return asyncio.run_coroutine_threadsafe(_awaited(value), loop).result()
+        fut = asyncio.run_coroutine_threadsafe(_awaited(value), loop)
+        try:
+            return fut.result(timeout)
+        except concurrent.futures.TimeoutError:
+            fut.cancel()
+            raise TimeoutError(f"cancelled after {timeout:g}s (timeout_seconds)") from None
+    aw = _awaited(value) if timeout is None else asyncio.wait_for(_awaited(value), timeout)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(_awaited(value))
-    return _OFF_LOOP.submit(asyncio.run, _awaited(value)).result()
+        return asyncio.run(aw)
+    return _OFF_LOOP.submit(asyncio.run, aw).result()
 
 
 class _StoreBridge:
