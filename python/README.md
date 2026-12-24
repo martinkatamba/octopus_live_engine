@@ -18,9 +18,9 @@ installs this one. The import is `octopus_live` under either name.
 
 ### Upgrading to 9.0.0
 
-Not released yet. 9.0.0 runs on `octopus-core` 0.10.1, which pip installs
-with it, and decides job IDs and repeats as decision D32 says, on both
-engines. What can break:
+9.0.0 runs on `octopus-core` 0.10.1, which pip installs with it, and
+decides job IDs and repeats as decision D32 says, on both engines. What can
+break:
 
 - **Tracing headers and `?job_id=` no longer name the job.** A job ID comes
   from `X-Job-ID`, else the body's `job_id`. Up to 8.0.0 `X-Request-ID`,
