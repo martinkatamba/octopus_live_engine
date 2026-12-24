@@ -1,0 +1,14 @@
+workflow_name: conf_webhook_no_job
+version: "1.0.0"
+steps:
+  - id: step_dispatch
+    activity: Dispatch
+  - id: step_wait_carrier
+    await_signal:
+      name: carrier_update
+      source: webhook
+      verify:
+        hmac_sha256: {header: X-Signature, secret_env: CONF_CARRIER_SECRET}
+    timeout_seconds: 60
+  - id: step_record
+    activity: RecordDelivery

@@ -280,6 +280,32 @@ fn step_list_contains_trace(steps: &[WorkflowStep], trace_step_ids: &HashSet<Str
     false
 }
 
+/// "Quota: <limit> req/<window>s" for the blueprint's rate limit
+/// middleware, with the defaults it runs with (60 requests in 60 seconds).
+fn rate_limit_quota(bp: &WorkflowBlueprint) -> String {
+    let int = |m: &ValueMap, k: &str| m.get(k).and_then(|v| v.as_i64());
+    bp.middlewares
+        .iter()
+        .find(|m| {
+            matches!(
+                m.name.to_lowercase().as_str(),
+                "ratelimitmiddleware" | "ratelimit" | "ratelimiter"
+            )
+        })
+        .map(|m| {
+            let limit = int(&m.config, "limit")
+                .or_else(|| int(&m.config, "default_limit"))
+                .filter(|n| *n > 0)
+                .unwrap_or(60);
+            let window = int(&m.config, "window_seconds")
+                .or_else(|| int(&m.config, "window"))
+                .filter(|n| *n > 0)
+                .unwrap_or(60);
+            format!("Quota: {} req/{}s", limit, window)
+        })
+        .unwrap_or_else(|| "Quota exceeded".to_string())
+}
+
 fn collect_step_exceptions(steps: &[WorkflowStep], exc_configs: &mut Vec<ExcConfigItem>) {
     for step in steps {
         let s_id = if !step.id.is_empty() {
@@ -1562,6 +1588,10 @@ pub fn compile_diagram(
     );
 
     // 3. Exception Handlers & Failure Terminal Nodes
+    // The rate limit as the blueprint sets it, as the refusal's own detail
+    // says it ("Quota: 5 req/60s"); it was fixed at "60 req/min" (the
+    // tutorial's 29).
+    let rate_quota = rate_limit_quota(bp);
     let mut exc_configs: Vec<ExcConfigItem> = Vec::new();
     if let Some(gh) = bp
         .error_handling
@@ -1807,7 +1837,7 @@ pub fn compile_diagram(
             term_lbl = "🛑 500 INTERNAL SERVER ERROR".to_string();
             term_id = "node__failed_term_500".to_string();
         } else if exc_lower.contains("rate") {
-            exc_edge_lbl = "⚠️ 429 RateLimitExceeded\n(Quota > 60 req/min)".to_string();
+            exc_edge_lbl = format!("⚠️ 429 RateLimitExceeded\n({})", rate_quota);
             term_lbl = "🛑 429 TOO MANY REQUESTS".to_string();
             term_id = "node__failed_term_429".to_string();
         } else if exc_lower.contains("ip") || exc_lower.contains("denied") {

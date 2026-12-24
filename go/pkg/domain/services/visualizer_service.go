@@ -1077,7 +1077,7 @@ func (v *VisualizerService) CompileX6Diagram(
 			termLbl = "🛑 500 INTERNAL SERVER ERROR"
 			termID = "node__failed_term_500"
 		} else if strings.Contains(excLower, "rate") {
-			excEdgeLbl = "⚠️ 429 RateLimitExceeded\n(Quota > 60 req/min)"
+			excEdgeLbl = "⚠️ 429 RateLimitExceeded\n(" + rateLimitQuota(bp) + ")"
 			termLbl = "🛑 429 TOO MANY REQUESTS"
 			termID = "node__failed_term_429"
 		} else if strings.Contains(excLower, "ip") || strings.Contains(excLower, "denied") {
@@ -1882,4 +1882,26 @@ func classifyTraceStatus(st string) (string, bool) {
 		return "PENDING", false
 	}
 	return st, false
+}
+
+// rateLimitQuota is "Quota: <limit> req/<window>s" for the blueprint's rate
+// limit middleware, as the refusal's own detail says it, with the defaults it
+// runs with (60 requests in 60 seconds). It was fixed at "60 req/min" (the
+// tutorial's 29).
+func rateLimitQuota(bp *models.WorkflowBlueprint) string {
+	for _, m := range bp.Middlewares {
+		switch strings.ToLower(m.Name) {
+		case "ratelimitmiddleware", "ratelimit", "ratelimiter":
+			limit := getIntFromMap(m.Config, "limit", getIntFromMap(m.Config, "default_limit", 60))
+			window := getIntFromMap(m.Config, "window_seconds", getIntFromMap(m.Config, "window", 60))
+			if limit <= 0 {
+				limit = 60
+			}
+			if window <= 0 {
+				window = 60
+			}
+			return fmt.Sprintf("Quota: %d req/%ds", limit, window)
+		}
+	}
+	return "Quota exceeded"
 }

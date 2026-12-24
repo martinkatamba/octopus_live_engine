@@ -95,7 +95,9 @@ func TestStoredStateMasksStructFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(stored)
-	for _, secret := range []string{"2468", "0772123456"} {
+	// Quoted, as a value is stored: a bare "2468" can turn up in a
+	// timestamp's nanoseconds.
+	for _, secret := range []string{`"2468"`, `"0772123456"`} {
 		if json.Valid(b) && contains(string(b), secret) {
 			t.Errorf("stored state leaks %q: %s", secret, b)
 		}

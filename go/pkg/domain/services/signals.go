@@ -193,7 +193,7 @@ func signalPaths(bp *models.WorkflowBlueprint, jobID string) map[string]interfac
 // it takes the wait of the job it names or correlates to and resumes the
 // job in the background, or keeps it for a job that hasn't reached the wait
 // yet; jobID is the job whose wait it took. An error means the job named
-// belongs to another workflow.
+// doesn't exist or belongs to another workflow.
 func (p *PipelineManager) DeliverWebhook(ctx context.Context, d models.WebhookDelivery) (outcome models.WebhookOutcome, jobID string, err error) {
 	var key string
 	switch {
@@ -204,12 +204,17 @@ func (p *PipelineManager) DeliverWebhook(ctx context.Context, d models.WebhookDe
 	default:
 		return 0, "", fmt.Errorf("a webhook signal needs its job's URL, or a correlate value")
 	}
-	// The job's own URL names a job of this workflow, or one not started yet.
+	// The job's own URL names a job of this workflow. The job is stored from
+	// the request that starts it, before an activity can hand its URL out,
+	// so an unknown job is a URL built wrong: it answers 404, not a kept
+	// signal that tells the provider all is well (the tutorial's 35).
 	var stored *models.ExecutionState
 	if d.JobID != "" {
-		if st, err := p.stateStore.GetState(ctx, d.JobID); err == nil {
-			stored = st
+		st, err := p.stateStore.GetState(ctx, d.JobID)
+		if err != nil || st == nil {
+			return 0, "", fmt.Errorf("no job %q: a job's own webhook URL names a job that has started", d.JobID)
 		}
+		stored = st
 	}
 	if stored != nil && stored.WorkflowName != d.WorkflowName {
 		return 0, "", fmt.Errorf("job %q doesn't belong to workflow %q", d.JobID, d.WorkflowName)

@@ -657,15 +657,30 @@ A webhook's request is checked in this order:
 A signal that arrives before its job reaches the wait is kept (`202`) and
 delivered when the job gets there; the wait then ends at once. It is kept
 for the wait's `timeout_seconds`, or an hour without one, then dropped and
-logged. A body that isn't a JSON object answers `400`; so does a shared-URL
-body without the `correlate` value.
+logged. On a job's own URL the job must exist: a job this workflow doesn't
+have answers `404 NotFound` and keeps nothing, since the job is stored from
+the request that starts it, before an activity can hand its URL out. A body
+that isn't a JSON object answers `400`; so does a shared-URL body without
+the `correlate` value.
+
+*History:* up to the D33 release (core 0.10.x, Go up to `go/v1.8.x`), a
+job's own URL for a job that didn't exist answered `202` and kept the
+signal, so a callback URL built wrong failed silently.
 
 Auth middlewares run on the webhook routes like any other: exclude them
 (`excludes: ["/api/v1/orders/webhook/*"]`) for a provider that can't send your
 token. Webhooks prove themselves with `verify`.
 
-With the in-memory stores, a restart loses every paused job and every kept
-early signal.
+A restart loses every open wait and every kept early signal, **on every
+store**. Waits are held in the engine's memory; a persistent store (SQLite,
+Postgres, Redis) keeps the paused job, so `GET result/<job_id>` still
+answers `202` with the old `expires_at`, but nothing can resume it: `POST
+signal/<job_id>` answers `404 NoSuspension`, the wait's timeout never
+fires, and a webhook for it is kept as an early signal that is never
+taken. Keep what a person or provider must decide in your own tables too,
+and give staff a way to close a request whose job is gone. Rust and Go can
+plug in their own wait store (`set_suspension_store`,
+`SetSuspensionStore`).
 
 Where it works: the core from 0.9.0, Rust from 6.0.0, .NET from 7.0.0 and
 Python from 8.0.0 (all three on core 0.9.0), and Go from `go/v1.7.0`. Go up to
@@ -1449,8 +1464,22 @@ persistence:
 
 If the store can't be reached, or a SQL store has no DSN, the engine logs a
 warning and keeps jobs in memory. A store the host sets in code wins over the
-blueprint's. The store is also where a repeated job ID is found after a
-restart; see [Job IDs and repeats](#job-ids-and-repeats).
+blueprint's. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
+it replaced it on the core, so jobs went to the blueprint's file; .NET was
+already right. Python's own engine also ignored `sqlite_path=` (and
+`redis_url=`, `duckdb_path=`) given without `store`, and kept jobs in memory.
+The store is also where a repeated job ID is found after a restart; see
+[Job IDs and repeats](#job-ids-and-repeats).
+
+**Reading the store yourself.** With the core (Rust, .NET, and Python's
+default engine), a SQLite or DuckDB store is written by the library compiled
+into the core, not the one your language's driver uses. Two copies of SQLite
+in one process don't see each other's file locks, which SQLite's
+documentation warns can corrupt a database, and a Python test that queried
+the store with `sqlite3` while the engine had it open ended with a bus error.
+Read jobs through the engine (`get_execution_state`, the job lists and
+routes), or open the file from another process (the `sqlite3` command line, a
+job or a report that runs on its own).
 
 ## Refused keys
 

@@ -204,6 +204,8 @@ func TestAWebhookWaitOnADeclaredRoute(t *testing.T) {
 	}{
 		{"/api/v1.0.0/shop/webhook/no_such_wait/" + jobID, `{}`, hook, 404},
 		{"/api/v1.0.0/shop/webhook/payment_result", `{}`, hook, 404}, // no correlate: only the job's own URL
+		// The tutorial's 35: a job's own URL for no job is built wrong.
+		{"/api/v1.0.0/shop/webhook/payment_result/job_00000000-0000-0000-0000-000000000000", `{}`, hook, 404},
 		{own, `{}`, map[string]string{"X-Webhook-Key": "wrong"}, 401},
 		{own, `[1, 2]`, hook, 400},
 		{own, `not json`, hook, 400},

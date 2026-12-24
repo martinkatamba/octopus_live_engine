@@ -335,6 +335,25 @@ public class MiddlewarePipeline {
         return null;
     }
 
+    /**
+     * "Quota: &lt;limit&gt; req/&lt;window&gt;s" for the first rate limit
+     * middleware in {@code configs}, read as it's built, as the refusal's own
+     * detail says it; "Quota exceeded" without one. The visualizer's label
+     * was fixed at "60 req/min" (the tutorial's 29).
+     */
+    public static String rateLimitQuota(List<MiddlewareConfig> configs) {
+        if (configs != null) {
+            for (MiddlewareConfig mc : configs) {
+                if (mc != null && "RateLimitMiddleware".equals(builtinFor(mc.getName()))) {
+                    int limit = integer(mc, mc.getLimit(), "limit", "default_limit");
+                    int window = integer(mc, mc.getWindowSeconds(), "window_seconds", "window");
+                    return "Quota: " + (limit > 0 ? limit : 60) + " req/" + (window > 0 ? window : 60) + "s";
+                }
+            }
+        }
+        return "Quota exceeded";
+    }
+
     private static int integer(MiddlewareConfig mc, int typed, String... keys) {
         Object v = setting(mc, keys);
         if (v instanceof Number n) return n.intValue();
