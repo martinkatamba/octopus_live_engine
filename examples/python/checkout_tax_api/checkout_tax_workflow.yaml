@@ -48,7 +48,7 @@ api:
       # STEP 2: Branch conditionally on customer_tier extracted from Bearer Token
       - id: step_route_by_tier
         condition:
-          variable: customer_tier
+          variable: _injected_customer_tier  # the token's claim (D33)
           operator: "=="
           value: "VIP"
           then_steps:

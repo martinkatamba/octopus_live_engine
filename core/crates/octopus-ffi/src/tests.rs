@@ -183,7 +183,10 @@ fn initiate_from_records_the_route_method_and_client() {
         );
         assert_eq!(status, OCTOPUS_OK);
         let state = take_json(out);
-        assert_eq!(field(&state, "route").as_str(), Some("/api/v1.0.0/greet/initiate"));
+        assert_eq!(
+            field(&state, "route").as_str(),
+            Some("/api/v1.0.0/greet/initiate")
+        );
         assert_eq!(field(&state, "method").as_str(), Some("POST"));
         assert_eq!(field(&state, "client_host").as_str(), Some("10.0.0.7"));
 
@@ -192,7 +195,10 @@ fn initiate_from_records_the_route_method_and_client() {
         let mut stored = Value::Null;
         for _ in 0..150 {
             let mut out = OctopusBuf::from_vec(Vec::new());
-            assert_eq!(octopus_get_state(engine, job_id.as_ptr(), 0, &mut out), OCTOPUS_OK);
+            assert_eq!(
+                octopus_get_state(engine, job_id.as_ptr(), 0, &mut out),
+                OCTOPUS_OK
+            );
             stored = take_json(out);
             if field(&stored, "status").as_str() != Some("RUNNING") {
                 break;
@@ -200,7 +206,10 @@ fn initiate_from_records_the_route_method_and_client() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(field(&stored, "status").as_str(), Some("COMPLETED"));
-        assert_eq!(field(&stored, "route").as_str(), Some("/api/v1.0.0/greet/initiate"));
+        assert_eq!(
+            field(&stored, "route").as_str(),
+            Some("/api/v1.0.0/greet/initiate")
+        );
         assert_eq!(field(&stored, "method").as_str(), Some("POST"));
         assert_eq!(field(&stored, "client_host").as_str(), Some("10.0.0.7"));
 
@@ -217,7 +226,11 @@ fn initiate_from_records_the_route_method_and_client() {
         );
         assert_eq!(status, OCTOPUS_OK);
         let plain = take_json(out);
-        assert!(plain.get("route").and_then(|v| v.as_str()).unwrap_or("").is_empty());
+        assert!(plain
+            .get("route")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .is_empty());
         std::thread::sleep(std::time::Duration::from_millis(200));
         octopus_engine_free(engine);
     }

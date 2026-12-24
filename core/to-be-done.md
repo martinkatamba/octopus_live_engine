@@ -2885,23 +2885,28 @@ through the Python SDK.
       send (every engine), and a middleware refusal's activity gets every
       request header, credentials included (Python, both engines, and
       Java). Done when "Implement D33" below is.
-- [ ] Implement D33, in this order:
-  - [ ] The core: `apply_injections` writes a mapper's keys as
+- [ ] Implement D33, in this order (prepared 2026-12-24; see
+      "Implemented" under D33):
+  - [x] The core: `apply_injections` writes a mapper's keys as
         `_injected_<name>` only; `apply_caller` adds `_injected_user_id`.
-        Tests in `engine.rs`.
-  - [ ] .NET, Rust and Python on the core: .NET's `InjectAuthContext` and
+        Test in `engine.rs`:
+        `a_tokens_claims_reach_activities_under_injected_names_only`.
+  - [x] .NET, Rust and Python on the core: .NET's `InjectAuthContext` and
         the Python router (both engines) stop writing bare names and the
         extra claim copies; Python's `handle_exception` gives a refusal's
-        activity the core's input (no `headers`, `query_params`).
-  - [ ] Go, Java and Python's own engine: the same injections; Java's
+        activity the core's input (no `headers`, `query_params`). Tests:
+        Python's `test_d33_middleware_values.py` (both engines).
+  - [x] Go, Java and Python's own engine: the same injections; Java's
         `LiveMiddleware.handleException` drops `headers`, `query_params`
-        and `data`.
-  - [ ] Conformance: case 056 (claims and the caller under `_injected_*`
+        and `data`. Tests: Go's `d33_middleware_values_test.go`, Java's
+        `MiddlewareExceptionsTest.theEntrysActivityNeverGetsTheCredentials`
+        and `InjectionTest`.
+  - [x] Conformance: case 056 (claims and the caller under `_injected_*`
         only; a body's `user_id` and `roles` stay the body's).
-  - [ ] The examples whose activities read claims under bare names, and
-        the docs: the reference (what activities get from middleware, and
+  - [x] The examples whose activities or conditions read claims under bare
+        names, and the reference (what activities get from middleware, and
         what a refusal's activity gets, which is half of the tutorial's
-        5), each README's "Upgrading to".
+        5). Each README's "Upgrading to" comes with the release.
   - [ ] The release: majors (core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust
         8.0.0, Java 9.0.0, `go/v1.9.0`).
 - [ ] Fix what the tutorial found (36 issues, 32 open). 1–31 were found with

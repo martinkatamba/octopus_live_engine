@@ -86,6 +86,7 @@ fn route_request(
         auth_claims: c.get("auth_claims").cloned(),
         auth: c.get("auth").cloned(),
         client_id: c.get("client_id").cloned(),
+        user_id: c.get("user_id").cloned(),
         roles: c.get("roles").cloned(),
         raw: c.query("raw") == "true" || c.query("raw") == "1",
     }
@@ -789,6 +790,7 @@ pub fn register_live_routes_with_config(
                         &mut payload,
                         c.get("auth"),
                         c.get("client_id"),
+                        c.get("user_id"),
                         c.get("roles"),
                     );
                     // The job records where it came from, as a declared route's does.

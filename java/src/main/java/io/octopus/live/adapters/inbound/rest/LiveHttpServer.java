@@ -126,9 +126,8 @@ public class LiveHttpServer {
      * core's {@code apply_injections}: the {@code _injected_*} keys and
      * {@code _auth_claims} the client sent are dropped; {@code client_ip} and
      * {@code client_host} are the address the server derived (D11); then
-     * each injected value is set under its own name and as
-     * {@code _injected_<key>}, and the verified token claims as
-     * {@code _auth_claims}.
+     * each injected value is set as {@code _injected_<key>}, never under its
+     * own name (D33), and the verified token claims as {@code _auth_claims}.
      */
     static void applyInjections(Map<String, Object> payload, LiveRequestContext ctx) {
         payload.keySet().removeIf(LiveHttpServer::isInjectedKey);
@@ -138,18 +137,18 @@ public class LiveHttpServer {
         }
         if (ctx.getWorkflowInjections() != null) {
             for (Map.Entry<String, Object> e : ctx.getWorkflowInjections().entrySet()) {
-                payload.put(e.getKey(), e.getValue());
                 payload.put("_injected_" + e.getKey(), e.getValue());
             }
         }
         if (ctx.getAuthClaims() != null && !ctx.getAuthClaims().isEmpty()) {
             payload.put("_auth_claims", new HashMap<>(ctx.getAuthClaims()));
         }
-        // The caller an auth middleware recorded (D30), and its roles (D31),
-        // never under the bare names, so a client_id the request sends is
-        // left alone.
+        // The caller an auth middleware recorded (D30, D33), and its roles
+        // (D31), never under the bare names, so a client_id the request sends
+        // is left alone.
         if (ctx.getAuth() != null) payload.put("_injected_auth", ctx.getAuth());
         if (ctx.getClientId() != null) payload.put("_injected_client_id", ctx.getClientId());
+        if (ctx.getUserId() != null) payload.put("_injected_user_id", ctx.getUserId());
         if (ctx.getRoles() != null) payload.put("_injected_roles", new ArrayList<>(ctx.getRoles()));
     }
 

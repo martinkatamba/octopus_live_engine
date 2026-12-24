@@ -90,7 +90,8 @@ fn assert_no_client_reserved_keys(m: &ValueMap) {
 #[test]
 fn test_initiate_middleware_values_win() {
     let m = initiate_and_capture(vec![inject_user("alice")]);
-    assert_eq!(str_of(&m, "user_id"), Some("alice"));
+    // D33: injected under `_injected_*` only; the body's user_id stays its own.
+    assert_eq!(str_of(&m, "user_id"), Some("mallory"));
     assert_eq!(str_of(&m, "_injected_user_id"), Some("alice"));
     assert_no_client_reserved_keys(&m);
 }

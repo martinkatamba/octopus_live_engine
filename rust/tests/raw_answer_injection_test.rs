@@ -32,7 +32,10 @@ fn router() -> Router {
         let mut out = ValueMap::new();
         out.insert(
             "saw_user".into(),
-            input.get("user_id").cloned().unwrap_or(Value::Null),
+            input
+                .get("_injected_user_id")
+                .cloned()
+                .unwrap_or(Value::Null),
         );
         out.insert(
             "saw_claims".into(),
@@ -89,19 +92,17 @@ fn assert_raw_answer_is_clean(path: &str) {
         .get("input_payload")
         .and_then(|v| v.as_object())
         .unwrap();
-    assert_eq!(input.get("user_id").and_then(|v| v.as_str()), Some("alice"));
+    // What the client sent, never an injection (D33).
+    assert_eq!(
+        input.get("user_id").and_then(|v| v.as_str()),
+        Some("mallory")
+    );
     let output = traces[0]
         .get("output_payload")
         .and_then(|v| v.as_object())
         .unwrap();
     assert_eq!(output.get("saw_claims"), Some(&Value::Bool(true)));
-    for leak in [
-        "_injected_",
-        "_auth_claims",
-        "alice@example.com",
-        "forged",
-        "mallory",
-    ] {
+    for leak in ["_injected_", "_auth_claims", "alice@example.com", "forged"] {
         assert!(
             !text.contains(leak),
             "{path}: the raw answer carries {leak}: {text}"

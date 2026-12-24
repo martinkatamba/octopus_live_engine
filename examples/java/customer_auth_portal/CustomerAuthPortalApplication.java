@@ -169,8 +169,9 @@ public class CustomerAuthPortalApplication {
         });
 
         // 4. Activity: FetchUserProfile
+        // The token's values are given as _injected_<key> (D33): a body can't set them.
         engine.registerActivity("FetchUserProfile", input -> {
-            String userId = input.getOrDefault("user_id", "").toString();
+            String userId = input.getOrDefault("_injected_user_id", "").toString();
 
             UserRecord matched = null;
             for (UserRecord u : USER_DB.values()) {
@@ -185,9 +186,9 @@ public class CustomerAuthPortalApplication {
                 matched = new UserRecord(
                     userId,
                     input.getOrDefault("username", "user_" + userId).toString(),
-                    input.getOrDefault("email", userId + "@portal.local").toString(),
+                    input.getOrDefault("_injected_email", userId + "@portal.local").toString(),
                     "",
-                    input.getOrDefault("customer_tier", "STANDARD").toString(),
+                    input.getOrDefault("_injected_customer_tier", "STANDARD").toString(),
                     List.of("customer"),
                     "ACTIVE",
                     "2026-01-01"
@@ -263,8 +264,8 @@ public class CustomerAuthPortalApplication {
 
         // 8. Activity: FinalizeCheckoutOrder
         engine.registerActivity("FinalizeCheckoutOrder", input -> {
-            String customerId = input.getOrDefault("user_id", "usr_unknown").toString();
-            String tier = input.getOrDefault("customer_tier", "STANDARD").toString();
+            String customerId = input.getOrDefault("_injected_user_id", "usr_unknown").toString();
+            String tier = input.getOrDefault("_injected_customer_tier", "STANDARD").toString();
             double subtotal = input.get("subtotal") != null ? Double.parseDouble(input.get("subtotal").toString()) : 0.0;
             double discount = input.get("discount_applied") != null ? Double.parseDouble(input.get("discount_applied").toString()) : 0.0;
             double finalTotal = input.get("final_total") != null ? Double.parseDouble(input.get("final_total").toString()) : subtotal;

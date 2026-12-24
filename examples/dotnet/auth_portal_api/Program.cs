@@ -300,17 +300,18 @@ public class Program
         });
 
         // 3. FetchUserProfile
+        // The token's values are given as _injected_<key> (D33): a body can't set them.
         engine.RegisterActivity("FetchUserProfile", (input, ct) =>
         {
-            var userId = input.GetValueOrDefault("user_id")?.ToString() ?? "";
+            var userId = input.GetValueOrDefault("_injected_user_id")?.ToString() ?? "";
             var user = UserDatabase.Values.FirstOrDefault(u => u.UserId == userId);
 
             if (user == null)
             {
                 var username = input.GetValueOrDefault("username")?.ToString() ?? "guest";
-                var email = input.GetValueOrDefault("email")?.ToString() ?? "guest@example.com";
-                var tier = input.GetValueOrDefault("customer_tier")?.ToString() ?? "STANDARD";
-                var roles = input.GetValueOrDefault("roles") as List<string> ?? new List<string> { "customer" };
+                var email = input.GetValueOrDefault("_injected_email")?.ToString() ?? "guest@example.com";
+                var tier = input.GetValueOrDefault("_injected_customer_tier")?.ToString() ?? "STANDARD";
+                var roles = input.GetValueOrDefault("_injected_roles") as List<string> ?? new List<string> { "customer" };
 
                 return Task.FromResult(new Dictionary<string, object>
                 {
@@ -423,10 +424,10 @@ public class Program
             var subtotal = Convert.ToDouble(input.GetValueOrDefault("subtotal", 0.0));
             var discount = Convert.ToDouble(input.GetValueOrDefault("discount_applied", 0.0));
             var finalTotal = Convert.ToDouble(input.GetValueOrDefault("final_total", subtotal));
-            var customerId = input.GetValueOrDefault("customer_id")?.ToString()
-                ?? input.GetValueOrDefault("user_id")?.ToString()
+            var customerId = input.GetValueOrDefault("_injected_customer_id")?.ToString()
+                ?? input.GetValueOrDefault("_injected_user_id")?.ToString()
                 ?? "usr_anon";
-            var tier = input.GetValueOrDefault("customer_tier")?.ToString() ?? "STANDARD";
+            var tier = input.GetValueOrDefault("_injected_customer_tier")?.ToString() ?? "STANDARD";
             var pricingTier = input.GetValueOrDefault("pricing_tier")?.ToString() ?? "STANDARD_RETAIL_PRICING";
             var shippingMethod = input.GetValueOrDefault("shipping_method")?.ToString() ?? "STANDARD_GROUND_SHIPPING";
 

@@ -1,0 +1,13 @@
+workflow_name: conf_middleware_values
+version: "1.0.0"
+auth: any
+middlewares:
+  - name: BearerAuthAndClaimsMiddleware
+    config:
+      jwt_secret: conf-jwt-secret
+  - name: ApiKeyAuthMiddleware
+    config:
+      api_keys: {conf_app_a: conf-key-a}
+steps:
+  - id: step_who
+    activity: Who

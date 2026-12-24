@@ -618,10 +618,7 @@ impl<'a> JsonParser<'a> {
                         b'u' => s.push(self.parse_unicode_escape()?),
                         _ => {
                             self.pos -= 1;
-                            return Err(format!(
-                                "Invalid escape sequence \\{}",
-                                self.char_here()
-                            ));
+                            return Err(format!("Invalid escape sequence \\{}", self.char_here()));
                         }
                     }
                 }
@@ -789,7 +786,10 @@ mod tests {
         assert_eq!(parsed("0"), Value::Int(0));
         assert_eq!(parsed("-12"), Value::Int(-12));
         assert_eq!(parsed("9223372036854775807"), Value::Int(i64::MAX));
-        assert_eq!(parsed("9223372036854775808"), Value::Float(9223372036854775808.0));
+        assert_eq!(
+            parsed("9223372036854775808"),
+            Value::Float(9223372036854775808.0)
+        );
         assert_eq!(parsed("1.5"), Value::Float(1.5));
         assert_eq!(parsed("-2.5e3"), Value::Float(-2500.0));
         assert_eq!(parsed("1E-2"), Value::Float(0.01));
@@ -803,10 +803,29 @@ mod tests {
     #[test]
     fn whitespace_literals_and_errors() {
         let v = parsed(" \t\r\n{ \"a\" : [ true , false , null ] }\u{a0}\n");
-        assert_eq!(v.get("a"), Some(&Value::from(vec![Value::Bool(true), Value::Bool(false), Value::Null])));
+        assert_eq!(
+            v.get("a"),
+            Some(&Value::from(vec![
+                Value::Bool(true),
+                Value::Bool(false),
+                Value::Null
+            ]))
+        );
         for bad in [
-            "", "{", "[1,", "{\"a\" 1}", "{a:1}", "[1 2]", "tru", "nul", "\"open",
-            "\"bad \\x escape\"", "\"ctrl \x01\"", "{} x", "[1]]", "é",
+            "",
+            "{",
+            "[1,",
+            "{\"a\" 1}",
+            "{a:1}",
+            "[1 2]",
+            "tru",
+            "nul",
+            "\"open",
+            "\"bad \\x escape\"",
+            "\"ctrl \x01\"",
+            "{} x",
+            "[1]]",
+            "é",
         ] {
             assert!(parse(bad).is_err(), "{bad:?} parsed");
         }
@@ -835,8 +854,13 @@ mod tests {
             self.next() % n
         }
         fn string(&mut self) -> String {
-            const PIECES: &[&str] = &["a", "Z", "0", " ", "\"", "\\", "/", "\n", "\t", "\x01", "é", "日", "😀", "\u{2028}"];
-            (0..self.below(8)).map(|_| PIECES[self.below(PIECES.len() as u64) as usize]).collect()
+            const PIECES: &[&str] = &[
+                "a", "Z", "0", " ", "\"", "\\", "/", "\n", "\t", "\x01", "é", "日", "😀",
+                "\u{2028}",
+            ];
+            (0..self.below(8))
+                .map(|_| PIECES[self.below(PIECES.len() as u64) as usize])
+                .collect()
         }
         fn value(&mut self, depth: u32) -> Value {
             match self.below(if depth == 0 { 5 } else { 7 }) {
@@ -846,7 +870,11 @@ mod tests {
                 3 => Value::Float((self.next() as i64 >> 20) as f64 / 1024.0),
                 4 => Value::String(self.string()),
                 5 => Value::Array((0..self.below(5)).map(|_| self.value(depth - 1)).collect()),
-                _ => Value::Object((0..self.below(5)).map(|_| (self.string(), self.value(depth - 1))).collect()),
+                _ => Value::Object(
+                    (0..self.below(5))
+                        .map(|_| (self.string(), self.value(depth - 1)))
+                        .collect(),
+                ),
             }
         }
     }
@@ -858,9 +886,7 @@ mod tests {
         match (ours, theirs) {
             (Value::Null, J::Null) => true,
             (Value::Bool(a), J::Bool(b)) => a == b,
-            (Value::Int(_) | Value::Float(_), J::Number(n)) => {
-                ours.as_f64() == n.as_f64()
-            }
+            (Value::Int(_) | Value::Float(_), J::Number(n)) => ours.as_f64() == n.as_f64(),
             (Value::String(a), J::String(b)) => a == b,
             (Value::Array(a), J::Array(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
@@ -883,7 +909,10 @@ mod tests {
             assert!(same(&v, &theirs), "{ours}");
             assert!(same(&parsed(&ours), &theirs), "{ours}");
             // serde_json's text, compact and pretty, read by our parser.
-            for text in [theirs.to_string(), serde_json::to_string_pretty(&theirs).unwrap()] {
+            for text in [
+                theirs.to_string(),
+                serde_json::to_string_pretty(&theirs).unwrap(),
+            ] {
                 assert!(same(&parsed(&text), &theirs), "{text}");
             }
         }

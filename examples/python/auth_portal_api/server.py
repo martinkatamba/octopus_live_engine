@@ -202,18 +202,20 @@ class AuthPortalActivities:
 
     @staticmethod
     def FetchUserProfile(payload: dict) -> dict:
-        user_id = payload.get("user_id")
+        # What the bearer middleware's claims_mapper returned is given as
+        # `_injected_<key>`: a body can't set it.
+        user_id = payload.get("_injected_user_id")
         user = next((u for u in USER_DATABASE.values() if u["user_id"] == user_id), None)
         if not user:
             # Fallback for dynamic tokens
             return {
                 "user_id": user_id or "usr_unknown",
-                "username": payload.get("username", "guest"),
-                "email": payload.get("email", "guest@example.com"),
-                "customer_tier": payload.get("customer_tier", "STANDARD"),
+                "username": payload.get("_auth_claims", {}).get("username", "guest"),
+                "email": payload.get("_injected_email") or "guest@example.com",
+                "customer_tier": payload.get("_injected_customer_tier", "STANDARD"),
                 "account_status": "ACTIVE",
                 "member_since": "2026-01-01",
-                "roles": payload.get("roles", ["customer"])
+                "roles": payload.get("_injected_roles", ["customer"])
             }
 
         return {
@@ -268,8 +270,9 @@ class AuthPortalActivities:
         subtotal = payload.get("subtotal", 0.0)
         discount = payload.get("discount_applied", 0.0)
         final_total = payload.get("final_total", subtotal)
-        customer_id = payload.get("customer_id") or payload.get("user_id", "usr_anon")
-        tier = payload.get("customer_tier", "STANDARD")
+        # The token's values, as the claims_mapper returned them (D33).
+        customer_id = payload.get("_injected_customer_id") or payload.get("_injected_user_id", "usr_anon")
+        tier = payload.get("_injected_customer_tier", "STANDARD")
 
         return {
             "order_id": f"ord_{int(time.time() * 1000)}",

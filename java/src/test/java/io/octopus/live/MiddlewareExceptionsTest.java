@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * A middleware's {@code exceptions} entry answers a request the middleware
@@ -120,6 +121,34 @@ public class MiddlewareExceptionsTest {
         assertEquals(1, refusals.size());
         assertEquals(418, refusals.get(0).get("status_code"));
         assertEquals("show your key", refusals.get(0).get("message"));
+    }
+
+    @Test
+    public void theEntrysActivityNeverGetsTheCredentials() throws Exception {
+        // D33: the core's input, never the request's headers, query string
+        // or body, which carry credentials.
+        start();
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/shop/orders?token=q-secret"))
+            .header("Content-Type", "application/json")
+            .header("X-API-Key", "k-nope")
+            .header("Authorization", "Bearer a-secret")
+            .header("Cookie", "session=c-secret")
+            .POST(HttpRequest.BodyPublishers.ofString("{\"password\": \"b-secret\"}"))
+            .build();
+        HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString());
+        assertEquals(418, res.statusCode(), res.body());
+        assertEquals(1, refusals.size());
+        Map<String, Object> in = refusals.get(0);
+        for (String key : List.of("headers", "query_params", "data")) {
+            assertFalse(in.containsKey(key), "the refusal's activity got " + key);
+        }
+        String text = JSON.writeValueAsString(in);
+        for (String secret : List.of("k-nope", "a-secret", "c-secret", "q-secret", "b-secret")) {
+            assertFalse(text.contains(secret), "the refusal's activity got " + secret + ": " + text);
+        }
+        assertEquals("/api/v1/shop/orders", in.get("path"));
+        assertEquals("POST", in.get("method"));
+        assertEquals("InvalidApiKeyException", in.get("exception"));
     }
 
     @Test

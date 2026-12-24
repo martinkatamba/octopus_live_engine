@@ -143,8 +143,9 @@ class TaxCalculationActivities:
     def FinalizeTaxSummary(payload: dict) -> dict:
         subtotal = payload.get("subtotal", 0.0)
         total_tax = payload.get("total_tax", 0.0)
-        tier = payload.get("customer_tier", "STANDARD")
-        customer_id = payload.get("customer_id") or payload.get("user_id", "usr_anon")
+        # The token's values, as the claims_mapper returned them (D33).
+        tier = payload.get("_injected_customer_tier", "STANDARD")
+        customer_id = payload.get("_injected_customer_id") or payload.get("_injected_user_id", "usr_anon")
 
         return {
             "calculation_id": f"tax_calc_{int(time.time() * 1000)}",

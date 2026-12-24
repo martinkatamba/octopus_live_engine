@@ -44,8 +44,9 @@ pub fn choose_job_id(opts: &EngineOptions, candidates: &[String]) -> String {
 }
 
 /// Replaces any client-sent injection keys with the ones middleware set:
-/// each injection as itself and as `_injected_<key>`, and the auth claims
-/// as `_auth_claims`.
+/// each injection as `_injected_<key>`, and the auth claims as
+/// `_auth_claims`. Never under the bare names (D33): a name a client can
+/// send in the body stays what the client sent.
 pub fn apply_injections(
     payload: &mut ValueMap,
     injections: Option<&Value>,
@@ -54,7 +55,6 @@ pub fn apply_injections(
     payload.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims");
     if let Some(Value::Object(inj)) = injections {
         for (k, v) in inj {
-            payload.insert(k.clone(), v.clone());
             payload.insert(format!("_injected_{}", k), v.clone());
         }
     }
@@ -64,19 +64,21 @@ pub fn apply_injections(
 }
 
 /// Gives activities the caller an auth middleware recorded (D30), as
-/// `_injected_auth` and `_injected_client_id`, and its roles as
-/// `_injected_roles` (D31): never under the bare names, so a `client_id` the
-/// request sends is left alone. Call it after [`apply_injections`], which
-/// drops what the client sent under those keys.
+/// `_injected_auth`, `_injected_client_id` and `_injected_user_id` (D33),
+/// and its roles as `_injected_roles` (D31): never under the bare names, so
+/// a `client_id` the request sends is left alone. Call it after
+/// [`apply_injections`], which drops what the client sent under those keys.
 pub fn apply_caller(
     payload: &mut ValueMap,
     auth: Option<&Value>,
     client_id: Option<&Value>,
+    user_id: Option<&Value>,
     roles: Option<&Value>,
 ) {
     for (key, value) in [
         ("_injected_auth", auth),
         ("_injected_client_id", client_id),
+        ("_injected_user_id", user_id),
         ("_injected_roles", roles),
     ] {
         match value {
@@ -359,9 +361,10 @@ pub struct RouteRequest {
     pub injections: Option<Value>,
     pub auth_claims: Option<Value>,
     /// The caller, as auth middleware recorded it in the request context
-    /// (D30): its `auth` and `client_id`; and its `roles` (D31).
+    /// (D30): its `auth`, `client_id` and `user_id`; and its `roles` (D31).
     pub auth: Option<Value>,
     pub client_id: Option<Value>,
+    pub user_id: Option<Value>,
     pub roles: Option<Value>,
     /// `?raw=true`: answer with the job's traces instead of its output.
     pub raw: bool,
@@ -403,6 +406,7 @@ pub fn run_declared_route(
         &mut payload,
         req.auth.as_ref(),
         req.client_id.as_ref(),
+        req.user_id.as_ref(),
         req.roles.as_ref(),
     );
 
@@ -513,6 +517,7 @@ pub fn run_execute(
         &mut payload,
         req.auth.as_ref(),
         req.client_id.as_ref(),
+        req.user_id.as_ref(),
         req.roles.as_ref(),
     );
 
@@ -1137,7 +1142,8 @@ mod tests {
         assert!(!payload.contains_key("_injected_role"));
         assert!(!payload.contains_key("_auth_claims"));
         assert_eq!(payload["_injected_user_id"].as_str(), Some("u1"));
-        assert_eq!(payload["user_id"].as_str(), Some("u1"));
+        // D33: never under the bare name.
+        assert!(!payload.contains_key("user_id"));
         let bp = WorkflowBlueprint::default();
         assert!(!public_data(&bp, &payload).contains_key("_injected_user_id"));
     }

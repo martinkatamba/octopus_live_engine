@@ -259,7 +259,7 @@ api:
         # Step 3B: Conditional Branching based on 'customer_tier' injected from Bearer Token
         - id: step_branch_by_tier
           condition:
-            variable: customer_tier
+            variable: _injected_customer_tier  # the token's claim (D33)
             operator: "=="
             value: "VIP"
             then_steps:

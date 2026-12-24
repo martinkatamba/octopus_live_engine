@@ -1,0 +1,100 @@
+{
+  "description": "What middleware sets reaches activities under `_injected_*` only (D33). A bearer middleware's claims (the default mapper copies them all) and the caller's `user_id` are `_injected_<name>`, never the bare name, so the body's `user_id`, `sub` and `roles` stay what the client sent, for a bearer caller and for an API key caller, who injects nothing.",
+  "workflow": "conf_middleware_values",
+  "activities": {
+    "Who": [
+      {
+        "echo": {
+          "saw_sub": "_injected_sub",
+          "saw_tier": "_injected_customer_tier",
+          "saw_user": "_injected_user_id",
+          "saw_client": "_injected_client_id",
+          "saw_auth": "_injected_auth"
+        },
+        "return": {
+          "ok": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_middleware_values/execute",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZGEiLCJjdXN0b21lcl90aWVyIjoiZ29sZCIsImV4cCI6NDEwMjQ0NDgwMH0.tMe4L0DByQkswoLiKWMhcZ1L9XeNRpKc5ls0t0zqTp0"
+        },
+        "body": {
+          "user_id": "mallory",
+          "sub": "forged",
+          "roles": [
+            "admin"
+          ]
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "calls": {
+          "Who": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "saw_sub": "ada",
+            "saw_tier": "gold",
+            "saw_user": "ada",
+            "saw_client": null,
+            "saw_auth": "jwt",
+            "sub": "forged",
+            "user_id": "mallory",
+            "roles": [
+              "admin"
+            ]
+          },
+          "data_absent": [
+            "customer_tier",
+            "exp"
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/api/v1.0.0/conf_middleware_values/execute",
+        "headers": {
+          "X-API-Key": "conf-key-a"
+        },
+        "body": {
+          "user_id": "mallory",
+          "sub": "forged",
+          "roles": [
+            "admin"
+          ]
+        }
+      },
+      "expect": {
+        "http_status": 200,
+        "calls": {
+          "Who": 1
+        },
+        "stored": {
+          "status": "COMPLETED",
+          "data": {
+            "saw_sub": null,
+            "saw_tier": null,
+            "saw_user": null,
+            "saw_client": "conf_app_a",
+            "saw_auth": "api_key",
+            "sub": "forged",
+            "user_id": "mallory",
+            "roles": [
+              "admin"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

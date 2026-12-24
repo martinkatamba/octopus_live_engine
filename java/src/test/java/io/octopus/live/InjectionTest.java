@@ -101,8 +101,15 @@ public class InjectionTest {
             assertEquals("127.0.0.1", got.get("client_ip"));
             assertEquals("127.0.0.1", got.get("client_host"));
             if (withMiddleware) {
-                assertEquals("alice", got.get("user_id"));
+                // D33: what middleware set is under _injected_* only; the
+                // body's user_id stays the body's, and no claim is copied
+                // under its bare name.
+                assertEquals("mallory", got.get("user_id"));
                 assertEquals("alice", got.get("_injected_user_id"));
+                // claims_to_inject names user_id only.
+                assertFalse(got.containsKey("_injected_sub"), got.toString());
+                assertFalse(got.containsKey("sub"), "a claim reached the data under its bare name");
+                assertFalse(got.containsKey("exp"), "a claim reached the data under its bare name");
                 @SuppressWarnings("unchecked")
                 Map<String, Object> claims = (Map<String, Object>) got.get("_auth_claims");
                 assertEquals("alice", claims.get("sub"));

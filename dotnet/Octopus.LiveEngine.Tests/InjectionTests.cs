@@ -98,8 +98,11 @@ public class InjectionTests
         Assert.Equal("127.0.0.1", Str("client_ip"));
         if (withMiddleware)
         {
-            Assert.Equal("alice", Str("user_id"));
+            // D33: injected values are under _injected_* only; the body's user_id stays
+            // the body's, and no claim is copied under its bare name.
+            Assert.Equal("mallory", Str("user_id"));
             Assert.Equal("alice", Str("_injected_user_id"));
+            Assert.False(got.ContainsKey("sub"), "a claim reached the data under its bare name");
             var claims = Assert.IsType<Dictionary<string, object>>(got["_auth_claims"]);
             Assert.Equal("alice", claims["sub"]);
         }

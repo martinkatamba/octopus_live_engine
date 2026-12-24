@@ -238,9 +238,12 @@ steps:
         var token = Jwt(new() { ["sub"] = "ada", ["user_id"] = "u-1", ["customer_tier"] = "gold" }, "test-secret");
         using var ok = await Order(server.Client, token);
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-        // The claims reach the workflow, and the body is still there for the route.
+        // The claims reach the workflow as _injected_* (D33), and the body is still
+        // there for the route.
         var order = Assert.Single(server.Orders);
-        Assert.Equal("u-1", order["user_id"]);
+        Assert.Equal("u-1", order["_injected_user_id"]);
+        Assert.Equal("gold", order["_injected_customer_tier"]);
+        Assert.False(order.ContainsKey("user_id"), "a claim reached the data under its bare name");
         Assert.Equal("A1", order["sku"]);
         // The core's audit ran after the answer.
         var audit = Assert.Single(server.Audits);
