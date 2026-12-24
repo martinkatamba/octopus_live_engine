@@ -498,6 +498,13 @@ mod tests {
     }
 
     #[test]
+    fn a_duckdb_store_keeps_waits() {
+        let store = DuckDbStateStore::open(":memory:").unwrap();
+        assert!(store.waits().is_some());
+        crate::adapters::outbound::check_wait_store(store);
+    }
+
+    #[test]
     fn a_job_reads_back_as_it_was_saved() {
         let store = DuckDbStateStore::open(":memory:").unwrap();
         let saved = job("job_1", "payments", "2026-10-30T10:00:00Z");
