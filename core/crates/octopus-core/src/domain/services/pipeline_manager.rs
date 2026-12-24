@@ -851,7 +851,7 @@ impl PipelineManager {
         self.emit(job_id, "workflow_failed", || {
             self.snapshot(&state, bp).to_value()
         });
-        return (state, Some(clean_err_msg));
+        (state, Some(clean_err_msg))
     }
 
     /// Runs a job's compensations, newest first, and records a trace for

@@ -74,6 +74,7 @@ fn sample(job_id: &str, workflow: &str, started_at: &str) -> ExecutionState {
         error_type: Some("ActivityError".to_string()),
         status_code: Some(500),
         route_status_code: None,
+        error_headers: Default::default(),
     }
 }
 
