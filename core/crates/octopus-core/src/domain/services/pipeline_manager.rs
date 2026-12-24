@@ -1371,7 +1371,7 @@ impl PipelineManager {
         let Some(bp) = bp else {
             return copy_map_recursive(payload);
         };
-        let (fields, mask_val) = bp.get_mask_config(step);
+        let (fields, mask_val) = bp.step_mask_config(step);
         mask_payload(payload, &fields, &mask_val)
     }
 
@@ -1410,9 +1410,12 @@ impl PipelineManager {
             .traces
             .iter()
             .map(|t| {
+                // A step's own `mask_value` stays on its trace (the
+                // tutorial's 17).
+                let step_value = bp.mask_value_for_step_id(&t.step_id);
                 let mut tc = t.clone();
-                tc.input_payload = mask_payload(&t.input_payload, &fields, &mask_value);
-                tc.output_payload = mask_payload(&t.output_payload, &fields, &mask_value);
+                tc.input_payload = mask_payload(&t.input_payload, &fields, &step_value);
+                tc.output_payload = mask_payload(&t.output_payload, &fields, &step_value);
                 tc
             })
             .collect();

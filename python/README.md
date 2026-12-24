@@ -529,7 +529,7 @@ async def calculate_order_total(data: OrderTotalsInput) -> OrderTotals:
 
 ## Who can see the visualizer
 
-The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs (`/docs`, `/openapi.json`, `/redoc`) show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`create_api_app(api_key=...)`), they require the key instead, from anywhere. `/health`, `/execute`, `/initiate` and your declared routes are not affected.
+The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs (`/docs`, `/openapi.json`, `/redoc`) show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`create_api_app(api_key=...)`), they require the key in the `X-API-Key` header instead, from anywhere. The key then guards `/execute`, `/initiate` and your declared routes too: a request without it gets 401. `/health` stays open. To guard only the tooling, leave `api_key` out and pass `tooling_authorizer=` (below). Up to 9.0.0 this paragraph said the declared routes weren't affected; they always were.
 
 ```python
 engine = OctopusLiveEngine(

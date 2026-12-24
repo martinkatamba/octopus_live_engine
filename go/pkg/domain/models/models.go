@@ -426,7 +426,6 @@ func (m *MaskingConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	if err := unmarshal(&list); err == nil {
 		m.Enabled = true
 		m.Fields = list
-		m.MaskValue = "********"
 		return nil
 	}
 	var raw struct {
@@ -447,12 +446,13 @@ func (m *MaskingConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		} else if len(raw.MaskFields) > 0 {
 			m.Fields = raw.MaskFields
 		}
+		// Left empty when not given, so a block without one (a step's, say)
+		// doesn't reset a mask_value set elsewhere to the default; the
+		// default is GetMaskConfig's (the tutorial's 17).
 		if raw.MaskValue != "" {
 			m.MaskValue = raw.MaskValue
 		} else if raw.MaskVal != "" {
 			m.MaskValue = raw.MaskVal
-		} else {
-			m.MaskValue = "********"
 		}
 		return nil
 	}
@@ -549,6 +549,47 @@ func (b *WorkflowBlueprint) AllMaskFields() ([]string, string) {
 		}
 	}
 	return fields, maskValue
+}
+
+// StepMaskConfig is what a step's payloads are masked with: every field
+// masked anywhere in the blueprint (a step's fields are hidden in every
+// step, not only its own), and the step's own mask_value when its masking
+// sets one, else the blueprint's. The live stream, traces and the
+// visualizer use it (the tutorial's 16 and 17).
+func (b *WorkflowBlueprint) StepMaskConfig(step *WorkflowStep) ([]string, string) {
+	fields, maskValue := b.AllMaskFields()
+	if step != nil && step.Masking != nil && step.Masking.Enabled && step.Masking.MaskValue != "" {
+		maskValue = step.Masking.MaskValue
+	}
+	return fields, maskValue
+}
+
+// MaskValueForStepID is the mask_value a stored trace is masked with: its
+// step's own (a "<step>.compensation" trace counts as its step's), found in
+// branches and declared routes too, else the blueprint's.
+func (b *WorkflowBlueprint) MaskValueForStepID(stepID string) string {
+	id := strings.TrimSuffix(stepID, ".compensation")
+	var find func(steps []WorkflowStep) *WorkflowStep
+	find = func(steps []WorkflowStep) *WorkflowStep {
+		for i := range steps {
+			if steps[i].ID == id {
+				return &steps[i]
+			}
+			if s := find(steps[i].GetThenSteps()); s != nil {
+				return s
+			}
+			if s := find(steps[i].GetElseSteps()); s != nil {
+				return s
+			}
+		}
+		return nil
+	}
+	step := find(b.Steps)
+	for i := 0; step == nil && i < len(b.API); i++ {
+		step = find(b.API[i].Steps)
+	}
+	_, v := b.StepMaskConfig(step)
+	return v
 }
 
 func (b *WorkflowBlueprint) GetMaskConfig(step *WorkflowStep) ([]string, string) {

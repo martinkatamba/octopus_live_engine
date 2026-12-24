@@ -185,4 +185,50 @@ class MaskingTest {
             engine.stopServer();
         }
     }
+    /**
+     * The tutorial's 16 and 17: a field a step masks is masked in every
+     * step's live events and traces, not only its own, and the step's own
+     * mask_value stays on its trace (the stored job re-masked it with the
+     * blueprint's).
+     */
+    @Test
+    void aStepsMaskedFieldIsMaskedEverywhereWithItsOwnMaskValueOnItsTrace() throws Exception {
+        Path dir = Files.createTempDirectory(tmp, "bp");
+        Files.writeString(dir.resolve("cards.yaml"), """
+            workflow_name: cards
+            masking:
+              fields: [cvv]
+              mask_value: "[hidden]"
+            steps:
+              - id: tokenize
+                activity: Tokenize
+                masking:
+                  fields: [card_number]
+                  mask_value: "[tok]"
+              - id: save
+                activity: Save
+            """);
+        LiveEngine engine = new LiveEngine();
+        engine.registerActivity("Tokenize", in -> new HashMap<>(Map.of("token", "tok_1")));
+        engine.registerActivity("Save", in -> new HashMap<>(Map.of("saved", true)));
+        engine.loadBlueprintsFromDirectory(dir.toString());
+        List<LiveEvent> events = new ArrayList<>();
+        engine.getStateStore().subscribeEvents("job_cards", events::add);
+
+        Map<String, Object> in = new HashMap<>();
+        in.put("job_id", "job_cards");
+        in.put("card_number", CARD);
+        in.put("cvv", "123");
+        engine.executeSync("cards", in);
+
+        String all = MAPPER.writeValueAsString(events);
+        assertFalse(events.isEmpty());
+        assertFalse(all.contains(CARD), all);
+        assertFalse(all.contains("\"123\""), all);
+        ExecutionState stored = engine.getStateStore().getState("job_cards");
+        Map<String, Object> tokenize = stored.getTraces().stream().filter(t -> "tokenize".equals(t.getStepId())).findFirst().orElseThrow().getInputPayload();
+        Map<String, Object> save = stored.getTraces().stream().filter(t -> "save".equals(t.getStepId())).findFirst().orElseThrow().getInputPayload();
+        assertEquals("[tok]", tokenize.get("card_number"));
+        assertEquals("[hidden]", save.get("card_number"));
+    }
 }

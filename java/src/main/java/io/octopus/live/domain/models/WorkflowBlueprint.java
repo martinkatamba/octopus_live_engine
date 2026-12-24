@@ -262,6 +262,52 @@ public class WorkflowBlueprint {
         public String getMaskValue() { return maskValue; }
     }
 
+    /**
+     * What a step's payloads are masked with: every field masked anywhere in
+     * the blueprint (a step's fields are hidden in every step, not only its
+     * own), and the step's own mask_value when its masking sets one, else
+     * the blueprint's. The live stream and traces use it (the tutorial's 16
+     * and 17).
+     */
+    public MaskConfigResult stepMaskConfig(WorkflowStep step) {
+        MaskConfigResult all = allMaskFields();
+        String value = all.getMaskValue();
+        if (step != null && step.getMasking() != null && step.getMasking().isEnabled()
+                && step.getMasking().getMaskValue() != null && !step.getMasking().getMaskValue().trim().isEmpty()) {
+            value = step.getMasking().getMaskValue();
+        }
+        return new MaskConfigResult(all.getFields(), value);
+    }
+
+    /**
+     * The mask_value a stored trace is masked with: its step's own (a
+     * {@code <step>.compensation} trace counts as its step's), found in
+     * branches and declared routes too, else the blueprint's.
+     */
+    public String maskValueForStepId(String stepId) {
+        String id = stepId != null && stepId.endsWith(".compensation")
+                ? stepId.substring(0, stepId.length() - ".compensation".length()) : stepId;
+        WorkflowStep step = findStep(steps, id);
+        if (step == null && api != null) {
+            for (ApiEndpointConfig ep : api) {
+                if (ep != null && (step = findStep(ep.getSteps(), id)) != null) break;
+            }
+        }
+        return stepMaskConfig(step).getMaskValue();
+    }
+
+    private static WorkflowStep findStep(List<WorkflowStep> stepList, String id) {
+        if (stepList == null || id == null) return null;
+        for (WorkflowStep s : stepList) {
+            if (s == null) continue;
+            if (id.equals(s.getId())) return s;
+            WorkflowStep found = findStep(s.getThenSteps(), id);
+            if (found == null) found = findStep(s.getElseSteps(), id);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     public MaskConfigResult getMaskConfig(WorkflowStep step) {
         java.util.Set<String> fieldSet = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         String maskVal = "********";

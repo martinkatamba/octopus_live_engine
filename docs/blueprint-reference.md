@@ -1393,8 +1393,18 @@ telemetry:
 to the same list. A step can have `masking` or `mask_fields` of its own: those
 fields are hidden in every job of the workflow too, not only in that step.
 When several blocks set `mask_value`, the engine reads them in the order
-`masking`, `telemetry.masking`, `redaction`, and the last one wins. A step's own
-`mask_value` applies to that step's trace.
+`masking`, `telemetry.masking`, `redaction`, and the last one wins; a block
+that doesn't set one leaves it alone. A step's own `mask_value` (in its
+`masking` block) is what that step's trace and live events show; every other
+step's show the blueprint's.
+
+Up to the release before D33 (core 0.10, Python 9, .NET 8, Rust 7, Java 8,
+`go/v1.8`), a step's fields were hidden in the stored job, the timeline and
+the visualizer but not in the live stream, where each step's events were
+masked with its own fields alone: a field listed on one step showed in the
+next step's events. The stored job also re-masked every trace with the
+blueprint's `mask_value`, so a step's own never showed, and a step's
+`masking` block without a `mask_value` reset the blueprint's to `********`.
 
 ## Persistence
 

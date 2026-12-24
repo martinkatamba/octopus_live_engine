@@ -59,10 +59,12 @@ class PipelineManager:
         fields, mask_val = blueprint.all_mask_fields() if blueprint else ([], "********")
         traces = []
         for t in state.traces:
+            # A step's own mask_value stays on its trace (the tutorial's 17).
+            step_val = blueprint.mask_value_for_step_id(t.step_id) if blueprint else mask_val
             t = dataclasses.replace(
                 t,
-                input_payload=mask_payload(t.input_payload, fields, mask_val) or {},
-                output_payload=mask_payload(t.output_payload, fields, mask_val) or {},
+                input_payload=mask_payload(t.input_payload, fields, step_val) or {},
+                output_payload=mask_payload(t.output_payload, fields, step_val) or {},
             )
             outcome = self._async_outcomes.get(f"{state.job_id}|{t.step_id}") if t.status == "ASYNC_DISPATCHED" else None
             if outcome:
@@ -176,7 +178,7 @@ class PipelineManager:
             return payload
         if not blueprint:
             return dict(payload)
-        fields, mask_val = blueprint.get_mask_config(step)
+        fields, mask_val = blueprint.step_mask_config(step)
         return mask_payload(payload, fields, mask_val)
 
     @staticmethod

@@ -9,8 +9,13 @@ import java.util.List;
 public class MaskingConfig {
     private boolean enabled = true;
     private List<String> fields = new ArrayList<>();
+    /**
+     * Null when not given, so a block without one (a step's, say) doesn't
+     * reset a mask_value set elsewhere to the default; the default is
+     * {@link WorkflowBlueprint#getMaskConfig}'s (the tutorial's 17).
+     */
     @JsonProperty("mask_value")
-    private String maskValue = "********";
+    private String maskValue;
 
     public boolean isEnabled() {
         return enabled;

@@ -965,7 +965,7 @@ pub fn compile_diagram(
                 }
             }
 
-            let (fields, mask_val) = bp.get_mask_config(Some(step));
+            let (fields, mask_val) = bp.step_mask_config(Some(step));
             let inp_raw = input_map
                 .get(&raw_step_id)
                 .or_else(|| input_map.get(&step.activity));

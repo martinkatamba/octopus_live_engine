@@ -522,7 +522,7 @@ func (v *VisualizerService) CompileX6Diagram(
 					} else {
 						raw = inputMap[step.Activity]
 					}
-					fields, maskVal := bp.GetMaskConfig(&step)
+					fields, maskVal := bp.StepMaskConfig(&step)
 					return MaskPayload(raw, fields, maskVal)
 				}(),
 				"output_payload": func() map[string]interface{} {
@@ -532,7 +532,7 @@ func (v *VisualizerService) CompileX6Diagram(
 					} else {
 						raw = outputMap[step.Activity]
 					}
-					fields, maskVal := bp.GetMaskConfig(&step)
+					fields, maskVal := bp.StepMaskConfig(&step)
 					return MaskPayload(raw, fields, maskVal)
 				}(),
 				"error": errorMap[rawStepID],
