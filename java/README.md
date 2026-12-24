@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>8.0.0</version>
+    <version>9.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:8.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:9.0.0")`.
 
 6.0.0 and 7.0.0 were never published to Maven Central: 8.0.0 carries their
 changes. From 5.0.0, read [Upgrading to 8.0.0](#upgrading-to-800),
@@ -31,6 +31,48 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
+
+### Upgrading to 9.0.0
+
+9.0.0 carries decisions D33, D34 and D35 and the tutorial's fixes. What
+can break:
+
+- **Middleware values reach activities only as `_injected_*` (D33).** What
+  the bearer middleware's claims mapper returns (by default every claim)
+  is in the data as `_injected_<name>` only: `data.get("sub")` is now
+  `data.get("_injected_sub")`. A bare name in the data is always what the
+  client sent. The caller's user is new as `_injected_user_id`, beside
+  `_injected_auth`, `_injected_client_id` and `_injected_roles`. The
+  verified claims stay under `_auth_claims`.
+- **A middleware refusal's activity no longer gets `headers`,
+  `query_params` or the request body (D33)**, so it can't log the
+  caller's token or key. It gets the refusal, the path, method and
+  address, and `auth_claims` when a token was verified.
+- **More blueprints are refused when they load:** an operator no engine
+  knows in a `condition` or `conditions` (it was false), and a `jump_to`
+  naming no step of its flow (it was ignored).
+- **An error mapped to a 4xx isn't retried (D35).** When an `exceptions`
+  entry naming the error's type (the step's, then a middleware's; not a
+  catch-all or the global handler) gives it a 4xx `code`, the attempt
+  isn't retried. An entry without a `code` doesn't stop retries.
+- **A failure's answer carries the `headers`** of the `exceptions` entry
+  or global handler that mapped it, and a catch-all entry and the global
+  handler record the error's own type, not `*`.
+- **A `compensate` step's rollback (D34)** answers its `status_code`
+  (400–599) when it sets one. A compensation that fails marks the job
+  `compensation_failed: true`, and each compensation is recorded as a
+  `<step>.compensation` trace. A stored `ROLLED_BACK` job is no longer
+  read back as `FAILED`.
+- **A loop step's failed item** fails the step with the item's own error,
+  which the step's `exceptions` map as any step's, and its `compensation`
+  runs when a later step fails.
+- **Masking:** a field a step masks is masked in every step's live
+  events, and the step's own `mask_value` stays on its trace. A `masking:`
+  block without a `mask_value` no longer resets the blueprint's to
+  `********`.
+
+What's new: the visualizer's rate-limit label shows the blueprint's limit
+("Quota: 5 req/30s").
 
 ### Upgrading to 8.0.0
 
