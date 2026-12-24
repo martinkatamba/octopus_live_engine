@@ -321,10 +321,10 @@ int32_t octopus_declared_routes(const struct OctopusEngine *engine, struct Octop
 
 // Runs a declared route and writes the answer `{status, headers, body}`.
 // `request_json` is `{payload, job_id_candidates, client_ip, injections,
-// auth_claims, auth, client_id, roles, raw}`; every field is optional.
-// `auth`, `client_id` and `roles` are the caller auth middleware recorded in
+// auth_claims, auth, client_id, user_id, roles, raw}`; every field is optional.
+// `auth`, `client_id`, `user_id` and `roles` are the caller auth middleware recorded in
 // the request context (D30, D31); activities get them as `_injected_auth`,
-// `_injected_client_id` and `_injected_roles`.
+// `_injected_client_id`, `_injected_user_id` and `_injected_roles` (D33).
 //
 // # Safety
 // `engine` is a live engine; `method`, `route` and `request_json` are

@@ -343,7 +343,9 @@ public class AuthPortalTests
             new Dictionary<string, object>
             {
                 ["user_id"] = "usr_9988_vip",
-                ["customer_tier"] = "VIP",
+                // What the bearer middleware injects from the token's claims
+                // (D33); the blueprint branches on it, not on a body field.
+                ["_injected_customer_tier"] = "VIP",
                 ["cart_id"] = "cart_vip_001",
                 ["items"] = new List<object>
                 {
