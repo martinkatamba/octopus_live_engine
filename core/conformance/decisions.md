@@ -97,6 +97,40 @@ D37 is decided (#196) and in the core and Go (case 066); it ships in core 0.12.0
 D38 is decided (#197) and in the core and Go, with engine tests (a conformance case would need a runner that restarts); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`.
 D39 is decided (#198) and in the core and Python, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check); it ships in core 0.12.0 and Python 11.0.0.
 
+## D40: Python refuses the core's open SQLite files
+
+**Proposed** 2026-12-26, from the tutorial's issue 30 (documented in
+11.0.0, still open: reading the job store with `sqlite3` in the engine's
+process ended Lesson 15's tests with a bus error). Implemented on its
+branch the same day; merging that PR decides it.
+
+**Why.** The core writes SQLite with the copy of SQLite compiled into it.
+Python's `sqlite3` is another copy, and POSIX file locks belong to the
+process: each copy takes the other's locks for its own. Opening a WAL
+database it thinks no one else has open, Python's copy resets the shared
+memory file the core has mapped, and the core's next read is a bus error;
+closing its file can drop the core's locks too, which can corrupt the
+file. The documentation said so, but the failure was still a crash.
+
+**Rule.** The core lists the SQLite files its stores have open in this
+process, resolved (`open_sqlite_files()` in Rust,
+`octopus_core.sqlite_files()` in Python). Importing `octopus_core` adds an
+audit hook that refuses `sqlite3.connect` on one of them, by any name (a
+relative path, a link, a `file:` URI), with `octopus_core.JobStoreInUse`,
+a `RuntimeError` whose message says what to do instead: read jobs through
+the engine, or run the SQL from another process. Other files, in-memory
+databases, other processes and Python's own engine (which writes with
+`sqlite3` itself) are unaffected. Everything built on `sqlite3.connect`
+is covered: `aiosqlite`, SQLAlchemy's SQLite dialect, pandas.
+
+**Not covered.** A file opened with `sqlite3` before the core opened it is
+already open; the core can't see it. .NET has no such hook:
+`Microsoft.Data.Sqlite` brings its own SQLite too, and the reference
+warns about it. DuckDB isn't SQLite and isn't checked.
+
+**Versions.** A call that used to run (and could crash) is now refused:
+Python's major. The core adds a function: a minor.
+
 ## D39: a timed-out call is stopped where it can be
 
 **Decided** (#198 merged; proposed 2026-12-25), from the tutorial's issue 9 (reproduced on Python

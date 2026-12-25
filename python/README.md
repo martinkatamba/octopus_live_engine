@@ -602,7 +602,19 @@ Don't open the engine's SQLite file with Python's `sqlite3` in the same
 process. The core writes it with its own copy of SQLite; two copies in one
 process don't see each other's file locks, which can corrupt the file, and
 a test that did it crashed with a bus error. A report or a check that needs
-SQL runs in another process (the `sqlite3` command line, a subprocess).
+SQL runs in another process (the `sqlite3` command line, a subprocess):
+
+```python
+import subprocess, sys
+
+COUNT = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])"
+out = subprocess.run([sys.executable, "-c", COUNT, "jobs.db", "SELECT COUNT(*) FROM execution_states"],
+                     capture_output=True, text=True, check=True)
+```
+
+On the core, `sqlite3.connect` on the store it has open is refused with
+`octopus_core.JobStoreInUse` (D40), by any name: a relative path, a link
+or a `file:` URI. Other files, and Python's own engine, are unaffected.
 
 ## Typed activities
 

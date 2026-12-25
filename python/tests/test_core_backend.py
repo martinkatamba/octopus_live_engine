@@ -4,12 +4,13 @@ default, `OCTOPUS_LIVE_ENGINE=python` for Python); these tests pick one
 explicitly."""
 
 import asyncio
+import gc
 import logging
 import time
 
 import pytest
 
-pytest.importorskip("octopus_core")
+octopus_core = pytest.importorskip("octopus_core")
 
 from starlette.testclient import TestClient
 
@@ -338,7 +339,15 @@ def test_each_engine_reads_the_others_sqlite_jobs(tmp_path, writer, reader):
         return e
 
     async def main():
-        st = await engine(writer).execute_sync("x", {})
+        w = engine(writer)
+        st = await w.execute_sync("x", {})
+        if writer == "core" and hasattr(octopus_core, "sqlite_files"):
+            # Not while the core has the file open (D40): Python's sqlite3
+            # is a second SQLite that doesn't see the core's locks.
+            with pytest.raises(octopus_core.JobStoreInUse):
+                engine(reader)
+            del w
+            gc.collect()
         for _ in range(50):  # the Python engine writes from a background task
             got = await engine(reader).get_execution_state(st.job_id)
             if got is not None:

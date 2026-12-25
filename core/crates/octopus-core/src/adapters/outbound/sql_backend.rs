@@ -793,9 +793,45 @@ mod sqlite_backend {
     use super::*;
     use rusqlite::types::{Value, ValueRef};
     use rusqlite::Connection;
+    use std::collections::BTreeMap;
 
     struct SqliteBackend {
         conn: Mutex<Connection>,
+        /// The file, as `open_sqlite_files` lists it; None in memory.
+        file: Option<String>,
+    }
+
+    /// The files this process's backends have open, with how many have
+    /// each (tutorial's 30: a host's own SQLite must not open them).
+    static OPEN: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
+
+    /// `path` as the OS resolves it (symlinks, `..`), without Windows'
+    /// `\\?\` prefix, so a host can compare it with its own resolved path.
+    fn resolved(path: &str) -> Option<String> {
+        let p = std::fs::canonicalize(path).ok()?;
+        let s = p.to_string_lossy().into_owned();
+        Some(match s.strip_prefix(r"\\?\") {
+            Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
+            _ => s,
+        })
+    }
+
+    pub fn open_files() -> Vec<String> {
+        OPEN.lock().unwrap().keys().cloned().collect()
+    }
+
+    impl Drop for SqliteBackend {
+        fn drop(&mut self) {
+            if let Some(file) = &self.file {
+                let mut open = OPEN.lock().unwrap();
+                if let Some(n) = open.get_mut(file) {
+                    *n -= 1;
+                    if *n == 0 {
+                        open.remove(file);
+                    }
+                }
+            }
+        }
     }
 
     /// Accepts a plain path, "sqlite://path" or "file:path".
@@ -822,8 +858,13 @@ mod sqlite_backend {
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         let _ = conn.pragma_update(None, "foreign_keys", "ON");
+        let file = resolved(&path);
+        if let Some(f) = &file {
+            *OPEN.lock().unwrap().entry(f.clone()).or_insert(0) += 1;
+        }
         Ok(Arc::new(SqliteBackend {
             conn: Mutex::new(conn),
+            file,
         }))
     }
 
@@ -895,6 +936,19 @@ mod sqlite_backend {
     pub fn connect(_dsn: &str) -> Result<Arc<dyn SqlBackend>, String> {
         Err("the SQLite driver is not compiled in (enable the `sqlite` feature)".to_string())
     }
+    pub fn open_files() -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The SQLite files the core's stores have open in this process, resolved
+/// (symlinks followed). The core writes them with the SQLite compiled into
+/// it: a second copy of SQLite in the same process (Python's `sqlite3`,
+/// .NET's `Microsoft.Data.Sqlite`) doesn't see its locks, and opening one of
+/// these files with it can crash the process (bus error) or corrupt the
+/// file. Hosts check a path against this list (the tutorial's 30, D40).
+pub fn open_sqlite_files() -> Vec<String> {
+    sqlite_backend::open_files()
 }
 
 // ============================================================================
