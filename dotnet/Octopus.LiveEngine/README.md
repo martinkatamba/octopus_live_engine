@@ -131,6 +131,35 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Upgrading to 10.0.0
+
+10.0.0 carries core 0.12.0's library, with decisions D36 to D39 and the tutorial's
+fixes for issues 32, 33 and 37. What can break:
+
+- **A step's catch-all `exceptions` entry answers (D36).** An entry with `exception: '*'` (or
+  `exception`, `error`) on a step now answers that step's errors no named entry matched, before any
+  middleware's entries and the global handler; it was never used. The order is: the step's named
+  entries, the step's catch-all, the middlewares' named entries, their catch-all, the global handler.
+  A catch-all is never matched as a name, and doesn't stop retries (D35 counts named entries only).
+- **With a persistent store, a paused job resumes after a restart (D38).** A blueprint's
+  `persistence:` store (SQLite, PostgreSQL, MySQL, SQL Server, Redis) keeps each job's wait in the
+  store too (a table `octopus_waits`), so `POST signal/<job_id>` works after a restart, and a timeout
+  that passed while the engine was down fires a few seconds after it starts. A wait is taken once
+  however many engines share the store. A store you set in code keeps jobs but not their waits.
+
+What's new:
+
+- **A person's wait can declare `fields` (D37)**, checked before the wait is taken:
+  `{"aproved": true}` answers `422 SignalDataInvalid` and the job keeps waiting for a signal that fits.
+
+A timed-out activity is still abandoned on .NET (D39): it runs to its end after the step fails.
+Give it its own deadline.
+
+See [A step's catch-all](../../core/conformance/decisions.md#d36-a-steps-catch-all),
+[What a signal must hold](../../core/conformance/decisions.md#d37-what-a-signal-must-hold),
+[Waits kept with the jobs](../../core/conformance/decisions.md#d38-waits-kept-with-the-jobs) and
+[A timed-out call is stopped where it can be](../../core/conformance/decisions.md#d39-a-timed-out-call-is-stopped-where-it-can-be).
+
 ## Upgrading to 9.0.0
 
 9.0.0 carries core 0.11.0's library, with decisions D33, D34 and D35 and the tutorial's fixes. What

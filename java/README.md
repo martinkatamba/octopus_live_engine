@@ -32,6 +32,24 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
 
+### Upgrading to 10.0.0
+
+10.0.0 carries decision D36 and the tutorial's fix for
+issue 37. What can break:
+
+- **A step's catch-all `exceptions` entry answers (D36).** An entry with
+  `exception: '*'` (or `exception`, `error`, `throwable`) on a step now
+  answers that step's errors no named entry matched, before any
+  middleware's entries and the global handler. Java matched `exception` as
+  the base type `Exception`, in the named pass, so a middleware's named
+  entry could lose to it; now named entries always come first. A
+  catch-all doesn't stop retries.
+
+D37 and D38 are about signal waits, which Java refuses. A timed-out
+activity's thread is interrupted, as before (D39).
+
+See [A step's catch-all](../core/conformance/decisions.md#d36-a-steps-catch-all).
+
 ### Upgrading to 9.0.0
 
 9.0.0 carries decisions D33, D34 and D35 and the tutorial's fixes. What

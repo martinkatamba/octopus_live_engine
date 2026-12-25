@@ -48,6 +48,36 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 9.0.0
+
+9.0.0 runs on `octopus-live-core` 0.12.0, with decisions D36 to D39 and the
+tutorial's fixes for issues 32, 33 and 37. What can break:
+
+- **A step's catch-all `exceptions` entry answers (D36).** An entry with `exception: '*'` (or
+  `exception`, `error`) on a step now answers that step's errors no named entry matched, before any
+  middleware's entries and the global handler; it was never used. The order is: the step's named
+  entries, the step's catch-all, the middlewares' named entries, their catch-all, the global handler.
+  A catch-all is never matched as a name, and doesn't stop retries (D35 counts named entries only).
+- **With a persistent store, a paused job resumes after a restart (D38).** A blueprint's
+  `persistence:` store (SQLite, PostgreSQL, MySQL, SQL Server, Redis, DuckDB) keeps each job's wait in the
+  store too (a table `octopus_waits`), so `POST signal/<job_id>` works after a restart, and a timeout
+  that passed while the engine was down fires a few seconds after it starts. A wait is taken once
+  however many engines share the store. A store you set in code keeps
+  waits only if it implements `IWaitStore` and returns it from `IStateStore::waits`.
+
+What's new:
+
+- **A person's wait can declare `fields` (D37)**, checked before the wait is taken:
+  `{"aproved": true}` answers `422 SignalDataInvalid` and the job keeps waiting for a signal that fits.
+- **`octopus_live::domain::ports::IWaitStore`** (D38) and **`octopus_core::deadline::activity_time_left()`**
+  (D39): an activity reads, from inside the call, the time its step's `timeout_seconds` leaves it. A
+  timed-out activity is still abandoned; use it to give the activity's own call a deadline.
+
+See [A step's catch-all](../core/conformance/decisions.md#d36-a-steps-catch-all),
+[What a signal must hold](../core/conformance/decisions.md#d37-what-a-signal-must-hold),
+[Waits kept with the jobs](../core/conformance/decisions.md#d38-waits-kept-with-the-jobs) and
+[A timed-out call is stopped where it can be](../core/conformance/decisions.md#d39-a-timed-out-call-is-stopped-where-it-can-be).
+
 ## Upgrading to 8.0.0
 
 8.0.0 runs on `octopus-live-core` 0.11.0, with decisions D33, D34 and D35 and the tutorial's fixes.
