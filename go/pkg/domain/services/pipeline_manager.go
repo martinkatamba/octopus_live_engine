@@ -1205,6 +1205,9 @@ func replayCopy(state *models.ExecutionState) *models.ExecutionState {
 var (
 	ErrNoSuspension   = errors.New("no workflow is awaiting a signal for this job")
 	ErrSignalMismatch = errors.New("the workflow is waiting for a different signal")
+	// ErrSignalData starts the error for a signal whose data doesn't fit the
+	// wait's fields (D37); the wait stays open. Match it with errors.Is.
+	ErrSignalData = errors.New("SignalDataInvalid")
 )
 
 // SetSuspensionStore replaces where paused workflows are kept (default:
@@ -1308,6 +1311,16 @@ func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, 
 		_ = p.suspensions.Save(ctx, susp) // not ours: keep waiting
 		p.webhooks.mu.Unlock()
 		return nil, ErrSignalMismatch
+	}
+	// The data is checked before the wait is taken (D37), so a signal that
+	// doesn't fit leaves the job waiting for one that does. A timeout has no
+	// data to check.
+	if !timedOut {
+		if cerr := susp.Wait.CheckData(data); cerr != nil {
+			_ = p.suspensions.Save(ctx, susp)
+			p.webhooks.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s", ErrSignalData, cerr.Error())
+		}
 	}
 	p.taken(susp)
 	p.webhooks.mu.Unlock()

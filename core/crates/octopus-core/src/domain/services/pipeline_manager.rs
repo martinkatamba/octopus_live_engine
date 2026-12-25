@@ -27,6 +27,9 @@ use crate::vmap;
 
 pub const ERR_NO_SUSPENSION: &str = "no workflow is awaiting a signal for this job";
 pub const ERR_SIGNAL_MISMATCH: &str = "the workflow is waiting for a different signal";
+/// The start of the error for a signal whose data doesn't fit the wait's
+/// `fields` (D37); the problems follow. The wait stays open.
+pub const ERR_SIGNAL_DATA: &str = "SignalDataInvalid";
 
 /// Where a job keeps who started it and what they sent (D32): `{caller:
 /// {auth, client_id, user_id}, sha256}`. Answers leave it out
@@ -1853,6 +1856,15 @@ impl PipelineManager {
             if !name.is_empty() && name != susp.signal {
                 let _ = self.suspensions.read().unwrap().save(susp);
                 return Err((None, ERR_SIGNAL_MISMATCH.to_string()));
+            }
+            // The data is checked before the wait is taken (D37), so a
+            // signal that doesn't fit leaves the job waiting for one that
+            // does. A timeout has no data to check.
+            if !timed_out {
+                if let Err(problems) = susp.wait.check_data(&data) {
+                    let _ = self.suspensions.read().unwrap().save(susp);
+                    return Err((None, format!("{}: {}", ERR_SIGNAL_DATA, problems)));
+                }
             }
             self.taken(&mut book, &susp);
             susp

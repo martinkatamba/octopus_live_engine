@@ -574,6 +574,10 @@ resumes with `signal` in its data, which the steps after it read:
     name: manager_approval
     source: human                         # the default
     roles: [finance_manager]              # who may send it
+    fields:                               # what its data must hold (D37)
+      approved: boolean
+      note: string?                       # ? : optional
+      level: {type: string, required: false, enum: [low, high]}
   timeout_seconds: 86400
 
 - id: step_wait_payment
@@ -604,10 +608,16 @@ resumes with `signal` in its data, which the steps after it read:
 | `source` | both | `human` (the default) or `webhook`. |
 | `roles` | human | The signal is taken only from a caller whose verified claims (or API key, D31) hold one of these roles; the engine API key alone isn't enough. Without `roles`, the signal route needs the engine API key. |
 | `allow_self` | human | `true` lets the caller who started the job send the signal. By default self-approval is refused (`403`), by the verified `sub`. |
+| `fields` | human | What the signal's data must hold (D37), checked before the wait is taken. A field's type is `string`, `number`, `integer`, `boolean`, `object`, `array` or `any`; a type ending in `?` is optional, every other field required. The long form `{type, required, enum}` lists the values it may take. A field that isn't listed is refused, so a misspelling is caught. Data that doesn't fit answers `422 SignalDataInvalid` naming every problem, and the job keeps waiting for a signal that fits. Without `fields`, any data is taken. |
 | `events` | webhook | The event names that end the wait. Default: `[name]`. |
 | `event_field` | webhook | Where the event's name is in the body (a dotted path). Without it, the event is `name`. |
 | `correlate` | webhook | How a signal sent to the shared URL finds its job: the value at `body` must equal the job's `job_field` (default `job_id`). Without it, only the job's own URL works. |
 | `verify` | webhook | Required. `hmac_sha256: {header, secret_env}` (the header holds the hex HMAC-SHA256 of the raw body; a `sha256=` prefix is accepted), or `api_key: {header, secret_env}` (the header holds the secret). The secret is read from the environment variable on each request; while it is unset, every request is refused. |
+
+*History:* up to core 0.11.0 and `go/v1.9.0`, a wait had no `fields`: the
+wait was taken first and the steps after it got whatever data was sent, so
+`{"aproved": true}` resumed the job without `approved`, and a second signal
+couldn't correct it (`404 NoSuspension`).
 
 `timeout_seconds` is how long to wait. When it passes, the job resumes
 with `signal` set to `{name, data: {}, by: {}, timed_out: true,
@@ -636,7 +646,7 @@ started the job mustn't be handed the means to approve it. In code,
 | Route | Answers |
 |---|---|
 | `GET result/<job_id>` | `202` with the paused answer while the job waits (or runs); `200` with what the request that started it would have answered once it completed; the route's error response if it failed or rolled back; `404` for a job this workflow doesn't have. Masked fields stay masked. For whoever started the job (its verified `sub`), a caller with the wait's `roles`, or the engine API key. |
-| `POST signal/<job_id>` | A person's signal. The name comes from `?signal=` or the body's `signal`; the body is the signal's `data`, and `by` is the caller's verified claims. The job resumes inside the request, which answers `200` with `{job_id, status, output}`. `409 SignalMismatch` for another name, `404 NoSuspension` when no wait is open, `403` for a caller without the wait's `roles` or the job's own starter. |
+| `POST signal/<job_id>` | A person's signal. The name comes from `?signal=` or the body's `signal`; the body is the signal's `data`, and `by` is the caller's verified claims. The job resumes inside the request, which answers `200` with `{job_id, status, output}`. `409 SignalMismatch` for another name, `404 NoSuspension` when no wait is open, `403` for a caller without the wait's `roles` or the job's own starter, `422 SignalDataInvalid` (with `job_id` and `status: AWAITING_SIGNAL`) for data that doesn't fit the wait's `fields`. The checks come in that order: a caller the wait refuses never learns its fields. |
 | `POST webhook/<name>/<job_id>` | A webhook's signal, on the job's own URL, for providers that take a callback URL per request. Activities before the wait find the path in the job's data as `_signal_paths.<name>` (the host adds its public base URL); answers leave it out. |
 | `POST webhook/<name>` | A webhook's signal on the shared URL, for providers with one fixed URL; the job is found with `correlate`. |
 

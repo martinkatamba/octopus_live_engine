@@ -46,6 +46,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D34 | **Decided 2026-12-24** (proposed the same day; #189 merged). A `compensate` step may set `status_code` (400–599, default 500): the code its rollback answers. Its answer is `error: "Compensated"` with the step's `reason` as `detail`, which every engine shows (the core and Go hid it). A compensation that fails marks the job `compensation_failed: true`, which its failure answer and the job lists show; the status stays `ROLLED_BACK`. See [D34 in detail](#d34-what-a-rollback-answers). | 059 | all |
 | D35 | **Decided 2026-12-24** (proposed the same day; #191 merged). A failed attempt isn't retried when an `exceptions` entry that names the error's type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx `code`, as an error carrying its own 4xx status already isn't. A declined card mapped to 402 is charged once, not `max_attempts` times. See [D35 in detail](#d35-what-isnt-retried). | 063 | all |
 | D36 | **Proposed 2026-12-24**, implemented on a branch the same day; decided when its PR merges. A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
+| D37 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A person's wait can declare `fields`, the data its signal must hold (types, required or optional, allowed values). The data is checked after the caller and the open wait, and before the wait is taken: data that doesn't fit, or a field not listed, answers `422 SignalDataInvalid` and the job keeps waiting. A webhook wait has no `fields`. See [D37 in detail](#d37-what-a-signal-must-hold). | 066 | core, Go |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -90,6 +91,51 @@ D35 is decided (2026-12-24, #191) and in every engine (case 063); it ships
 with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 `go/v1.9.0`.
 D36 is proposed (2026-12-24) and in every engine on its branch (case 065).
+D37 is proposed (2026-12-25) and in the core and Go on its branch (case 066); Java and Python's own engine have no signal waits.
+
+## D37: what a signal must hold
+
+**Proposed 2026-12-25**, from the tutorial's issue 33 (in
+`octopus_live_wire_tutorials/python/OPEN_ISSUES.md`, reproduced on Python
+10.0.0). Implemented on its branch the same day with case 066; merging that
+PR decides it.
+
+**Why.** A route checks its body against `input_model` before any step
+runs. A signal had nothing like it: `POST <prefix>/signal/<job_id>` took
+the wait first, and the steps after it got `signal.data` as sent. A member
+of staff who sent `{"aproved": true}` got `200`, the job went on without
+`approved`, a condition read it as false and the refund was declined; a
+second signal answered `404 NoSuspension`, so the decision couldn't be
+corrected.
+
+**Where the check lives.** In the engine that holds the wait (the core, so
+.NET, Rust and Python; Go), not in a host. A model in the host (pydantic,
+say) would have to run before the core's call, which checks the caller and
+takes the wait in one step, so it would answer `422`, and show the model,
+to a caller the wait's `roles` refuse. `input_model` names a host's class
+that only Python can check; `fields` is in the blueprint, so every engine
+with signal waits checks it the same way.
+
+**Rule.** A person's wait may have `fields`, a map of field names to types:
+
+- `string`, `number`, `integer`, `boolean`, `object`, `array` or `any`;
+- a type ending in `?` is optional; every other field is required;
+- the long form `{type, required, enum}`: `required` defaults to true,
+  `enum` lists the values the field may take.
+
+The signal route checks, in order: the caller (`401`/`403`), the open wait
+(`404 NoSuspension`), the name (`409 SignalMismatch`), then the data. Data
+that doesn't fit (a required field missing, a value of the wrong type or
+not in `enum`, a field not listed) answers `422 SignalDataInvalid` with
+every problem in `detail`, `job_id` and `status: AWAITING_SIGNAL`; the wait
+stays open, so a signal that fits can still be sent. A body's `signal` key
+(the name) isn't data. From code, `signal()` fails the same way
+(`SignalDataInvalid: ...`). A timeout has no data and isn't checked.
+`fields` on a webhook wait is refused at load: a provider's body has
+fields of its own.
+
+**Versions.** Additive: a blueprint without `fields` works as before. A
+release can carry it in a minor, but it ships with D36's majors.
 
 ## D36: a step's catch-all
 

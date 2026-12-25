@@ -1,0 +1,13 @@
+workflow_name: conf_signal_fields
+version: "1.0.0"
+steps:
+  - id: step_request
+    activity: RequestRefund
+  - id: step_wait_decision
+    await_signal:
+      name: decision
+      fields:
+        approved: boolean
+        note: string?
+  - id: step_refund
+    activity: PayRefund

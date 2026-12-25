@@ -2964,6 +2964,9 @@ through the Python SDK.
 - [ ] Decide D36, a step's catch-all (proposed 2026-12-24, from the
       tutorial's 37; see decisions.md). Implemented on its branch the same
       day with case 065, so merging that PR decides it.
+- [ ] Decide D37, what a signal must hold (proposed 2026-12-25, from the
+      tutorial's 33; see decisions.md). Implemented in the core and Go on
+      its branch the same day with case 066, so merging that PR decides it.
 - [ ] Java's background steps (`async: true`) ignore `retry_policy` and
       `timeout_seconds`: they go to the dispatcher, which calls the
       activity once. The core, Go and Python retry them. Found
@@ -2994,6 +2997,10 @@ through the Python SDK.
         - [x] 37 (every engine), as D36 proposes: a step's catch-all entry
               answers before the middlewares' entries and the global
               handler; it was never used. Case 065.
+        - [x] 33 (core, Go), as D37 proposes: a person's wait can declare
+              `fields`, checked before the wait is taken; data that doesn't
+              fit answers `422 SignalDataInvalid` and the job keeps waiting.
+              Case 066.
       - **Prepared on `main` (2026-12-24, for the D33 release):**
         - [x] 14 and 27 (D33 above).
         - [x] 21, 22 and 25 (Python): an unmapped error answers 500
