@@ -1387,12 +1387,21 @@ fn compiled_stores() -> Vec<&'static str> {
     .collect()
 }
 
+/// The seconds the activity call running on this thread has left before
+/// its step's `timeout_seconds` (D39), or None. Read it from inside an
+/// activity call to stop the work in time; the SDK cancels a coroutine.
+#[pyfunction]
+fn activity_time_left() -> Option<f64> {
+    octopus_core::deadline::activity_time_left().map(|d| d.as_secs_f64())
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
     m.add_class::<Subscription>()?;
     m.add_class::<CoreMiddleware>()?;
     m.add_function(wrap_pyfunction!(visualizer_html, m)?)?;
+    m.add_function(wrap_pyfunction!(activity_time_left, m)?)?;
     m.add("OctopusError", m.py().get_type::<OctopusError>())?;
     m.add("CORE_VERSION", octopus_core::VERSION)?;
     m.add("CONTRACT_VERSION", octopus_core::CONTRACT_VERSION)?;

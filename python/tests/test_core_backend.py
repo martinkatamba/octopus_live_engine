@@ -5,10 +5,13 @@ explicitly."""
 
 import asyncio
 import logging
+import time
 
 import pytest
 
 pytest.importorskip("octopus_core")
+
+from starlette.testclient import TestClient
 
 from octopus_live.core_backend import blueprint_to_raw
 from octopus_live.domain.models.models import StepCondition, WorkflowBlueprint, WorkflowStep
@@ -590,6 +593,63 @@ steps:
     assert st.status.value == "FAILED" and st.error_code == 504
     assert "did not finish within 1s" in (st.error or "")
     assert "next" not in st.data
+
+
+def _cancellable(events):
+    async def slow(payload):
+        try:
+            await asyncio.sleep(3)
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+        events.append("finished")
+        return {"late": True}
+    return slow
+
+
+_CANCEL_BP = """
+workflow_name: slow
+steps:
+  - id: s
+    activity: Slow
+    timeout_seconds: 1
+"""
+
+
+def _cancels_on_core(engine):
+    if engine != "core":
+        return
+    import octopus_core
+
+    if not hasattr(octopus_core, "activity_time_left"):
+        pytest.skip("needs octopus_core 0.12.0 or newer (D39)")
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_a_timed_out_coroutine_is_cancelled(engine, tmp_path, caplog):
+    """D39, the tutorial's 9: past `timeout_seconds` an `async def` activity
+    is cancelled, so its side effects after the deadline don't happen."""
+    _cancels_on_core(engine)
+    caplog.set_level(logging.CRITICAL)
+    events = []
+    e = _engine_from_yaml(engine, tmp_path, _CANCEL_BP, Slow=_cancellable(events))
+    st = asyncio.run(e.execute_sync("slow", {}))
+    assert st.error_code == 504 and st.error_type == "ActivityTimeout"
+    time.sleep(1.5)
+    assert events == ["cancelled"]
+
+
+def test_a_timed_out_coroutine_is_cancelled_on_the_servers_loop(tmp_path, caplog):
+    """D39: the same when the coroutine runs on the server's loop."""
+    _cancels_on_core("core")
+    caplog.set_level(logging.CRITICAL)
+    events = []
+    e = _engine_from_yaml("core", tmp_path, _CANCEL_BP, Slow=_cancellable(events))
+    client = TestClient(e.create_api_app(api_key="k"))
+    r = client.post("/api/v1.0.0/slow/execute", json={}, headers={"X-API-Key": "k"})
+    assert r.headers["X-Execution-Status"] == "FAILED", r.text
+    time.sleep(1.5)
+    assert events == ["cancelled"]
 
 
 @pytest.mark.parametrize("engine", ["core", "python"])

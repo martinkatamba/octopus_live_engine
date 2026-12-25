@@ -48,6 +48,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D36 | **Proposed 2026-12-24**, implemented on a branch the same day; decided when its PR merges. A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
 | D37 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A person's wait can declare `fields`, the data its signal must hold (types, required or optional, allowed values). The data is checked after the caller and the open wait, and before the wait is taken: data that doesn't fit, or a field not listed, answers `422 SignalDataInvalid` and the job keeps waiting. A webhook wait has no `fields`. See [D37 in detail](#d37-what-a-signal-must-hold). | 066 | core, Go |
 | D38 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A paused job's wait is kept in the job store with the job (a table `octopus_waits`; Redis: a hash), on every persistent store of the core's and Go's. An engine reads the waits back when its store is set and starts their timers, so a restart no longer strands a paused job; a wait is taken once, however many engines share the store. A host's own store keeps no waits unless it implements `IWaitStore`. See [D38 in detail](#d38-waits-kept-with-the-jobs). | — (engine tests) | core, Go |
+| D39 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A timed-out call is stopped where the host language can stop it: Python cancels an `async def` activity on the core too, as on its own engine (Go cancels its `ctx`, Java interrupts). The core tells a host the time a call has left (`activity_time_left`); Rust and .NET still abandon the call. See [D39 in detail](#d39-a-timed-out-call-is-stopped-where-it-can-be). | — (SDK tests) | core, Python |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -94,6 +95,37 @@ with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 D36 is proposed (2026-12-24) and in every engine on its branch (case 065).
 D37 is proposed (2026-12-25) and in the core and Go on its branch (case 066); Java and Python's own engine have no signal waits.
 D38 is proposed (2026-12-25) and in the core and Go on its branch, with engine tests (a conformance case would need a runner that restarts).
+D39 is proposed (2026-12-25) and in the core and Python on its branch, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check).
+
+## D39: a timed-out call is stopped where it can be
+
+**Proposed 2026-12-25**, from the tutorial's issue 9 (reproduced on Python
+10.0.0, Lesson 18: a slow gateway still charged the card after the `504`).
+Implemented on its branch the same day; merging that PR decides it.
+
+**Why.** Past `timeout_seconds` the core stopped waiting and failed the
+attempt, but it can't stop a host's call: an `async def` activity ran to
+its end, its side effects happened, and with `retry_policy` the next
+attempt could start while it still ran. Python's own engine, Go and Java
+already stopped the call (cancel, `ctx`, interrupt).
+
+**Rule.** The core sets, on the thread that runs a step with
+`timeout_seconds`, the deadline of that call (`activity_time_left()`:
+`octopus_core::deadline` in Rust, `octopus_core.activity_time_left()` in
+Python). Python's SDK awaits an `async def` activity for that long (plus half a
+second, so the core's `504 ActivityTimeout` always answers first) and
+cancels it then, on the server's loop or its own, so the
+coroutine gets `CancelledError` at its next `await`. A plain function
+can't be stopped and runs on, as on Python's own engine. Rust and .NET
+activities are abandoned, as before; an activity can read its time left
+and give its own client call a timeout.
+
+**Not in the C ABI yet.** .NET would need the deadline across the C ABI
+(a function the activity callback can call) and a `CancellationToken` for
+its async activities.
+
+**Versions.** A coroutine that used to run on is now cancelled: Python's
+major (it ships with D36's).
 
 ## D38: waits kept with the jobs
 

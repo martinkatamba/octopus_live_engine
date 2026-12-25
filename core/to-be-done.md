@@ -2970,6 +2970,11 @@ through the Python SDK.
 - [ ] Decide D38, waits kept with the jobs (proposed 2026-12-25, from
       the tutorial's 32; see decisions.md). Implemented in the core and Go
       on its branch the same day, so merging that PR decides it.
+- [ ] Decide D39, a timed-out call is stopped where it can be (proposed
+      2026-12-25, from the tutorial's 9; see decisions.md). Implemented in
+      the core and Python on its branch the same day.
+- [ ] .NET's timed-out async activities (D39): a C ABI function for the
+      time a call has left, and a `CancellationToken` in the SDK.
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.
@@ -3010,6 +3015,13 @@ through the Python SDK.
         - [x] 32 (core, Go), as D38 proposes: a paused job's wait is kept
               in the job store and read back when an engine starts, so a
               restart no longer strands it; taken once across engines.
+        - [x] 9 (Python on the core), as D39 proposes: a timed-out
+              `async def` activity is cancelled, as on Python's own engine.
+        - [x] 30 (Python, docs): two copies of SQLite in one process can't
+              share a file safely, which the library can't change; the
+              README now shows the engine's read API (`get_execution_state`
+              with traces, `list_execution_states`, `list_jobs`) and warns
+              off `sqlite3` in-process, as the reference does.
       - **Prepared on `main` (2026-12-24, for the D33 release):**
         - [x] 14 and 27 (D33 above).
         - [x] 21, 22 and 25 (Python): an unmapped error answers 500
