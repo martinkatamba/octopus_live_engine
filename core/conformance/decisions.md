@@ -112,8 +112,9 @@ already stopped the call (cancel, `ctx`, interrupt).
 **Rule.** The core sets, on the thread that runs a step with
 `timeout_seconds`, the deadline of that call (`activity_time_left()`:
 `octopus_core::deadline` in Rust, `octopus_core.activity_time_left()` in
-Python). Python's SDK awaits an `async def` activity for that long and
-cancels it when the time is up, on the server's loop or its own, so the
+Python). Python's SDK awaits an `async def` activity for that long (plus half a
+second, so the core's `504 ActivityTimeout` always answers first) and
+cancels it then, on the server's loop or its own, so the
 coroutine gets `CancelledError` at its next `await`. A plain function
 can't be stopped and runs on, as on Python's own engine. Rust and .NET
 activities are abandoned, as before; an activity can read its time left

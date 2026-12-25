@@ -598,7 +598,7 @@ steps:
 def _cancellable(events):
     async def slow(payload):
         try:
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(3)
         except asyncio.CancelledError:
             events.append("cancelled")
             raise
@@ -634,8 +634,8 @@ def test_a_timed_out_coroutine_is_cancelled(engine, tmp_path, caplog):
     events = []
     e = _engine_from_yaml(engine, tmp_path, _CANCEL_BP, Slow=_cancellable(events))
     st = asyncio.run(e.execute_sync("slow", {}))
-    assert st.error_code == 504
-    time.sleep(1.0)
+    assert st.error_code == 504 and st.error_type == "ActivityTimeout"
+    time.sleep(1.5)
     assert events == ["cancelled"]
 
 
@@ -648,7 +648,7 @@ def test_a_timed_out_coroutine_is_cancelled_on_the_servers_loop(tmp_path, caplog
     client = TestClient(e.create_api_app(api_key="k"))
     r = client.post("/api/v1.0.0/slow/execute", json={}, headers={"X-API-Key": "k"})
     assert r.headers["X-Execution-Status"] == "FAILED", r.text
-    time.sleep(1.0)
+    time.sleep(1.5)
     assert events == ["cancelled"]
 
 

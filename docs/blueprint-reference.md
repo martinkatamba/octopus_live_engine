@@ -525,7 +525,7 @@ engine:
 
 | Engine | The timed-out call |
 |---|---|
-| Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39); a plain function runs on in its worker thread. |
+| Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
 | Rust and .NET (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |

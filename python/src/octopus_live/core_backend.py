@@ -206,7 +206,11 @@ class _ActivityBridge:
             # the time is up (D39), as on Python's own engine; up to 10.0.0
             # it ran to its end after the step had failed. A plain function
             # can't be stopped and runs on.
-            return _wait(self.executor.execute_activity(name, payload), self.loop, _time_left())
+            left = _time_left()
+            # The core's timeout answers (504 ActivityTimeout); the cancel
+            # comes just after it, so the core never sees our own timeout.
+            return _wait(self.executor.execute_activity(name, payload), self.loop,
+                         None if left is None else left + _CANCEL_GRACE)
         except Exception as ex:
             raise ActivityFailure(ex) from ex
 
@@ -215,6 +219,10 @@ class _ActivityBridge:
 
     def _run(self, coro):
         return _wait(coro, self.loop)
+
+
+#: How long after the core's deadline a timed-out coroutine is cancelled (D39).
+_CANCEL_GRACE = 0.5
 
 
 def _time_left() -> Optional[float]:
