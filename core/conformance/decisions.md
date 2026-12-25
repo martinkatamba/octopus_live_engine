@@ -45,6 +45,7 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D33 | **Decided 2026-12-24** (proposed the same day). What middleware sets reaches activities only under names a client can't send. What a bearer middleware's claims mapper returns (by default every claim) goes under `_injected_<name>` only, never under its bare name, and the raw claims under `_auth_claims`; no engine copies a claim into the data under its own name. The caller's `user_id` (D30) is given as `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and `_injected_roles`. An activity an `exceptions` entry runs for a middleware's refusal gets the refusal, the request's path, method and address, and the caller's claims: never its headers, query string or body. See [D33 in detail](#d33-what-middleware-gives-activities). | 056 | all |
 | D34 | **Decided 2026-12-24** (proposed the same day; #189 merged). A `compensate` step may set `status_code` (400–599, default 500): the code its rollback answers. Its answer is `error: "Compensated"` with the step's `reason` as `detail`, which every engine shows (the core and Go hid it). A compensation that fails marks the job `compensation_failed: true`, which its failure answer and the job lists show; the status stays `ROLLED_BACK`. See [D34 in detail](#d34-what-a-rollback-answers). | 059 | all |
 | D35 | **Decided 2026-12-24** (proposed the same day; #191 merged). A failed attempt isn't retried when an `exceptions` entry that names the error's type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx `code`, as an error carrying its own 4xx status already isn't. A declined card mapped to 402 is charged once, not `max_attempts` times. See [D35 in detail](#d35-what-isnt-retried). | 063 | all |
+| D36 | **Proposed 2026-12-24**, implemented on a branch the same day; decided when its PR merges. A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -88,6 +89,47 @@ with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 D35 is decided (2026-12-24, #191) and in every engine (case 063); it ships
 with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 `go/v1.9.0`.
+D36 is proposed (2026-12-24) and in every engine on its branch (case 065).
+
+## D36: a step's catch-all
+
+**Proposed 2026-12-24**, from the tutorial's issue 37 (in
+`octopus_live_wire_tutorials/python/OPEN_ISSUES.md`, found on Python
+10.0.0). Implemented on its branch the same day with case 065; merging that
+PR decides it.
+
+**Why.** The reference describes a catch-all (`*`, `exception` or `error`)
+only on a middleware, and every engine looked for one only there. On a
+step, `{exception: '*', code: 418}` loaded without a warning and never
+matched: the global handler answered instead. `exception` and `error` did
+match, but only by accident, when the error's message (or, in Java and on
+Python's own engine, its type's name or base types) held the word, so the
+same entry answered one error and not another. A loop step's catch-all was
+skipped the same way.
+
+**Rule.** For a failed step, the engine tries:
+
+1. the step's named entries: the error's type or a base type (D14), or a
+   word of its message (D8);
+2. the step's catch-all;
+3. each middleware's named entries, in the order the middlewares are
+   listed;
+4. a middleware's catch-all;
+5. the global handler.
+
+A catch-all is never matched as a name. A named entry beats a catch-all
+wherever it's listed. `*`, `exception` and `error` are catch-alls in every
+engine (Java takes `throwable` too); Python's own engine took only `*` and
+`exception` on a middleware, and Java not `error`.
+
+**Retries.** D35 is unchanged: an error is retried unless a named entry, on
+the step or a middleware, gives it a 4xx `code`. A step's catch-all coming
+before the middlewares doesn't hide a middleware's named entry from that
+check.
+
+**Majors.** A blueprint with a step catch-all answers with its code where
+the global handler answered, so the release that carries D36 is a major in
+each SDK (Go stays v1).
 
 ## D35: what isn't retried
 

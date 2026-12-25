@@ -1157,9 +1157,10 @@ impl PipelineManager {
                 return false;
             }
         }
-        if let Some(ec) = self.find_exception_config(Some(step), Some(bp), err_str, mw_err.as_ref())
+        if let Some(ec) =
+            self.find_exception_entry(Some(step), Some(bp), err_str, mw_err.as_ref(), false)
         {
-            if !is_catch_all(&ec.exception) && (400..500).contains(&ec.code) {
+            if (400..500).contains(&ec.code) {
                 return false;
             }
         }
@@ -1294,6 +1295,21 @@ impl PipelineManager {
         err_str: &str,
         mw_err: Option<&OctopusMiddlewareError>,
     ) -> Option<MiddlewareExceptionConfig> {
+        self.find_exception_entry(step, blueprint, err_str, mw_err, true)
+    }
+
+    /// The entry that answers an error: the step's named entries, its
+    /// catch-all, the middlewares' named entries, their catch-all, then the
+    /// global handler. With `catch_alls` false, only the named entries
+    /// (D35's retry rule, which a catch-all doesn't change).
+    fn find_exception_entry(
+        &self,
+        step: Option<&WorkflowStep>,
+        blueprint: Option<&WorkflowBlueprint>,
+        err_str: &str,
+        mw_err: Option<&OctopusMiddlewareError>,
+        catch_alls: bool,
+    ) -> Option<MiddlewareExceptionConfig> {
         // The type and its base types (D14); a bare message has none.
         let mut types = OctopusMiddlewareError::type_chain(err_str);
         if types.is_empty() {
@@ -1302,13 +1318,25 @@ impl PipelineManager {
         let is_type = |name: &str| types.iter().any(|t| t.eq_ignore_ascii_case(name));
         let err_lower = err_str.to_lowercase();
 
-        // 1. Check step-level declared exceptions first
+        // A named entry: the error's type, or a word of its message. A
+        // catch-all is never named: `error` and `exception` used to match
+        // by message, so a step's catch-all answered only for messages
+        // that happened to contain the word, and `*` never (D36).
+        let named = |ec: &MiddlewareExceptionConfig| {
+            !is_catch_all(&ec.exception)
+                && (is_type(&ec.exception)
+                    || (!ec.exception.is_empty()
+                        && err_lower.contains(&ec.exception.to_lowercase())))
+        };
+
+        // 1. The step's own entries: its named ones, then its catch-all
+        // (D36; the tutorial's 37).
         if let Some(s) = step {
-            for ec in &s.exceptions {
-                if is_type(&ec.exception) {
-                    return Some(ec.clone());
-                }
-                if !ec.exception.is_empty() && err_lower.contains(&ec.exception.to_lowercase()) {
+            if let Some(ec) = s.exceptions.iter().find(|ec| named(ec)) {
+                return Some(ec.clone());
+            }
+            if catch_alls {
+                if let Some(ec) = s.exceptions.iter().find(|ec| is_catch_all(&ec.exception)) {
                     return Some(ec.clone());
                 }
             }
@@ -1317,15 +1345,12 @@ impl PipelineManager {
         // 2. Check workflow-level middleware exceptions
         if let Some(bp) = blueprint {
             for mw in &bp.middlewares {
-                for ec in &mw.exceptions {
-                    if is_type(&ec.exception) {
-                        return Some(ec.clone());
-                    }
-                    if !ec.exception.is_empty() && err_lower.contains(&ec.exception.to_lowercase())
-                    {
-                        return Some(ec.clone());
-                    }
+                if let Some(ec) = mw.exceptions.iter().find(|ec| named(ec)) {
+                    return Some(ec.clone());
                 }
+            }
+            if !catch_alls {
+                return None;
             }
 
             // 3. Middleware Wildcard '*'
