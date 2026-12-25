@@ -2967,6 +2967,12 @@ through the Python SDK.
 - [ ] Decide D37, what a signal must hold (proposed 2026-12-25, from the
       tutorial's 33; see decisions.md). Implemented in the core and Go on
       its branch the same day with case 066, so merging that PR decides it.
+- [ ] Decide D38, waits kept with the jobs (proposed 2026-12-25, from
+      the tutorial's 32; see decisions.md). Implemented in the core and Go
+      on its branch the same day, so merging that PR decides it.
+- [ ] Waits in a host's own store (D38): Python's store objects and
+      .NET's `IStateStore` keep jobs but not waits. They would need wait
+      callbacks across the binding and the C ABI.
 - [ ] Java's background steps (`async: true`) ignore `retry_policy` and
       `timeout_seconds`: they go to the dispatcher, which calls the
       activity once. The core, Go and Python retry them. Found
@@ -3001,6 +3007,9 @@ through the Python SDK.
               `fields`, checked before the wait is taken; data that doesn't
               fit answers `422 SignalDataInvalid` and the job keeps waiting.
               Case 066.
+        - [x] 32 (core, Go), as D38 proposes: a paused job's wait is kept
+              in the job store and read back when an engine starts, so a
+              restart no longer strands it; taken once across engines.
       - **Prepared on `main` (2026-12-24, for the D33 release):**
         - [x] 14 and 27 (D33 above).
         - [x] 21, 22 and 25 (Python): an unmapped error answers 500

@@ -572,6 +572,9 @@ func (s *RelationalStateStore) initDB() {
 	// Execute tables creation DDL
 	_ = s.execDDL(ctx, s.dialect.DDLExecutionStates())
 	_ = s.execDDL(ctx, s.dialect.DDLStepTraces())
+	if _, err := s.db.ExecContext(ctx, ddlWaits(s.dialect.Name())); err != nil {
+		fmt.Printf("⚠️ [RELATIONAL STORE ERROR] creating octopus_waits: %v\n", err)
+	}
 	s.addMissingColumns()
 }
 

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -89,6 +90,9 @@ func (p *PipelineManager) SetOptions(opts models.EngineOptions) { p.options = op
 
 func (p *PipelineManager) SetStateStore(store ports.IStateStore) {
 	p.stateStore = store
+	if p.waitStore() != nil {
+		p.RestoreKeptWaits(context.Background())
+	}
 }
 
 func (p *PipelineManager) ExecuteSync(
@@ -1263,6 +1267,9 @@ func (p *PipelineManager) suspend(ctx context.Context, bp *models.WorkflowBluepr
 		deadline := time.Now().Add(time.Duration(step.TimeoutSeconds) * time.Second)
 		susp.Deadline = &deadline
 	}
+	// Kept with the job, when the store can (D38), so a restart or another
+	// engine on the store can still take it.
+	p.keepWait(ctx, susp)
 	if err := p.suspensions.Save(ctx, susp); err != nil {
 		return p.abort(ctx, state, bp, saga, fmt.Errorf("suspending at '%s': %w", step.ID, err), time.Now())
 	}
@@ -1287,9 +1294,151 @@ func (p *PipelineManager) scheduleTimeout(susp *models.Suspension) {
 	if t, ok := p.timers[jobID]; ok {
 		t.Stop()
 	}
-	p.timers[jobID] = time.AfterFunc(wait, func() {
+	workflow := susp.WorkflowName
+	var fire func()
+	fire = func() {
+		// A wait restored before its blueprint is loaded (D38) keeps
+		// waiting for it rather than being lost.
+		if bp, err := p.blueprintRepo.GetBlueprint(context.Background(), workflow); err != nil || bp == nil {
+			p.timersMu.Lock()
+			if _, ok := p.timers[jobID]; ok {
+				p.timers[jobID] = time.AfterFunc(timeoutRetry, fire)
+			}
+			p.timersMu.Unlock()
+			return
+		}
 		_, _ = p.resume(context.Background(), jobID, signal, nil, nil, true)
-	})
+	}
+	p.timers[jobID] = time.AfterFunc(wait, fire)
+}
+
+// StopTimers stops every signal timeout this engine started, as a process
+// that ends does: with a store that keeps waits (D38), whichever engine
+// starts on the store next restores them and their timeouts.
+func (p *PipelineManager) StopTimers() {
+	p.timersMu.Lock()
+	defer p.timersMu.Unlock()
+	for id, t := range p.timers {
+		t.Stop()
+		delete(p.timers, id)
+	}
+}
+
+// restoredTimeoutGrace: a wait restored from the job store whose timeout
+// passed while no engine ran times out this long after it is restored, so
+// the host has time to register its activities and blueprints first (D38).
+const restoredTimeoutGrace = 3 * time.Second
+
+// timeoutRetry is how often a timeout whose workflow isn't loaded yet
+// looks again (D38).
+const timeoutRetry = time.Second
+
+// waitStore is where the job store keeps waits (D38), or nil.
+func (p *PipelineManager) waitStore() ports.IWaitStore {
+	ws, _ := p.stateStore.(ports.IWaitStore)
+	if k, ok := ws.(interface{ KeepsWaits() bool }); ok && !k.KeepsWaits() {
+		return nil
+	}
+	return ws
+}
+
+// keepWait keeps a new wait in the job store too, when the store can (D38).
+// A store that fails leaves it in memory only, as before.
+func (p *PipelineManager) keepWait(ctx context.Context, susp *models.Suspension) {
+	susp.Kept = false
+	ws := p.waitStore()
+	if ws == nil {
+		return
+	}
+	body, err := json.Marshal(susp)
+	if err == nil {
+		err = ws.SaveWait(ctx, susp.JobID, susp.WorkflowName, string(body))
+	}
+	if err != nil {
+		fmt.Printf("⚠️ [OCTOPUS] job %s: the store couldn't keep its wait, so a restart loses it: %v\n", susp.JobID, err)
+		return
+	}
+	susp.Kept = true
+}
+
+// takeWait takes the job's wait: from memory, and from the job store when
+// it keeps waits (D38). A wait another engine on the store took isn't this
+// engine's to resume.
+func (p *PipelineManager) takeWait(ctx context.Context, jobID string) (*models.Suspension, error) {
+	mem, merr := p.suspensions.Take(ctx, jobID)
+	if merr != nil {
+		mem = nil
+	}
+	ws := p.waitStore()
+	if ws == nil || (mem != nil && !mem.Kept) {
+		if mem == nil {
+			return nil, ErrNoSuspension
+		}
+		return mem, nil
+	}
+	body, ok, err := ws.TakeWait(ctx, jobID)
+	switch {
+	case err != nil:
+		// The store is down: the copy in memory, if there is one.
+		fmt.Printf("⚠️ [OCTOPUS] job %s: taking its kept wait: %v\n", jobID, err)
+		if mem == nil {
+			return nil, ErrNoSuspension
+		}
+		return mem, nil
+	case !ok:
+		return nil, ErrNoSuspension
+	case mem != nil:
+		return mem, nil
+	}
+	var susp models.Suspension
+	if err := json.Unmarshal([]byte(body), &susp); err != nil {
+		return nil, fmt.Errorf("job %s: its kept wait can't be read: %w", jobID, err)
+	}
+	susp.Kept = true
+	return &susp, nil
+}
+
+// putBack puts back a wait that was taken but not used (the wrong signal,
+// data that doesn't fit), in memory and in the store if it was kept there.
+func (p *PipelineManager) putBack(ctx context.Context, susp *models.Suspension) {
+	if susp.Kept {
+		p.keepWait(ctx, susp)
+	}
+	_ = p.suspensions.Save(ctx, susp)
+}
+
+// RestoreKeptWaits reads back the waits the job store keeps (D38) and starts
+// their timers, so a job paused before a restart can still be signalled or
+// time out. Called whenever a store is set; returns how many.
+func (p *PipelineManager) RestoreKeptWaits(ctx context.Context) int {
+	ws := p.waitStore()
+	if ws == nil {
+		return 0
+	}
+	bodies, err := ws.ListWaits(ctx)
+	if err != nil {
+		fmt.Printf("⚠️ [OCTOPUS] reading the store's kept waits: %v\n", err)
+		return 0
+	}
+	restored := 0
+	for _, body := range bodies {
+		var susp models.Suspension
+		if err := json.Unmarshal([]byte(body), &susp); err != nil {
+			fmt.Printf("⚠️ [OCTOPUS] a kept wait can't be read; it stays in the store: %v\n", err)
+			continue
+		}
+		susp.Kept = true
+		if susp.Deadline != nil {
+			if earliest := time.Now().Add(restoredTimeoutGrace); susp.Deadline.Before(earliest) {
+				susp.Deadline = &earliest
+			}
+		}
+		if p.suspensions.Save(ctx, &susp) == nil {
+			p.scheduleTimeout(&susp)
+			restored++
+		}
+	}
+	return restored
 }
 
 // Signal resumes a workflow paused at an await_signal step. data is the
@@ -1302,13 +1451,13 @@ func (p *PipelineManager) Signal(ctx context.Context, jobID, name string, data, 
 
 func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, by map[string]interface{}, timedOut bool) (*models.ExecutionState, error) {
 	p.webhooks.mu.Lock()
-	susp, err := p.suspensions.Take(ctx, jobID)
+	susp, err := p.takeWait(ctx, jobID)
 	if err != nil || susp == nil {
 		p.webhooks.mu.Unlock()
 		return nil, ErrNoSuspension
 	}
 	if name != "" && name != susp.Signal {
-		_ = p.suspensions.Save(ctx, susp) // not ours: keep waiting
+		p.putBack(ctx, susp) // not ours: keep waiting
 		p.webhooks.mu.Unlock()
 		return nil, ErrSignalMismatch
 	}
@@ -1317,7 +1466,7 @@ func (p *PipelineManager) resume(ctx context.Context, jobID, name string, data, 
 	// data to check.
 	if !timedOut {
 		if cerr := susp.Wait.CheckData(data); cerr != nil {
-			_ = p.suspensions.Save(ctx, susp)
+			p.putBack(ctx, susp)
 			p.webhooks.mu.Unlock()
 			return nil, fmt.Errorf("%w: %s", ErrSignalData, cerr.Error())
 		}
@@ -1359,6 +1508,7 @@ func (p *PipelineManager) resumeTaken(ctx context.Context, susp *models.Suspensi
 
 // RestoreSuspensions re-arms signal timeouts after a restart (durable stores).
 func (p *PipelineManager) RestoreSuspensions(ctx context.Context) error {
+	p.RestoreKeptWaits(ctx)
 	list, err := p.suspensions.List(ctx)
 	if err != nil {
 		return err

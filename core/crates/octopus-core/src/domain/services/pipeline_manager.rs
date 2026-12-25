@@ -172,6 +172,14 @@ impl WebhookBook {
 /// being kept for a later job with the same correlation value.
 const TAKEN_FOR: u64 = 3600;
 
+/// A wait restored from the job store whose timeout passed while no engine
+/// ran times out this long after it is restored, so the host has time to
+/// register its activities and blueprints first (D38).
+const RESTORED_TIMEOUT_GRACE: Duration = Duration::from_secs(3);
+
+/// How often a timeout whose workflow isn't loaded yet looks again (D38).
+const TIMEOUT_RETRY: Duration = Duration::from_secs(1);
+
 /// A wait's key in the [`WebhookBook`]: by its job (`job:<id>`) or by its
 /// correlation value (`corr:<value>`).
 fn book_key(workflow: &str, wait: &str, kind: &str, value: &str) -> String {
@@ -327,7 +335,11 @@ impl PipelineManager {
     }
 
     pub fn set_state_store(&self, store: Arc<dyn IStateStore>) {
+        let keeps_waits = store.waits().is_some();
         *self.state_store.write().unwrap() = store;
+        if keeps_waits {
+            self.restore_kept_waits();
+        }
     }
 
     pub fn set_suspension_store(&self, store: Arc<dyn ISuspensionStore>) {
@@ -335,6 +347,7 @@ impl PipelineManager {
     }
 
     pub fn restore_suspensions(&self) -> Result<(), String> {
+        self.restore_kept_waits();
         let list = self.suspensions.read().unwrap().list()?;
         for susp in list {
             self.schedule_timeout(&susp);
@@ -1789,7 +1802,12 @@ impl PipelineManager {
             },
             wait,
             expires_at,
+            kept: false,
+            wait_step: step.source.clone(),
         };
+        // Kept with the job, when the store can (D38), so a restart or
+        // another engine on the store can still take it.
+        let susp = self.keep_wait(susp);
 
         if let Err(e) = self.suspensions.read().unwrap().save(susp.clone()) {
             return self.abort(
@@ -1826,15 +1844,129 @@ impl PipelineManager {
         }
 
         let weak = self.self_weak.read().unwrap().clone();
+        let workflow = susp.workflow_name.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(wait);
-            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut wait = wait;
+            loop {
+                std::thread::sleep(wait);
+                if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                let Some(pm) = weak.upgrade() else {
+                    return;
+                };
+                // A wait restored before its blueprint is loaded (D38)
+                // keeps waiting for it rather than being lost.
+                if pm.blueprint_repo.get_blueprint(&workflow).is_err() {
+                    wait = TIMEOUT_RETRY;
+                    continue;
+                }
+                let _ = pm.resume(&job_id, &signal, ValueMap::new(), ValueMap::new(), true);
                 return;
             }
-            if let Some(pm) = weak.upgrade() {
-                let _ = pm.resume(&job_id, &signal, ValueMap::new(), ValueMap::new(), true);
-            }
         });
+    }
+
+    /// Stops every timeout timer, as a process that ended would.
+    #[cfg(test)]
+    pub(crate) fn cancel_timers_for_tests(&self) {
+        for (_, flag) in self.timers.lock().unwrap().drain() {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Keeps a new wait in the job store too, when the store can (D38).
+    /// A store that fails leaves it in memory only, as before.
+    fn keep_wait(&self, mut susp: Suspension) -> Suspension {
+        let store = self.state_store.read().unwrap().clone();
+        let Some(waits) = store.waits() else {
+            return susp;
+        };
+        let Some(body) = susp.to_kept() else {
+            return susp;
+        };
+        match waits.save_wait(&susp.job_id, &susp.workflow_name, &body) {
+            Ok(()) => susp.kept = true,
+            Err(e) => eprintln!(
+                "⚠️ [OCTOPUS] job {}: the store couldn't keep its wait, so a restart loses it: {}",
+                susp.job_id, e
+            ),
+        }
+        susp
+    }
+
+    /// Takes the job's wait: from memory, and from the job store when it
+    /// keeps waits (D38). A wait another engine on the store took isn't
+    /// this engine's to resume.
+    fn take_wait(&self, job_id: &str) -> Result<Suspension, String> {
+        let mem = self.suspensions.read().unwrap().take(job_id);
+        let store = self.state_store.read().unwrap().clone();
+        let Some(waits) = store.waits() else {
+            return mem;
+        };
+        match mem {
+            // Never kept (the store failed when it paused): memory has it.
+            Ok(s) if !s.kept => Ok(s),
+            mem => match waits.take_wait(job_id) {
+                Ok(Some(body)) => mem.or_else(|_| {
+                    Suspension::from_kept(&body)
+                        .ok_or_else(|| format!("job {}: its kept wait can't be read", job_id))
+                }),
+                Ok(None) => Err(ERR_NO_SUSPENSION.to_string()),
+                // The store is down: the copy in memory, if there is one.
+                Err(e) => {
+                    eprintln!("⚠️ [OCTOPUS] job {}: taking its kept wait: {}", job_id, e);
+                    mem
+                }
+            },
+        }
+    }
+
+    /// Puts back a wait that was taken but not used (the wrong signal, data
+    /// that doesn't fit), in memory and in the store if it was kept there.
+    fn put_back(&self, susp: Suspension) {
+        let susp = if susp.kept {
+            self.keep_wait(Suspension {
+                kept: false,
+                ..susp
+            })
+        } else {
+            susp
+        };
+        let _ = self.suspensions.read().unwrap().save(susp);
+    }
+
+    /// Reads back the waits the job store keeps (D38) and starts their
+    /// timers, so a job paused before a restart can still be signalled or
+    /// time out. Called whenever a store is installed; returns how many.
+    pub fn restore_kept_waits(&self) -> usize {
+        let store = self.state_store.read().unwrap().clone();
+        let Some(waits) = store.waits() else {
+            return 0;
+        };
+        let bodies = match waits.list_waits() {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("⚠️ [OCTOPUS] reading the store's kept waits: {}", e);
+                return 0;
+            }
+        };
+        let mem = self.suspensions.read().unwrap().clone();
+        let mut restored = 0;
+        for body in bodies {
+            let Some(mut susp) = Suspension::from_kept(&body) else {
+                eprintln!("⚠️ [OCTOPUS] a kept wait can't be read; it stays in the store");
+                continue;
+            };
+            if let Some(d) = susp.deadline {
+                susp.deadline = Some(d.max(Instant::now() + RESTORED_TIMEOUT_GRACE));
+            }
+            if mem.save(susp.clone()).is_ok() {
+                self.schedule_timeout(&susp);
+                restored += 1;
+            }
+        }
+        restored
     }
 
     fn resume(
@@ -1848,13 +1980,10 @@ impl PipelineManager {
         let susp = {
             let mut book = self.webhooks.lock().unwrap();
             let susp = self
-                .suspensions
-                .read()
-                .unwrap()
-                .take(job_id)
+                .take_wait(job_id)
                 .map_err(|_| (None, ERR_NO_SUSPENSION.to_string()))?;
             if !name.is_empty() && name != susp.signal {
-                let _ = self.suspensions.read().unwrap().save(susp);
+                self.put_back(susp);
                 return Err((None, ERR_SIGNAL_MISMATCH.to_string()));
             }
             // The data is checked before the wait is taken (D37), so a
@@ -1862,7 +1991,7 @@ impl PipelineManager {
             // does. A timeout has no data to check.
             if !timed_out {
                 if let Err(problems) = susp.wait.check_data(&data) {
-                    let _ = self.suspensions.read().unwrap().save(susp);
+                    self.put_back(susp);
                     return Err((None, format!("{}: {}", ERR_SIGNAL_DATA, problems)));
                 }
             }
@@ -2382,19 +2511,43 @@ impl IWorkflowEngine for PipelineManager {
 
         let mut book = self.webhooks.lock().unwrap();
         book.prune();
-        let store = Arc::clone(&*self.suspensions.read().unwrap());
-        let waiting = store.list()?.into_iter().find(|s| {
-            s.workflow_name == d.workflow_name
-                && s.wait.is_webhook()
-                && s.wait.name == d.wait.name
-                && match (&d.job_id, &d.correlation) {
-                    (Some(id), _) => &s.job_id == id,
-                    (None, Some(v)) => &s.correlation == v,
-                    (None, None) => false,
-                }
+        let waiting = self
+            .suspensions
+            .read()
+            .unwrap()
+            .list()?
+            .into_iter()
+            .find(|s| {
+                s.workflow_name == d.workflow_name
+                    && s.wait.is_webhook()
+                    && s.wait.name == d.wait.name
+                    && match (&d.job_id, &d.correlation) {
+                        (Some(id), _) => &s.job_id == id,
+                        (None, Some(v)) => &s.correlation == v,
+                        (None, None) => false,
+                    }
+            });
+        // A wait kept by another engine on the store (D38) isn't in this
+        // one's memory: the job's own URL looks in the store too.
+        let candidate = waiting.map(|s| s.job_id).or_else(|| {
+            let keeps = self.state_store.read().unwrap().waits().is_some();
+            d.job_id.clone().filter(|_| keeps)
         });
         // Taking is atomic: of two deliveries, one gets the wait.
-        if let Some(susp) = waiting.and_then(|s| store.take(&s.job_id).ok()) {
+        let taken = candidate
+            .and_then(|id| self.take_wait(&id).ok())
+            .and_then(|s| {
+                if s.workflow_name == d.workflow_name
+                    && s.wait.is_webhook()
+                    && s.wait.name == d.wait.name
+                {
+                    Some(s)
+                } else {
+                    self.put_back(s);
+                    None
+                }
+            });
+        if let Some(susp) = taken {
             self.taken(&mut book, &susp);
             drop(book);
             let job_id = susp.job_id.clone();

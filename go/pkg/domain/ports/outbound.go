@@ -53,3 +53,16 @@ type ISuspensionStore interface {
 	Take(ctx context.Context, jobID string) (*models.Suspension, error)
 	List(ctx context.Context) ([]*models.Suspension, error)
 }
+
+// IWaitStore is implemented by a state store that keeps paused jobs' waits
+// with the jobs (decision D38), so a restart, or another engine on the same
+// store, can take them. A wait is the suspension as JSON.
+type IWaitStore interface {
+	// SaveWait keeps the wait, replacing one kept for the job before.
+	SaveWait(ctx context.Context, jobID, workflowName, body string) error
+	// TakeWait takes the job's wait: ok for one caller only, however many
+	// engines ask at once; not ok when there is none, or another took it.
+	TakeWait(ctx context.Context, jobID string) (body string, ok bool, err error)
+	// ListWaits gives every wait no one has taken.
+	ListWaits(ctx context.Context) ([]string, error)
+}

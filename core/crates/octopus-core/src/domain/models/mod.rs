@@ -1,3 +1,4 @@
+pub mod kept;
 // `domain::models::models` is a public path of the published crate.
 #[allow(clippy::module_inception)]
 pub mod models;
