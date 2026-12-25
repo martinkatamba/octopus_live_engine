@@ -2961,18 +2961,51 @@ through the Python SDK.
 - [x] Decide D35 (decided 2026-12-24: #191 merged), what isn't retried (proposed 2026-12-24, from the
       tutorial's 8; see decisions.md). Implemented on its branch the same
       night with case 063; it ships with the D33 release.
-- [ ] Decide D36, a step's catch-all (proposed 2026-12-24, from the
-      tutorial's 37; see decisions.md). Implemented on its branch the same
-      day with case 065, so merging that PR decides it.
-- [ ] Decide D37, what a signal must hold (proposed 2026-12-25, from the
-      tutorial's 33; see decisions.md). Implemented in the core and Go on
-      its branch the same day with case 066, so merging that PR decides it.
-- [ ] Decide D38, waits kept with the jobs (proposed 2026-12-25, from
-      the tutorial's 32; see decisions.md). Implemented in the core and Go
-      on its branch the same day, so merging that PR decides it.
-- [ ] Decide D39, a timed-out call is stopped where it can be (proposed
-      2026-12-25, from the tutorial's 9; see decisions.md). Implemented in
-      the core and Python on its branch the same day.
+- [x] Decide D36 (decided: #195 merged), a step's catch-all (proposed
+      2026-12-24, from the tutorial's 37; see decisions.md). Implemented on
+      its branch the same day with case 065; it ships in the D36 release.
+- [x] Decide D37 (decided: #196 merged), what a signal must hold (proposed
+      2026-12-25, from the tutorial's 33). In the core and Go with case
+      066; it ships in the D36 release.
+- [x] Decide D38 (decided: #197 merged), waits kept with the jobs
+      (proposed 2026-12-25, from the tutorial's 32). In the core and Go;
+      it ships in the D36 release.
+- [x] Decide D39 (decided: #198 merged), a timed-out call is stopped where
+      it can be (proposed 2026-12-25, from the tutorial's 9). In the core
+      and Python; it ships in the D36 release.
+- [ ] Publish the D36 release (prepared 2026-12-25). Majors: a step's
+      catch-all now answers (D36), a persistent store's paused jobs resume
+      after a restart (D38), and Python cancels a timed-out coroutine (D39).
+      It also carries D37 (`fields` on a wait) and the tutorial's fixes for
+      9, 30, 32, 33 and 37.
+      - `octopus-live-core` and `octopus-live-ffi` 0.12.0, and the Python
+        binding `octopus-core` 0.12.0. The C contract stays version 1:
+        nothing in the FFI changes. For the core crate's own users:
+        `IWaitStore` and `IStateStore::waits` (default `None`),
+        `deadline::activity_time_left`, `Suspension::to_kept`/`from_kept`
+        and its `kept` and `wait_step` fields, `WorkflowStep::source`,
+        `SignalWait::fields`, `SignalField`, `SignalWait::check_data` and
+        `ERR_SIGNAL_DATA`. The binding adds `activity_time_left()`.
+      - Rust SDK `octopus_live_engine` 9.0.0, on core 0.12.0.
+      - Python `octopus-live-wire` 11.0.0, pinning `octopus-core==0.12.0`.
+      - .NET `OctopusLiveWire` 10.0.0, carrying core 0.12.0's library.
+      - Java `octopus-live-wire` 10.0.0 (D36 only; pom, README, example
+        poms, root README).
+      - Go `go/v1.10.0` (D36, D37, D38).
+      Each README's "Upgrading to" section says what can break and what's
+      new. Lockfiles change only in their version lines; `python/uv.lock`
+      is relocked on `octopus-core` 0.12.0 once it's on PyPI (it still
+      pins 0.10.1 until the 0.11.0 relock lands).
+
+      By hand, on `main` after the merge (as for the D33 release):
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.12.0, then `octopus-live-wire` 11.0.0).
+      3. NuGet: run `ffi` on `main` with `publish`, approve `nuget`.
+      4. Maven: run `java` on `main` with `publish`, approve `maven`, then
+         *Publish* at central.sonatype.com.
+      5. Go: `git tag go/v1.10.0 origin/main && git push origin go/v1.10.0`.
 - [ ] .NET's timed-out async activities (D39): a C ABI function for the
       time a call has left, and a `CancellationToken` in the SDK.
 - [ ] Waits in a host's own store (D38): Python's store objects and

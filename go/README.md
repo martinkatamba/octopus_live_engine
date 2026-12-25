@@ -15,6 +15,38 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.10.0
+
+v1.10.0 carries decisions D36, D37 and D38 and the
+tutorial's fixes for issues 32, 33 and 37. The module stays v1, so these
+behaviour changes come in a minor. What can break:
+
+- **A step's catch-all `exceptions` entry answers (D36).** An entry with
+  `exception: '*'` (or `exception`, `error`) on a step now answers that
+  step's errors no named entry matched, before any middleware's entries
+  and the global handler; it was never used. A catch-all is never matched
+  as a name, and doesn't stop retries.
+- **With a persistent store, a paused job resumes after a restart (D38).**
+  The relational and Redis stores keep each job's wait (a table
+  `octopus_waits`, or the hash `<prefix>:waits`), and an engine reads the
+  waits back when its store is set, so `Signal` works after a restart and
+  a timeout that passed fires a few seconds after start. A wait is taken
+  once however many engines share the store. A store of your own keeps
+  waits if it implements `ports.IWaitStore`.
+
+What's new:
+
+- **A person's wait can declare `fields` (D37)**, checked before the wait
+  is taken: data that doesn't fit answers `422 SignalDataInvalid` (and
+  `Signal` returns `services.ErrSignalData`), and the job keeps waiting.
+- **`PipelineManager.StopTimers()`** stops this engine's signal timeouts,
+  for a clean shutdown when another engine on the store takes over.
+
+See [A step's catch-all](../core/conformance/decisions.md#d36-a-steps-catch-all),
+[What a signal must hold](../core/conformance/decisions.md#d37-what-a-signal-must-hold),
+[Waits kept with the jobs](../core/conformance/decisions.md#d38-waits-kept-with-the-jobs) and
+[A timed-out call is stopped where it can be](../core/conformance/decisions.md#d39-a-timed-out-call-is-stopped-where-it-can-be).
+
 ### Upgrading to v1.9.0
 
 v1.9.0 carries decisions D33, D34 and D35 and the tutorial's fixes. The

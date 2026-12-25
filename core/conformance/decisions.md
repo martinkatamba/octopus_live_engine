@@ -45,10 +45,10 @@ into the public docs (`octopus_workflow_docs/docs/09-live-engine/`).
 | D33 | **Decided 2026-12-24** (proposed the same day). What middleware sets reaches activities only under names a client can't send. What a bearer middleware's claims mapper returns (by default every claim) goes under `_injected_<name>` only, never under its bare name, and the raw claims under `_auth_claims`; no engine copies a claim into the data under its own name. The caller's `user_id` (D30) is given as `_injected_user_id`, beside `_injected_auth`, `_injected_client_id` and `_injected_roles`. An activity an `exceptions` entry runs for a middleware's refusal gets the refusal, the request's path, method and address, and the caller's claims: never its headers, query string or body. See [D33 in detail](#d33-what-middleware-gives-activities). | 056 | all |
 | D34 | **Decided 2026-12-24** (proposed the same day; #189 merged). A `compensate` step may set `status_code` (400–599, default 500): the code its rollback answers. Its answer is `error: "Compensated"` with the step's `reason` as `detail`, which every engine shows (the core and Go hid it). A compensation that fails marks the job `compensation_failed: true`, which its failure answer and the job lists show; the status stays `ROLLED_BACK`. See [D34 in detail](#d34-what-a-rollback-answers). | 059 | all |
 | D35 | **Decided 2026-12-24** (proposed the same day; #191 merged). A failed attempt isn't retried when an `exceptions` entry that names the error's type (the step's, then a middleware's; not a catch-all or the global handler) gives it a 4xx `code`, as an error carrying its own 4xx status already isn't. A declined card mapped to 402 is charged once, not `max_attempts` times. See [D35 in detail](#d35-what-isnt-retried). | 063 | all |
-| D36 | **Proposed 2026-12-24**, implemented on a branch the same day; decided when its PR merges. A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
-| D37 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A person's wait can declare `fields`, the data its signal must hold (types, required or optional, allowed values). The data is checked after the caller and the open wait, and before the wait is taken: data that doesn't fit, or a field not listed, answers `422 SignalDataInvalid` and the job keeps waiting. A webhook wait has no `fields`. See [D37 in detail](#d37-what-a-signal-must-hold). | 066 | core, Go |
-| D38 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A paused job's wait is kept in the job store with the job (a table `octopus_waits`; Redis: a hash), on every persistent store of the core's and Go's. An engine reads the waits back when its store is set and starts their timers, so a restart no longer strands a paused job; a wait is taken once, however many engines share the store. A host's own store keeps no waits unless it implements `IWaitStore`. See [D38 in detail](#d38-waits-kept-with-the-jobs). | — (engine tests) | core, Go |
-| D39 | **Proposed 2026-12-25**, implemented on a branch the same day; decided when its PR merges. A timed-out call is stopped where the host language can stop it: Python cancels an `async def` activity on the core too, as on its own engine (Go cancels its `ctx`, Java interrupts). The core tells a host the time a call has left (`activity_time_left`); Rust and .NET still abandon the call. See [D39 in detail](#d39-a-timed-out-call-is-stopped-where-it-can-be). | — (SDK tests) | core, Python |
+| D36 | **Decided** (#195 merged; proposed 2026-12-24). A step's catch-all entry (`exception` of `*`, `exception` or `error`) answers an error none of the step's named entries match, before the middlewares' entries and the global handler. The order is: the step's named entries, its catch-all, each middleware's named entries, a middleware's catch-all, the global handler. A catch-all is never matched by name or message, and it still doesn't stop retries (D35). See [D36 in detail](#d36-a-steps-catch-all). | 065 | all |
+| D37 | **Decided** (#196 merged; proposed 2026-12-25). A person's wait can declare `fields`, the data its signal must hold (types, required or optional, allowed values). The data is checked after the caller and the open wait, and before the wait is taken: data that doesn't fit, or a field not listed, answers `422 SignalDataInvalid` and the job keeps waiting. A webhook wait has no `fields`. See [D37 in detail](#d37-what-a-signal-must-hold). | 066 | core, Go |
+| D38 | **Decided** (#197 merged; proposed 2026-12-25). A paused job's wait is kept in the job store with the job (a table `octopus_waits`; Redis: a hash), on every persistent store of the core's and Go's. An engine reads the waits back when its store is set and starts their timers, so a restart no longer strands a paused job; a wait is taken once, however many engines share the store. A host's own store keeps no waits unless it implements `IWaitStore`. See [D38 in detail](#d38-waits-kept-with-the-jobs). | — (engine tests) | core, Go |
+| D39 | **Decided** (#198 merged; proposed 2026-12-25). A timed-out call is stopped where the host language can stop it: Python cancels an `async def` activity on the core too, as on its own engine (Go cancels its `ctx`, Java interrupts). The core tells a host the time a call has left (`activity_time_left`); Rust and .NET still abandon the call. See [D39 in detail](#d39-a-timed-out-call-is-stopped-where-it-can-be). | — (SDK tests) | core, Python |
 
 "Engines to change" lists the engines that still don't conform. Rust has
 conformed to all nine rules since 2026-10-26, and Go and Python since
@@ -92,14 +92,14 @@ with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 D35 is decided (2026-12-24, #191) and in every engine (case 063); it ships
 with D33 in core 0.11.0, Python 10.0.0, .NET 9.0.0, Rust 8.0.0, Java 9.0.0 and
 `go/v1.9.0`.
-D36 is proposed (2026-12-24) and in every engine on its branch (case 065).
-D37 is proposed (2026-12-25) and in the core and Go on its branch (case 066); Java and Python's own engine have no signal waits.
-D38 is proposed (2026-12-25) and in the core and Go on its branch, with engine tests (a conformance case would need a runner that restarts).
-D39 is proposed (2026-12-25) and in the core and Python on its branch, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check).
+D36 is decided (#195) and in every engine (case 065); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0, Java 10.0.0 and `go/v1.10.0`.
+D37 is decided (#196) and in the core and Go (case 066); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`. Java and Python's own engine have no signal waits.
+D38 is decided (#197) and in the core and Go, with engine tests (a conformance case would need a runner that restarts); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`.
+D39 is decided (#198) and in the core and Python, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check); it ships in core 0.12.0 and Python 11.0.0.
 
 ## D39: a timed-out call is stopped where it can be
 
-**Proposed 2026-12-25**, from the tutorial's issue 9 (reproduced on Python
+**Decided** (#198 merged; proposed 2026-12-25), from the tutorial's issue 9 (reproduced on Python
 10.0.0, Lesson 18: a slow gateway still charged the card after the `504`).
 Implemented on its branch the same day; merging that PR decides it.
 
@@ -129,7 +129,7 @@ major (it ships with D36's).
 
 ## D38: waits kept with the jobs
 
-**Proposed 2026-12-25**, from the tutorial's issue 32 (reproduced on
+**Decided** (#197 merged; proposed 2026-12-25), from the tutorial's issue 32 (reproduced on
 Python 10.0.0 with `sqlite_path`). Implemented on its branch the same day;
 merging that PR decides it.
 
@@ -183,7 +183,7 @@ with the majors D36 already needs; Go in a minor.
 
 ## D37: what a signal must hold
 
-**Proposed 2026-12-25**, from the tutorial's issue 33 (in
+**Decided** (#196 merged; proposed 2026-12-25), from the tutorial's issue 33 (in
 `octopus_live_wire_tutorials/python/OPEN_ISSUES.md`, reproduced on Python
 10.0.0). Implemented on its branch the same day with case 066; merging that
 PR decides it.
@@ -227,7 +227,7 @@ release can carry it in a minor, but it ships with D36's majors.
 
 ## D36: a step's catch-all
 
-**Proposed 2026-12-24**, from the tutorial's issue 37 (in
+**Decided** (#195 merged; proposed 2026-12-24), from the tutorial's issue 37 (in
 `octopus_live_wire_tutorials/python/OPEN_ISSUES.md`, found on Python
 10.0.0). Implemented on its branch the same day with case 065; merging that
 PR decides it.

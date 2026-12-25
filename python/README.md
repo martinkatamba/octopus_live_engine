@@ -16,9 +16,48 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 11.0.0
+
+11.0.0 runs on `octopus-core` 0.12.0, which pip installs with it. It
+carries decisions D36 to D39 and the tutorial's fixes for issues 9, 30, 32,
+33 and 37. What can break:
+
+- **A step's catch-all `exceptions` entry answers (D36).** An entry with
+  `exception: '*'` (or `exception`, `error`) on a step now answers that
+  step's errors no named entry matched, before any middleware's entries
+  and the global handler; it was never used. The order is: the step's
+  named entries, the step's catch-all, the middlewares' named entries,
+  their catch-all, the global handler. A catch-all is never matched as a
+  name, and doesn't stop retries (D35 counts named entries only).
+- **On the core, a timed-out `async def` activity is cancelled (D39)**: it
+  gets `CancelledError` at its next `await`, as on Python's own engine. It
+  ran to its end after the step had failed. A plain function still runs on.
+- **On the core with a persistent store, a paused job resumes after a
+  restart (D38).** With `sqlite_path`, `redis_url`, `duckdb_path` or a
+  `persistence:` store, a job's wait is kept in the store (a table
+  `octopus_waits`), so `POST signal/<job_id>` works after a restart, and a
+  timeout that passed while the engine was down fires a few seconds after
+  it starts. A store object you pass in code keeps the jobs but not their
+  waits.
+
+What's new:
+
+- **A person's wait can declare `fields` (D37)**, checked before the wait is
+  taken: `{"aproved": true}` answers `422 SignalDataInvalid` and the job
+  keeps waiting for a signal that fits. `signal()` raises `ValueError`.
+- **`octopus_core.activity_time_left()`** gives an activity, from inside the
+  call, the seconds its step's `timeout_seconds` leaves it (D39).
+- **Reading jobs** has its own section below: read the store through the
+  engine, never with `sqlite3` in the same process (the tutorial's 30).
+
+See [A step's catch-all](../core/conformance/decisions.md#d36-a-steps-catch-all),
+[What a signal must hold](../core/conformance/decisions.md#d37-what-a-signal-must-hold),
+[Waits kept with the jobs](../core/conformance/decisions.md#d38-waits-kept-with-the-jobs) and
+[A timed-out call is stopped where it can be](../core/conformance/decisions.md#d39-a-timed-out-call-is-stopped-where-it-can-be).
+
 ### Upgrading to 10.0.0
 
-Not released yet. 10.0.0 runs on `octopus-core` 0.11.0, which pip installs with it. It
+10.0.0 runs on `octopus-core` 0.11.0, which pip installs with it. It
 carries decisions D33, D34 and D35 and the tutorial's fixes, on both
 engines unless a line says otherwise. What can break:
 
