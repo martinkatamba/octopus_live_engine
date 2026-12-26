@@ -90,23 +90,15 @@ pub(crate) fn run_with_retry(
     (res, last_err, attempt)
 }
 
+#[derive(Default)]
 pub struct InMemoryAsyncActivityDispatcher {
     hook: RwLock<Option<AsyncCompletion>>,
+    in_flight: Arc<crate::workers::InFlight>,
 }
 
 impl InMemoryAsyncActivityDispatcher {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            hook: RwLock::new(None),
-        })
-    }
-}
-
-impl Default for InMemoryAsyncActivityDispatcher {
-    fn default() -> Self {
-        Self {
-            hook: RwLock::new(None),
-        }
+        Arc::new(Self::default())
     }
 }
 
@@ -152,8 +144,10 @@ impl IAsyncActivityDispatcher for InMemoryAsyncActivityDispatcher {
         let step_id = step.id.clone();
         let jid = job_id.to_string();
         let hook = self.hook.read().unwrap().clone();
+        let busy = self.in_flight.busy();
 
         crate::workers::spawn(move || {
+            let _busy = busy;
             let (res, err, _) = run_with_retry(&executor, &act_name, &payload, &rp, timeout);
             if let Some(h) = hook {
                 h(&jid, &step_id, &act_name, res, err.as_deref());
@@ -167,5 +161,9 @@ impl IAsyncActivityDispatcher for InMemoryAsyncActivityDispatcher {
 
     fn set_completion_hook(&self, hook: AsyncCompletion) {
         *self.hook.write().unwrap() = Some(hook);
+    }
+
+    fn wait_idle(&self, deadline: std::time::Instant) -> bool {
+        self.in_flight.wait_idle(deadline)
     }
 }

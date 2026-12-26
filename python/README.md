@@ -665,6 +665,11 @@ Once the app has shut down (the end of a `with TestClient(app)` block, or
 the server stopping), the core lets go of the file (D41), and `sqlite3` can
 open it in the same process. Without an app, call `engine.close()` when
 you're done. Either way the engine opens the file again if it's used.
+Closing waits, up to 10 seconds, for what a request left running in the
+background (an `async: true` step, a `post-request` activity, a 202's job),
+so the job's last writes don't open the file again (D42).
+`engine.close(wait=...)` returns `False` if that work was still running.
+It blocks: from async code, run it in an executor.
 
 ## Typed activities
 

@@ -5,8 +5,8 @@
 //! (activities may block). Threads idle for a minute exit.
 
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type Task = Box<dyn FnOnce() + Send + 'static>;
 
@@ -74,10 +74,80 @@ fn work(pool: &'static Pool) {
     }
 }
 
+/// Counts background work that hasn't finished, so its owner can wait for
+/// it (D42: a store closes once the jobs' last writes are in).
+#[derive(Default)]
+pub struct InFlight {
+    n: Mutex<usize>,
+    done: Condvar,
+}
+
+/// One piece of work counted by an [`InFlight`] until it's dropped.
+pub struct Busy(Arc<InFlight>);
+
+impl InFlight {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Counts a piece of work until the guard is dropped: move it into the
+    /// task, so a panic still lets it go.
+    pub fn busy(self: &Arc<Self>) -> Busy {
+        *self.n.lock().unwrap() += 1;
+        Busy(Arc::clone(self))
+    }
+
+    /// Waits until nothing is counted, or `deadline` passes. True if nothing
+    /// is.
+    pub fn wait_idle(&self, deadline: Instant) -> bool {
+        let mut n = self.n.lock().unwrap();
+        while *n > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            n = self.done.wait_timeout(n, left).unwrap().0;
+        }
+        true
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut n = self.0.n.lock().unwrap();
+        *n = n.saturating_sub(1);
+        if *n == 0 {
+            self.0.done.notify_all();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn in_flight_waits_for_its_work_and_no_longer_than_asked() {
+        let f = InFlight::new();
+        assert!(f.wait_idle(Instant::now()));
+        let b = f.busy();
+        let t = Instant::now();
+        assert!(!f.wait_idle(Instant::now() + Duration::from_millis(50)));
+        assert!(t.elapsed() >= Duration::from_millis(50));
+        spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(b);
+        });
+        assert!(f.wait_idle(Instant::now() + Duration::from_secs(5)));
+        // A panicking task lets its count go too.
+        let b = f.busy();
+        spawn(move || {
+            let _b = b;
+            panic!("the task failed");
+        });
+        assert!(f.wait_idle(Instant::now() + Duration::from_secs(5)));
+    }
 
     #[test]
     fn runs_tasks_and_reuses_threads() {

@@ -268,6 +268,10 @@ pub struct PipelineManager {
     /// repeat check until the run ends or pauses, so two requests with one
     /// ID can't both run.
     claims: Mutex<HashSet<String>>,
+    /// Runs on background threads that may still write to the store: a 202's
+    /// job, a webhook's resume, and async work when there's no dispatcher
+    /// (D42).
+    in_flight: Arc<crate::workers::InFlight>,
 }
 
 impl PipelineManager {
@@ -302,6 +306,7 @@ impl PipelineManager {
             outcomes_mu: RwLock::new((HashMap::new(), Vec::new())),
             self_weak: RwLock::new(std::sync::Weak::new()),
             claims: Mutex::new(HashSet::new()),
+            in_flight: crate::workers::InFlight::new(),
         });
         *p.self_weak.write().unwrap() = Arc::downgrade(&p);
         if let Some(d) = dispatcher {
@@ -328,6 +333,20 @@ impl PipelineManager {
             }));
         }
         *self.async_dispatcher.write().unwrap() = dispatcher;
+    }
+
+    /// Waits until the work this pipeline started in the background has
+    /// finished (a 202's job, a webhook's resume, async steps, compensations
+    /// and post-request activities, with the writes each makes), or
+    /// `deadline` passes; true if it has (D42). A paused job's timer isn't
+    /// work in flight: it fires when it's due.
+    pub fn wait_idle(&self, deadline: Instant) -> bool {
+        let dispatcher = self.async_dispatcher.read().unwrap().clone();
+        // A 202's job may hand async steps to the dispatcher as it ends, so
+        // the pipeline's own work first, then the dispatcher's.
+        self.in_flight.wait_idle(deadline)
+            && dispatcher.is_none_or(|d| d.wait_idle(deadline))
+            && self.in_flight.wait_idle(deadline)
     }
 
     pub fn set_options(&self, opts: EngineOptions) {
@@ -938,7 +957,9 @@ impl PipelineManager {
             let executor = Arc::clone(&self.activity_executor);
             let pm = self.clone_handle();
             let jid = job_id.to_string();
+            let busy = self.in_flight.busy();
             crate::workers::spawn(move || {
+                let _busy = busy;
                 for action in actions.iter().rev() {
                     if action.compensation.is_empty() {
                         continue;
@@ -1009,7 +1030,9 @@ impl PipelineManager {
             let step_copy = step.clone();
             let bp_copy = bp.clone();
             let act_name = step.activity.clone();
+            let busy = self.in_flight.busy();
             crate::workers::spawn(move || {
+                let _busy = busy;
                 let (out, err, _) = pm.run_activity(&step_copy, &bp_copy, &act_name, &data_copy);
                 pm.on_async_done(&job_id, &step_copy.id, &act_name, out, err.as_deref());
             });
@@ -2458,7 +2481,9 @@ impl IWorkflowEngine for PipelineManager {
         let (route, method) = (route.to_string(), method.to_string());
         // The run records the same origin and the 202 this request answers
         // (D29), so its saves keep them.
+        let busy = self.in_flight.busy();
         crate::workers::spawn(move || {
+            let _busy = busy;
             let _ = pm_clone.run_job(&wf, None, &route, &method, data, Some(202), true);
         });
 
@@ -2556,7 +2581,9 @@ impl IWorkflowEngine for PipelineManager {
             let by = vmap! { "source" => "webhook", "name" => d.wait.name.clone() };
             let pm = self.clone_handle();
             let (event, data) = (d.event, d.data);
+            let busy = self.in_flight.busy();
             crate::workers::spawn(move || {
+                let _busy = busy;
                 let _ = pm.resume_taken(susp, &event, data, by, false);
             });
             return Ok(WebhookOutcome::Accepted { job_id });
