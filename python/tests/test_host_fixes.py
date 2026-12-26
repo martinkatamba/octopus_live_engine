@@ -108,3 +108,32 @@ def test_the_auth_checks_refusals_are_listed(engine, tmp_path):
             assert job.error_type == error
         listed = {j.job_id for j in client.portal.call(e.list_execution_states)}
         assert {none.headers["X-Job-ID"], both.headers["X-Job-ID"]} <= listed
+
+
+def test_refusals_in_the_same_millisecond_are_two_jobs(tmp_path, monkeypatch):
+    """Python's engine named a refused request's job by the millisecond, so
+    two refusals in the same one (Windows' clock moves in ~15 ms steps)
+    shared a job, and the second wasn't recorded."""
+    import time as real_time
+
+    from octopus_live.domain.services import middleware
+
+    class Frozen:
+        def __getattr__(self, name):
+            return getattr(real_time, name)
+
+        def time(self):
+            return 1_800_000_000.0
+
+    monkeypatch.setattr(middleware, "time", Frozen())
+    e, _ = _engine("python", tmp_path, _blueprint(
+        "  - name: ApiKeyAuthMiddleware\n    api_keys: {partner: k-123}\n"))
+    with TestClient(e.create_api_app()) as client:
+        first = client.get("/api/v1/hosts/hello")
+        second = client.get("/api/v1/hosts/hello", headers={"X-API-Key": "wrong"})
+        assert first.status_code == second.status_code == 401, (first.text, second.text)
+        ids = [r.headers["X-Job-ID"] for r in (first, second)]
+        assert ids[0] != ids[1]
+        assert all(i.startswith("job-mw-") for i in ids)  # the visualizer reads the prefix
+        for job_id in ids:
+            assert client.portal.call(e.get_execution_state, job_id) is not None

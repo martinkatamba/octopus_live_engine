@@ -351,7 +351,10 @@ class LiveMiddleware(BaseHTTPMiddleware):
 
         # Track execution failure state in state store
         # A client's job ID comes from X-Job-ID only, never a tracing header (D32).
-        job_id = getattr(request.state, "job_id", None) or request.headers.get("X-Job-ID") or f"job-mw-{int(time.time()*1000)}"
+        # The time alone isn't unique: two refusals in the same millisecond
+        # (Windows' clock moves in ~15 ms steps) shared a job, and the second
+        # wasn't recorded. The prefix marks a refusal for the visualizer.
+        job_id = getattr(request.state, "job_id", None) or request.headers.get("X-Job-ID") or f"job-mw-{int(time.time()*1000)}-{uuid.uuid4().hex[:12]}"
         if headers is None:
             headers = {}
         headers["X-Job-ID"] = job_id
