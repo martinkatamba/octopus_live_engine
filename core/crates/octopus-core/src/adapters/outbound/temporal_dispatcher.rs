@@ -256,6 +256,8 @@ pub struct TemporalAsyncActivityDispatcher {
     hook: Hook,
     tasks_history: Arc<Mutex<Vec<ValueMap>>>,
     worker: Mutex<Option<WorkerHandle>>,
+    /// Dispatches still starting their workflow or running in-process (D42).
+    in_flight: Arc<crate::workers::InFlight>,
 }
 
 async fn connect(host: &str, namespace: &str) -> Result<Client, String> {
@@ -304,6 +306,7 @@ impl TemporalAsyncActivityDispatcher {
             hook: Arc::new(RwLock::new(None)),
             tasks_history: Arc::new(Mutex::new(Vec::new())),
             worker: Mutex::new(None),
+            in_flight: crate::workers::InFlight::new(),
         })
     }
 
@@ -508,6 +511,9 @@ impl IAsyncActivityDispatcher for TemporalAsyncActivityDispatcher {
         );
         let (history, hook) = (Arc::clone(&self.tasks_history), Arc::clone(&self.hook));
         let jid = job_id.to_string();
+        // Counted until the workflow has started, or the in-process run and
+        // its hook are done (D42).
+        let busy = self.in_flight.busy();
 
         // Start the workflow off the caller's thread; the request doesn't wait on Temporal.
         self.rt.spawn(async move {
@@ -563,6 +569,7 @@ impl IAsyncActivityDispatcher for TemporalAsyncActivityDispatcher {
                 set_status(&history, &workflow_id, "FAILED");
                 if let Some(h) = hook {
                     std::thread::spawn(move || {
+                        let _busy = busy;
                         h(&jid, &step_id, &activity_name, ValueMap::new(), Some(&err));
                     });
                 }
@@ -574,6 +581,7 @@ impl IAsyncActivityDispatcher for TemporalAsyncActivityDispatcher {
             );
             set_status(&history, &workflow_id, "FALLBACK_IN_MEMORY");
             std::thread::spawn(move || {
+                let _busy = busy;
                 let (res, run_err, _) =
                     run_with_retry(&executor, &activity_name, &payload, &rp, timeout);
                 if let Some(h) = hook {
@@ -593,6 +601,10 @@ impl IAsyncActivityDispatcher for TemporalAsyncActivityDispatcher {
 
     fn get_dispatched_tasks_history(&self) -> Vec<ValueMap> {
         self.tasks_history.lock().unwrap().clone()
+    }
+
+    fn wait_idle(&self, deadline: Instant) -> bool {
+        self.in_flight.wait_idle(deadline)
     }
 }
 

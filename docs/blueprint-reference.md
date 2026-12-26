@@ -1549,6 +1549,14 @@ it (decision D41): Python's app shutdown and `engine.close()`, or
 file can be opened in the process again. The engine opens it again if it's
 used.
 
+From `octopus-core` 0.15.0 closing first waits, up to 10 seconds, for the
+work a request left running in the background: a 202's job, an `async: true`
+step, an async compensation, a `post-request` activity (decision D42).
+Their writes land before the file is let go of, so they don't open it again.
+A paused job's timer isn't waited for: when it fires, it opens the file.
+`engine.close(wait=...)` and `Engine::close_state_store_within` take the
+wait and say whether the work had finished.
+
 ## Refused keys
 
 The core refuses these when the blueprint loads, so they can't be silently

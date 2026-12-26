@@ -28,6 +28,10 @@ use crate::domain::services::{
 };
 use crate::json::{Value, ValueMap};
 
+/// How long [`Engine::close_state_store`] waits for the work still running
+/// in the background before it closes the store (D42).
+pub const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// One entry of the blueprints' middleware chain.
 #[derive(Clone)]
 pub struct ChainLink {
@@ -129,8 +133,30 @@ impl Engine {
     /// down. A SQLite store closes its connection and leaves
     /// [`open_sqlite_files`](crate::adapters::outbound::sql_backend::open_sqlite_files);
     /// the engine still works, and opens the file again if it's used.
+    ///
+    /// It first waits up to [`CLOSE_WAIT`] for the work still running in the
+    /// background to finish, so the jobs' last writes don't open the file
+    /// again (D42); [`close_state_store_within`](Self::close_state_store_within)
+    /// takes the wait and says whether it finished.
     pub fn close_state_store(&self) {
+        self.close_state_store_within(CLOSE_WAIT);
+    }
+
+    /// [`close_state_store`](Self::close_state_store), waiting up to `wait`
+    /// for the work in the background: a 202's job, a webhook's resume, async
+    /// steps, compensations and post-request activities run in this process,
+    /// with the writes each makes (D42). The store closes either way. True if
+    /// that work had finished; if not, its writes open the file again. A
+    /// paused job's timer isn't waited for, and opens the file when it fires.
+    pub fn close_state_store_within(&self, wait: std::time::Duration) -> bool {
+        let now = std::time::Instant::now();
+        // A wait too long to add means waiting as long as it takes.
+        let deadline = now
+            .checked_add(wait)
+            .unwrap_or_else(|| now + std::time::Duration::from_secs(100 * 365 * 86_400));
+        let idle = self.pipeline_manager.wait_idle(deadline);
         self.state_store.close();
+        idle
     }
 
     fn install_state_store(&mut self, store: Arc<dyn IStateStore>) {
@@ -3140,6 +3166,80 @@ steps:
         assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
         assert!(listed());
         engine.pipeline_manager.cancel_timers_for_tests();
+    }
+
+    /// D42, the rest of the tutorial's 38: closing waits for the work still
+    /// running in the background (an async step, a 202's job), so its writes
+    /// land first and don't open the file again; it waits no longer than
+    /// asked.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn closing_waits_for_the_jobs_last_writes() {
+        use crate::adapters::outbound::sql_backend::open_sqlite_files;
+        const RECEIPT: &str = r#"
+workflow_name: orders
+version: "1.0.0"
+steps:
+  - id: place
+    activity: Before
+  - id: receipt
+    activity: Slow
+    async: true
+"#;
+        let path = temp_db("drain");
+        let (engine, _) = engine_on_file(&path, RECEIPT);
+        engine.register_activity_func(
+            "Slow",
+            Arc::new(|_: &ValueMap| {
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(vmap! { "sent" => true })
+            }),
+        );
+        let resolved = std::fs::canonicalize(&path).unwrap();
+        let listed = || {
+            open_sqlite_files()
+                .iter()
+                .any(|f| std::fs::canonicalize(f).ok().as_ref() == Some(&resolved))
+        };
+        let receipt = |engine: &Engine, job_id: &str| {
+            let st = engine.get_execution_state(job_id).unwrap();
+            st.traces
+                .iter()
+                .find(|t| t.step_id == "receipt")
+                .map(|t| t.status.clone())
+                .unwrap_or_default()
+        };
+
+        // An async step still running: closing waits for it and its write.
+        let placed = engine.call_execute("orders", RouteRequest::default());
+        assert_eq!(placed.status, 200, "{}", placed.body.to_json_string());
+        let job_id = placed.headers["X-Job-ID"].clone();
+        assert!(engine.close_state_store_within(Duration::from_secs(5)));
+        assert!(!listed());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!listed(), "a late write opened the file again");
+        assert_eq!(receipt(&engine, &job_id), "ASYNC_COMPLETED");
+
+        // A wait too short to see it through: the store closes anyway, says
+        // so, and the late write opens the file again.
+        let job_id = engine
+            .call_execute("orders", RouteRequest::default())
+            .headers["X-Job-ID"]
+            .clone();
+        assert!(!engine.close_state_store_within(Duration::from_millis(10)));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(listed());
+        assert_eq!(receipt(&engine, &job_id), "ASYNC_COMPLETED");
+
+        // A 202's job runs on a background thread: closing waits for it too.
+        let started = engine.initiate_async("orders", ValueMap::new()).unwrap();
+        engine.close_state_store();
+        assert!(!listed());
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!listed(), "a late write opened the file again");
+        let st = engine.get_execution_state(&started.job_id).unwrap();
+        assert_eq!(st.status, ExecutionStatus::Completed);
+        assert_eq!(receipt(&engine, &started.job_id), "ASYNC_COMPLETED");
     }
 
     /// D38: a wait whose timeout passed while no engine ran times out soon
