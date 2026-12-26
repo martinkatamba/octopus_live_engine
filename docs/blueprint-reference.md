@@ -19,6 +19,7 @@ older blueprints; write the main name.
 - [Directory](#directory)
 - [Top level](#top-level)
 - [Routes (`api:`)](#routes-api)
+  - [Files](#files)
   - [Job IDs and repeats](#job-ids-and-repeats)
 - [Steps](#steps)
   - [What a step does, in order](#what-a-step-does-in-order)
@@ -241,10 +242,84 @@ api:
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
 | `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body). Python also checks the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `files` | list | — | The files the route takes, as `multipart/form-data`. Python only, from `octopus-live-wire` 13.0.0 (D43); see [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
+
+### Files
+
+A `POST`, `PUT` or `PATCH` route with `files` takes `multipart/form-data`
+instead of JSON (decision D43). Its text fields join the job's data as a
+JSON body's fields would, and an `input_model` checks them (422 when they
+don't fit). Each file is kept aside, and the data gets a descriptor for it,
+never its bytes:
+
+```yaml
+api:
+  - route: /api/v1/avatars
+    method: POST
+    files:
+      - name: avatar          # the form field it arrives in
+        max_size: 5MB
+        types: [image/png, image/jpeg]
+      - name: extras
+        types: ["image/*"]
+        required: false
+        multiple: true
+        max_count: 4
+      - receipt               # just a name: any type, up to 10 MB
+    steps:
+      - id: step_save
+        activity: SaveAvatar
+```
+
+```json
+{"avatar": {"id": "9f0c…", "filename": "cat.png", "content_type": "image/png",
+            "size": 48213, "sha256": "e3b0…"}}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | — | The form field the file arrives in, and its key in the data. Not `job_id`, `client_ip`, `client_host` or a name starting with `_`, which the engine sets. |
+| `max_size` | bytes, or a size | `10MB` | The largest file taken: a number of bytes, or a number with `KB`, `MB` or `GB` (1024s). |
+| `types` | list | any | The media types taken: `image/png`, or `image/*`. The type is the one the client sends; the bytes aren't checked. |
+| `required` | bool | true | Whether a request without the file is refused. A file left out is `null` in the data (`[]` with `multiple`). |
+| `multiple` | bool | false | Whether several files can arrive under the name. The data gets a list of descriptors. |
+| `max_count` | number | 10 | With `multiple`, how many. |
+| `keep` | seconds, or a time | `1h` | How long the bytes are kept: a number of seconds, or a number with `s`, `m` or `h`. |
+
+A step reads the bytes with `file_bytes(data["avatar"])`, or opens
+`file_path(...)` (in Python, from `octopus_live`). The job store, the
+traces, the visualizer and `?raw=true` hold the descriptor only. The bytes
+are kept in a private temporary directory, in the process that took the
+request, until the file's `keep` runs out, the step calls
+`discard_file(...)`, or the engine closes (an app's shutdown, after its
+background work, D42). A step that asks later, or in another process (a
+restarted engine, another worker), gets `UploadGone`, a 410 that isn't
+retried. So a job that waits for a signal longer than `keep` can't read its
+file: copy what you need into your own storage in the first step.
+
+A request the route can't take is answered before a job starts, with no
+`X-Job-ID`, and its files aren't kept:
+
+| Answer | `error` | When |
+|---|---|---|
+| 415 | `UnsupportedMediaTypeException` | The body isn't `multipart/form-data`, or a file's type isn't in `types`. |
+| 413 | `PayloadTooLargeException` | A file is over its `max_size`, or the body is over what the route's files allow together, plus 1 MB for the text fields. A body that says so in `Content-Length` isn't read. |
+| 400 | `MissingFileException` | A required file is missing. |
+| 400 | `BadRequestException` | A file the route doesn't name, text in a file's field, more files than allowed, or a body that doesn't parse. |
+
+The API docs at `/docs` show the route's form, with a file picker for each
+file. `PayloadValidationMiddleware`'s `require_json_body` refuses a
+multipart body: leave the route out of it with `excludes`.
+
+The core ignores `files`, and so do Go, Java, .NET and Rust for now: their
+route takes JSON, and a multipart body leaves the data without the files.
+A mistake in `files` (an unknown key, a `max_size` that isn't a size, a
+name given twice, `max_count` without `multiple`, files on a `GET` or
+`DELETE` route) fails the blueprint's load in Python.
 
 ### Job IDs and repeats
 

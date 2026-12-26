@@ -4,6 +4,7 @@ import yaml
 from ...domain.models.models import (
     ApiEndpointConfig,
     ErrorHandlingConfig,
+    FileSpec,
     GlobalExceptionHandlerConfig,
     MaskingConfig,
     MiddlewareConfig,
@@ -15,6 +16,7 @@ from ...domain.models.models import (
 )
 from ...domain.ports.outbound import IBlueprintRepository
 from ...domain.services.condition_evaluator import validate_blueprint_conditions
+from ...uploads import parse_duration, parse_size
 
 
 class YamlBlueprintRepository(IBlueprintRepository):
@@ -338,17 +340,77 @@ class YamlBlueprintRepository(IBlueprintRepository):
         if isinstance(tags, str):
             tags = [tags]
 
+        route = raw_ep.get("route") or raw_ep.get("path", "")
+        method = str(raw_ep.get("method", "POST")).upper()
         return ApiEndpointConfig(
-            route=raw_ep.get("route") or raw_ep.get("path", ""),
-            method=str(raw_ep.get("method", "POST")).upper(),
+            route=route,
+            method=method,
             input_model=raw_ep.get("input_model") or raw_ep.get("request_model"),
             output_model=raw_ep.get("output_model") or raw_ep.get("response_model"),
             status_code=int(raw_ep.get("status_code", 200)),
             summary=raw_ep.get("summary"),
             description=raw_ep.get("description"),
             tags=list(tags),
-            steps=ep_steps
+            steps=ep_steps,
+            files=self._parse_files(raw_ep.get("files"), f"route {method} {route}", method),
         )
+
+    _FILE_KEYS = ("name", "max_size", "types", "required", "multiple", "max_count", "keep")
+    _DATA_KEYS = ("job_id", "client_ip", "client_host")
+
+    def _parse_files(self, raw: Any, where: str, method: str) -> List[FileSpec]:
+        """A route's `files:` (D43). A mistake is refused, never ignored: an
+        ignored limit would take any file."""
+        if raw is None:
+            return []
+        if not isinstance(raw, list):
+            raise ValueError(f"{where}: files must be a list of the files the route takes")
+        if raw and method not in ("POST", "PUT", "PATCH"):
+            raise ValueError(f"{where}: only a POST, PUT or PATCH route takes files")
+        specs: List[FileSpec] = []
+        for item in raw:
+            if isinstance(item, str):
+                item = {"name": item}
+            if not isinstance(item, dict):
+                raise ValueError(f"{where}: each file is a name, or a map with `name`")
+            unknown = [k for k in item if k not in self._FILE_KEYS]
+            if unknown:
+                raise ValueError(f"{where}: unknown key {unknown[0]!r} on a file; "
+                                 f"a file takes {', '.join(self._FILE_KEYS)}")
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"{where}: each file needs a `name`, the form field it arrives in")
+            at = f"{where}, file {name!r}"
+            if name.startswith("_") or name in self._DATA_KEYS:
+                raise ValueError(f"{at}: the engine sets that name in the job's data; name the file another way")
+            if any(s.name == name for s in specs):
+                raise ValueError(f"{at}: a route takes each file name once; use `multiple: true` for several")
+            types = item.get("types", [])
+            if isinstance(types, str):
+                types = [types]
+            if not isinstance(types, list) or not all(
+                isinstance(t, str) and t.count("/") == 1 and all(t.split("/")) for t in types
+            ):
+                raise ValueError(f"{at}: types must be media types such as image/png or image/*")
+            for key in ("required", "multiple"):
+                if key in item and not isinstance(item[key], bool):
+                    raise ValueError(f"{at}: {key} must be true or false")
+            multiple = item.get("multiple", False)
+            if "max_count" in item and not multiple:
+                raise ValueError(f"{at}: max_count needs `multiple: true`")
+            max_count = item.get("max_count", 10)
+            if isinstance(max_count, bool) or not isinstance(max_count, int) or max_count < 1:
+                raise ValueError(f"{at}: max_count must be a whole number, 1 or more")
+            specs.append(FileSpec(
+                name=name,
+                max_size=parse_size(item.get("max_size", 10 * 1024 * 1024), at),
+                types=[t.strip().lower() for t in types],
+                required=item.get("required", True),
+                multiple=multiple,
+                max_count=max_count,
+                keep=parse_duration(item.get("keep", 3600), at),
+            ))
+        return specs
 
     def _parse_step(self, raw_step: dict) -> WorkflowStep:
         cond = None

@@ -40,6 +40,7 @@ from .domain.services.pipeline_manager import PipelineManager
 from .domain.services.replication_manager import DurableReplicationManager
 from .engine import OctopusLiveEngine
 from .typed_activities import ActivityInputError, typed_activity
+from .uploads import UploadedFile, UploadGone, discard_file, file_bytes, file_path
 
 LiveEngine = OctopusLiveEngine
 
@@ -87,4 +88,9 @@ __all__ = [
     "IStateStore",
     "ActivityInputError",
     "typed_activity",
+    "UploadedFile",
+    "UploadGone",
+    "file_bytes",
+    "file_path",
+    "discard_file",
 ]

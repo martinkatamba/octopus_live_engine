@@ -93,6 +93,18 @@ class TelemetryConfig:
 
 
 @dataclass
+class FileSpec:
+    """A file a route takes (`files:`, decision D43)."""
+    name: str
+    max_size: int = 10 * 1024 * 1024
+    types: List[str] = dc_field(default_factory=list)
+    required: bool = True
+    multiple: bool = False
+    max_count: int = 10
+    keep: float = 3600.0
+
+
+@dataclass
 class ApiEndpointConfig:
     route: str
     method: str = "POST"
@@ -103,6 +115,7 @@ class ApiEndpointConfig:
     description: Optional[str] = None
     tags: List[str] = dc_field(default_factory=list)
     steps: List[WorkflowStep] = dc_field(default_factory=list)
+    files: List[FileSpec] = dc_field(default_factory=list)
 
 
 @dataclass

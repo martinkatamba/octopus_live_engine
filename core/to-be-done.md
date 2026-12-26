@@ -3064,7 +3064,7 @@ through the Python SDK.
       last writes (proposed 2026-12-26, from the rest of the tutorial's 38,
       found on 12.1.0). In the core, the binding and Python; it ships in
       the D42 release.
-- [ ] Publish the D42 release (prepared 2026-12-26). A minor: on the core,
+- [x] Publish the D42 release (prepared and published 2026-12-26). A minor: on the core,
       closing the store (an app's shutdown, `engine.close()`) first waits up
       to 10 s for the work requests left in the background, so their writes
       don't open the file again (D42). It also makes a refused request's
@@ -3082,13 +3082,19 @@ through the Python SDK.
       - Rust SDK `octopus_live_engine` 9.3.0: on core 0.15.0 (its pin
         `^0.14.0` doesn't take 0.15.0), nothing else changes.
       - .NET, Java and Go don't change.
-      `python/uv.lock` is relocked once `octopus-core` 0.15.0 is on PyPI.
+      `python/uv.lock` was relocked on 0.15.0 with D43's branch.
 
       By hand, on `main` after the merge:
       1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.15.0, then `octopus-live-wire` 12.2.0).
+- [ ] Decide D43, a route can take files (proposed 2026-12-26). In Python
+      (both engines), with `python-multipart` as a new dependency; a major
+      when it ships (13.0.0), as a route with `files` refuses a JSON body.
+- [ ] Files on the other SDKs (D43): Go, Java, .NET and Rust ignore
+      `files`. Each needs its own multipart parsing and a place for the
+      bytes; the core could check `files` at load for all of them.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
