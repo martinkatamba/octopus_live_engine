@@ -16,6 +16,31 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 12.2.0
+
+12.2.0 runs on `octopus-core` 0.15.0, which pip installs with it. It
+carries decision D42, the rest of the tutorial's fix for issue 38. Nothing
+breaks:
+
+- **Closing waits for the jobs' last writes (D42).** On the core, an app's
+  shutdown (and `engine.close()`) first waits, up to 10 seconds, for what
+  requests left running in the background: an `async: true` step, a
+  `post-request` activity, a 202's job. Before, an app shut down right
+  after a request let go of the store, and that work's write opened it
+  again for the rest of the process. Shutdown can take longer, by at most
+  the wait.
+- **A refused request's job ID is unique.** On Python's own engine, two
+  refusals in the same millisecond shared a job, and the second wasn't
+  recorded. The ID still starts with `job-mw-`.
+
+What's new:
+
+- **`engine.close(wait=10.0)`** takes the wait and returns `False` if work
+  was still running (the store closes either way). It blocks: from async
+  code, run it in an executor.
+
+See [Closing waits for the jobs' last writes](../core/conformance/decisions.md#d42-closing-waits-for-the-jobs-last-writes).
+
 ### Upgrading to 12.1.0
 
 12.1.0 runs on `octopus-core` 0.14.0, which pip installs with it. It

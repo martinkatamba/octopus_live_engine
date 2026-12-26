@@ -98,14 +98,15 @@ D38 is decided (#197) and in the core and Go, with engine tests (a conformance c
 D39 is decided (#198) and in the core and Python, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check); it ships in core 0.12.0 and Python 11.0.0.
 D40 is decided (#200) and in the core and the Python binding, with Python tests (a guard in the host's process isn't an HTTP answer); it ships in core 0.13.0 and Python 12.0.0.
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
+D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 
 ## D42: closing waits for the jobs' last writes
 
-**Proposed** 2026-12-26, from the rest of the tutorial's issue 38 (found
+**Decided** (#204 merged; proposed 2026-12-26), from the rest of the tutorial's issue 38 (found
 checking 12.1.0: with Lesson 15's app shut down within about 0.3 s of
 placing an order, `jobs.db` was let go of and then opened again, and
 `sqlite3.connect` was refused for the rest of the process). Implemented on
-its branch the same day; merging that PR decides it.
+its branch the same day; merging that PR decided it.
 
 **Why.** A request's answer doesn't wait for everything it starts: an
 `async: true` step (the order's receipt), an async compensation, a
