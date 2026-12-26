@@ -16,6 +16,27 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 12.1.0
+
+12.1.0 runs on `octopus-core` 0.14.0, which pip installs with it. It
+carries decision D41, the tutorial's fix for issue 38. Nothing breaks:
+
+- **An app's shutdown lets go of the job store (D41).** On the core, an
+  app from `create_api_app` closes the engine's SQLite store at the end of
+  its shutdown, after your own shutdown handlers. Before, the store stayed
+  open for the life of the process however the app was deleted (FastAPI
+  keeps the endpoints it has inspected), so `sqlite3.connect` on it was
+  still refused (D40). The engine still works: the next use opens the
+  file again, so an app started twice keeps its jobs.
+
+What's new:
+
+- **`engine.close()`** lets go of the store's files without an app. On
+  Python's own engine it does nothing (close a store object you passed in
+  yourself).
+
+See [An app's shutdown lets go of the job store](../core/conformance/decisions.md#d41-an-apps-shutdown-lets-go-of-the-job-store).
+
 ### Upgrading to 12.0.0
 
 12.0.0 runs on `octopus-core` 0.13.0, which pip installs with it. It
