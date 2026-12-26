@@ -16,6 +16,36 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 13.0.0
+
+13.0.0 runs on `octopus-core` 0.15.0, as 12.2.0 does. It carries decision
+D43: a route can take files. It's a major because a blueprint that loaded
+before can now answer differently, or not load:
+
+- **A route with `files:` takes `multipart/form-data` (D43).** Before, the
+  key was ignored and the route took JSON. Now a JSON body is refused with
+  415 before a job starts. A route without `files` doesn't change.
+- **A mistake in `files` fails the load.** An unknown key, a `max_size` or
+  `keep` that isn't a size or a time, a name given twice or one the engine
+  sets (`job_id`, `_...`), `max_count` without `multiple`, or files on a
+  `GET` or `DELETE` route. Before, any of these loaded.
+
+What's new:
+
+- **Uploaded files.** Each file is kept aside, and the job's data gets a
+  descriptor for it (`id`, `filename`, `content_type`, `size`, `sha256`),
+  never its bytes. A step reads them with `file_bytes(f)` or
+  `file_path(f)`, and `discard_file(f)` deletes them early. `UploadedFile`
+  types a descriptor in an activity's model. The bytes are kept in the
+  process for the file's `keep` (an hour), or until the engine closes;
+  after that, reading raises `UploadGone` (410). See
+  [Uploaded files](#uploaded-files).
+- **`/docs` shows the form,** with a file picker for each file that says
+  the types and size it takes.
+- **A new dependency, `python-multipart`,** which pip installs with it.
+
+See [A route can take files](../core/conformance/decisions.md#d43-a-route-can-take-files).
+
 ### Upgrading to 12.2.0
 
 12.2.0 runs on `octopus-core` 0.15.0, which pip installs with it. It

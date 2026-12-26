@@ -3089,9 +3089,24 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.15.0, then `octopus-live-wire` 12.2.0).
-- [ ] Decide D43, a route can take files (proposed 2026-12-26). In Python
-      (both engines), with `python-multipart` as a new dependency; a major
-      when it ships (13.0.0), as a route with `files` refuses a JSON body.
+- [x] Decide D43 (decided: #206 merged), a route can take files
+      (proposed 2026-12-26). In Python (both engines), with
+      `python-multipart` as a new dependency; it ships in the D43 release.
+- [ ] Publish the D43 release (prepared 2026-12-27). A major for Python
+      only: a route with `files:` takes `multipart/form-data` and refuses a
+      JSON body (415), and a mistake in `files` fails the load (D43).
+      - Python `octopus-live-wire` 13.0.0, still pinning
+        `octopus-core==0.15.0`; it adds `file_bytes`, `file_path`,
+        `discard_file`, `UploadedFile` and `UploadGone`, and requires
+        `python-multipart>=0.0.18`.
+      - The core, the binding, the FFI, Rust, .NET, Java and Go don't
+        change.
+
+      By hand, on `main` after the merge:
+      1. PyPI: run `python-wheels` on `main` with `publish`. The `pypi`
+         deployment finds `octopus-core` 0.15.0 already there and uploads
+         nothing (it warns), then `pypi-wire` uploads `octopus-live-wire`
+         13.0.0.
 - [ ] Files on the other SDKs (D43): Go, Java, .NET and Rust ignore
       `files`. Each needs its own multipart parsing and a place for the
       bytes; the core could check `files` at load for all of them.

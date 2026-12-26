@@ -99,13 +99,14 @@ D39 is decided (#198) and in the core and Python, with Python tests (what a call
 D40 is decided (#200) and in the core and the Python binding, with Python tests (a guard in the host's process isn't an HTTP answer); it ships in core 0.13.0 and Python 12.0.0.
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
-D43 is proposed and in Python, with Python tests (both engines; the core ignores `files`); it would ship in Python 13.0.0.
+D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
 
 ## D43: a route can take files
 
-**Proposed** (2026-12-26), on request: the tutorial's Lesson 16 lists file
-uploads among what Octopus doesn't do, as a route took a JSON body only.
-Python first; Go, Java, .NET and Rust later.
+**Decided** (#206 merged; proposed 2026-12-26), on request: the tutorial's
+Lesson 16 lists file uploads among what Octopus doesn't do, as a route took
+a JSON body only. Python first; Go, Java, .NET and Rust later. Implemented
+on its branch the same day; merging that PR decided it.
 
 **Why.** A route's body becomes the job's data, which the job store keeps,
 the traces and the visualizer show, and replays and resumes read back. A
