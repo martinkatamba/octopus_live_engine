@@ -96,13 +96,15 @@ D36 is decided (#195) and in every engine (case 065); it ships in core 0.12.0, P
 D37 is decided (#196) and in the core and Go (case 066); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`. Java and Python's own engine have no signal waits.
 D38 is decided (#197) and in the core and Go, with engine tests (a conformance case would need a runner that restarts); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`.
 D39 is decided (#198) and in the core and Python, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check); it ships in core 0.12.0 and Python 11.0.0.
+D40 is decided (#200) and in the core and the Python binding, with Python tests (a guard in the host's process isn't an HTTP answer); it ships in core 0.13.0 and Python 12.0.0.
+D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 
 ## D41: an app's shutdown lets go of the job store
 
-**Proposed** 2026-12-26, from the tutorial's issue 38 (found checking
+**Decided** (#202 merged; proposed 2026-12-26), from the tutorial's issue 38 (found checking
 12.0.0: after Lesson 15's app shut down and was deleted, `jobs.db` was still
 open, `sqlite_files()` listed it, and `sqlite3.connect` was refused).
-Implemented on its branch the same day; merging that PR decides it.
+Implemented on its branch the same day; merging that PR decided it.
 
 **Why.** FastAPI (0.141) caches the endpoint functions it has inspected, up
 to 4096 of them, for the life of the process. An app's routes are closures

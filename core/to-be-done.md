@@ -3014,7 +3014,7 @@ through the Python SDK.
 - [x] Decide D40 (decided: #200 merged), Python refuses the core's open
       SQLite files (proposed 2026-12-26, from the tutorial's 30). In the
       core and the binding; it ships in the D40 release.
-- [ ] Publish the D40 release (prepared 2026-12-26). Python's major: on
+- [x] Publish the D40 release (prepared and published 2026-12-26). Python's major: on
       the core, `sqlite3.connect` on the job store the core has open in the
       process is refused with `octopus_core.JobStoreInUse` (D40), where it
       could crash the process. With it, the last of the tutorial's issues
@@ -3035,10 +3035,31 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.13.0, then `octopus-live-wire` 12.0.0).
-- [ ] Decide D41, an app's shutdown lets go of the job store (proposed
-      2026-12-26, from the tutorial's 38). In the core, the binding and
-      Python; merging its PR decides it. Then a release: core 0.14.0,
-      Python 12.1.0.
+- [x] Decide D41 (decided: #202 merged), an app's shutdown lets go of
+      the job store (proposed 2026-12-26, from the tutorial's 38). In the
+      core, the binding and Python; it ships in the D41 release.
+- [ ] Publish the D41 release (prepared 2026-12-26). A minor: on the core,
+      an app from `create_api_app` closes the engine's SQLite store at the
+      end of its shutdown, and the engine opens it again if it's used
+      (D41). With it, the tutorial's 38 is fixed.
+      - `octopus-live-core` and `octopus-live-ffi` 0.14.0, and the Python
+        binding `octopus-core` 0.14.0. The C contract stays version 1:
+        nothing in the FFI changes. The core crate adds
+        `IStateStore::close` (default nothing), `SqlBackend::close` and
+        `Engine::close_state_store`; the binding adds
+        `Engine.close_store()`.
+      - Python `octopus-live-wire` 12.1.0, pinning `octopus-core==0.14.0`;
+        it adds `engine.close()`.
+      - Rust SDK `octopus_live_engine` 9.2.0: on core 0.14.0 (its pin
+        `^0.13.0` doesn't take 0.14.0), nothing else changes.
+      - .NET, Java and Go don't change.
+      `python/uv.lock` is relocked once `octopus-core` 0.14.0 is on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.14.0, then `octopus-live-wire` 12.1.0).
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
@@ -3076,6 +3097,11 @@ through the Python SDK.
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
+      - **Found on 12.0.0 (2026-12-26), prepared after it:**
+        - [x] 38 (Python on the core), as D41 decided: an app's shutdown
+              closes the core's SQLite store, which FastAPI's cache of
+              inspected endpoints had kept open for the life of the
+              process; `engine.close()` does it without an app.
       - **Open on 11.0.0 (2026-12-26), prepared after it:**
         - [x] 30 (Python on the core), as D40 decided: `sqlite3.connect`
               on the job store the core has open in the process is refused

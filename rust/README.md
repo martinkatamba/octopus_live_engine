@@ -48,6 +48,15 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 9.2.0
+
+9.2.0 runs on `octopus-live-core` 0.14.0. Nothing changes for Rust: 0.14.0
+adds `IStateStore::close` (D41), which lets a store go of its files and
+does nothing by default, so a store of your own still compiles, and
+`Engine::close_state_store` on the core's engine, for hosts whose engine
+outlives their app (Python's, under FastAPI). A Rust engine's SQLite file
+is closed when the engine is dropped, as before.
+
 ## Upgrading to 9.1.0
 
 9.1.0 runs on `octopus-live-core` 0.13.0. Nothing changes for Rust: 0.13.0
