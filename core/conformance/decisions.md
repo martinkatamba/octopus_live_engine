@@ -97,6 +97,38 @@ D37 is decided (#196) and in the core and Go (case 066); it ships in core 0.12.0
 D38 is decided (#197) and in the core and Go, with engine tests (a conformance case would need a runner that restarts); it ships in core 0.12.0, Python 11.0.0, .NET 10.0.0, Rust 9.0.0 and `go/v1.10.0`.
 D39 is decided (#198) and in the core and Python, with Python tests (what a call does after its timeout isn't an HTTP answer a case can check); it ships in core 0.12.0 and Python 11.0.0.
 
+## D41: an app's shutdown lets go of the job store
+
+**Proposed** 2026-12-26, from the tutorial's issue 38 (found checking
+12.0.0: after Lesson 15's app shut down and was deleted, `jobs.db` was still
+open, `sqlite_files()` listed it, and `sqlite3.connect` was refused).
+Implemented on its branch the same day; merging that PR decides it.
+
+**Why.** FastAPI (0.141) caches the endpoint functions it has inspected, up
+to 4096 of them, for the life of the process. An app's routes are closures
+over its engine, so the engine, its core and the core's SQLite connection
+outlived the app however it was deleted. Nothing closed the store: the
+lifespan's shutdown stopped the worker only, and the engine had no
+`close()`.
+
+**Rule.** A store can let go of its files (`IStateStore::close`, default
+nothing; `Engine::close_state_store` in Rust). The core's SQLite store
+closes its connection, and the file leaves `open_sqlite_files()`. The
+engine still works: the next use opens the file again, so an app started
+twice (two `TestClient` blocks on one app) keeps its jobs. An in-memory
+SQLite database isn't closed, as that would lose it. Python's
+`engine.close()` calls it (`Engine.close_store()` in `octopus_core`), and an
+app from `create_api_app` calls `engine.close()` at the end of its
+shutdown, after the app's own shutdown handlers.
+
+**Not covered.** The core's other stores keep their connections (a
+server's pools, Redis), and DuckDB keeps its file. Python's own engine,
+whose store is Python's `sqlite3`, and a store object passed in code are
+the host's to close.
+
+**Versions.** An app's shutdown now closes the store, which it reopens if
+used: nothing a host did breaks, so a minor for Python and the core.
+
 ## D40: Python refuses the core's open SQLite files
 
 **Decided** (#200 merged; proposed 2026-12-26), from the tutorial's issue 30 (documented in

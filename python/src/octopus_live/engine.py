@@ -1100,6 +1100,10 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             finally:
                 await self.stop_embedded_worker()
                 await _run_event_handlers(app.router.on_shutdown)
+                # The app can outlive its shutdown (FastAPI caches its
+                # routes, which hold the engine), so let go of the store's
+                # files now (D41, the tutorial's 38).
+                self.close()
 
         app = FastAPI(
             title=title,
@@ -1279,6 +1283,17 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             self.replication_manager.temporal_replicator.set_activity_executor(self.activity_executor)
             self.replication_manager.temporal_replicator.register_activity_names(all_names)
             await self.replication_manager.temporal_replicator.connect()
+
+    def close(self) -> None:
+        """Lets go of the job store's files (D41). On the core, a SQLite store
+        closes its connection: `sqlite3` can open the file again and
+        `octopus_core.sqlite_files()` no longer lists it. The engine still
+        works, and opens the file again if it's used. An app from
+        `create_api_app` calls it when it shuts down. On Python's own engine,
+        and for a store object passed in code, it does nothing."""
+        close_store = getattr(self.core, "close_store", None)  # octopus-core 0.14.0
+        if close_store is not None:
+            close_store()
 
     async def stop_embedded_worker(self) -> None:
         """Stops the embedded Temporal SDK worker."""

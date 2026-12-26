@@ -125,6 +125,14 @@ impl Engine {
         self.set_state_store(store);
     }
 
+    /// Lets go of the job store's files (D41): call it when the host shuts
+    /// down. A SQLite store closes its connection and leaves
+    /// [`open_sqlite_files`](crate::adapters::outbound::sql_backend::open_sqlite_files);
+    /// the engine still works, and opens the file again if it's used.
+    pub fn close_state_store(&self) {
+        self.state_store.close();
+    }
+
     fn install_state_store(&mut self, store: Arc<dyn IStateStore>) {
         self.in_memory_store = None;
         self.state_store = store.clone();
@@ -3094,6 +3102,44 @@ steps:
         );
         assert_eq!(late.status, 404, "{}", late.body.to_json_string());
         assert_eq!(*first_calls.lock().unwrap(), vec!["Before"]);
+    }
+
+    /// D41, the tutorial's 38: closing the store lets go of its file, and the
+    /// engine opens it again when it's used.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_closed_store_lets_go_of_its_file_and_opens_it_again() {
+        use crate::adapters::outbound::sql_backend::open_sqlite_files;
+        let path = temp_db("close");
+        let (engine, calls) = engine_on_file(&path, PERSON);
+        let resolved = std::fs::canonicalize(&path).unwrap();
+        let listed = || {
+            open_sqlite_files()
+                .iter()
+                .any(|f| std::fs::canonicalize(f).ok().as_ref() == Some(&resolved))
+        };
+        let job_id = engine
+            .call_execute("expenses", RouteRequest::default())
+            .headers["X-Job-ID"]
+            .clone();
+        assert!(listed());
+
+        engine.close_state_store();
+        assert!(!listed(), "{:?}", open_sqlite_files());
+        engine.close_state_store(); // twice is fine
+
+        // Used again: the file is opened again, and the paused job resumes.
+        let done = engine.call_signal(
+            "expenses",
+            &job_id,
+            "manager_approval",
+            vmap! { "approved" => true },
+            &key_caller(),
+        );
+        assert_eq!(done.status, 200, "{}", done.body.to_json_string());
+        assert_eq!(*calls.lock().unwrap(), vec!["Before", "After"]);
+        assert!(listed());
+        engine.pipeline_manager.cancel_timers_for_tests();
     }
 
     /// D38: a wait whose timeout passed while no engine ran times out soon

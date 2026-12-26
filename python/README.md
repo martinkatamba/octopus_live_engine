@@ -640,6 +640,11 @@ On the core, `sqlite3.connect` on the store it has open is refused with
 `octopus_core.JobStoreInUse` (D40), by any name: a relative path, a link
 or a `file:` URI. Other files, and Python's own engine, are unaffected.
 
+Once the app has shut down (the end of a `with TestClient(app)` block, or
+the server stopping), the core lets go of the file (D41), and `sqlite3` can
+open it in the same process. Without an app, call `engine.close()` when
+you're done. Either way the engine opens the file again if it's used.
+
 ## Typed activities
 
 From 4.1.0 an activity can take and return Pydantic models instead of dicts.

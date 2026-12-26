@@ -891,6 +891,12 @@ impl IStateStore for RelationalStateStore {
     fn waits(&self) -> Option<&dyn IWaitStore> {
         self.backend.as_ref().map(|_| self as &dyn IWaitStore)
     }
+
+    fn close(&self) {
+        if let Some(backend) = &self.backend {
+            backend.close();
+        }
+    }
 }
 
 impl RelationalStateStore {
@@ -1017,12 +1023,21 @@ mod tests {
         assert_eq!(listed(), 1, "{:?}", sql_backend::open_sqlite_files());
         drop(a);
         assert_eq!(listed(), 1, "still open in b");
+        // Closed (D41), it's let go of, and opened again when used.
+        b.close();
+        assert_eq!(listed(), 0);
+        assert!(b.query("SELECT 1", &[]).is_ok());
+        assert_eq!(listed(), 1);
         drop(b);
         assert_eq!(listed(), 0);
         // An in-memory database has no file.
         let before = sql_backend::open_sqlite_files().len();
-        let _mem = sql_backend::connect("sqlite", ":memory:", 1).unwrap();
+        let mem = sql_backend::connect("sqlite", ":memory:", 1).unwrap();
         assert_eq!(sql_backend::open_sqlite_files().len(), before);
+        // Closing an in-memory database would lose it: it stays open.
+        mem.exec_batch("CREATE TABLE t (x INTEGER)").unwrap();
+        mem.close();
+        assert!(mem.query("SELECT COUNT(*) FROM t", &[]).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

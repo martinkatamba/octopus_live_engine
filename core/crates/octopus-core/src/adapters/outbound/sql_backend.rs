@@ -95,6 +95,9 @@ pub trait SqlBackend: Send + Sync {
     /// Runs the statements in order inside a single transaction.
     fn transaction(&self, statements: &[SqlStatement]) -> Result<(), String>;
     fn query(&self, sql: &str, params: &[SqlValue]) -> Result<Vec<SqlRow>, String>;
+    /// Lets go of the database's file (D41): SQLite closes its connection,
+    /// and the next call opens it again. The others keep their pools.
+    fn close(&self) {}
 }
 
 // ============================================================================
@@ -796,7 +799,13 @@ mod sqlite_backend {
     use std::collections::BTreeMap;
 
     struct SqliteBackend {
-        conn: Mutex<Connection>,
+        path: String,
+        /// None once closed (D41); the next call opens the file again.
+        conn: Mutex<Option<Open>>,
+    }
+
+    struct Open {
+        conn: Connection,
         /// The file, as `open_sqlite_files` lists it; None in memory.
         file: Option<String>,
     }
@@ -820,7 +829,7 @@ mod sqlite_backend {
         OPEN.lock().unwrap().keys().cloned().collect()
     }
 
-    impl Drop for SqliteBackend {
+    impl Drop for Open {
         fn drop(&mut self) {
             if let Some(file) = &self.file {
                 let mut open = OPEN.lock().unwrap();
@@ -831,6 +840,32 @@ mod sqlite_backend {
                     }
                 }
             }
+        }
+    }
+
+    fn open(path: &str) -> Result<Open, String> {
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        conn.busy_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        // WAL lets readers proceed while a job is being written.
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
+        let _ = conn.pragma_update(None, "foreign_keys", "ON");
+        let file = resolved(path);
+        if let Some(f) = &file {
+            *OPEN.lock().unwrap().entry(f.clone()).or_insert(0) += 1;
+        }
+        Ok(Open { conn, file })
+    }
+
+    impl SqliteBackend {
+        /// The connection, opened again if the backend was closed.
+        fn conn(&self) -> Result<std::sync::MutexGuard<'_, Option<Open>>, String> {
+            let mut guard = self.conn.lock().unwrap();
+            if guard.is_none() {
+                *guard = Some(open(&self.path)?);
+            }
+            Ok(guard)
         }
     }
 
@@ -851,20 +886,10 @@ mod sqlite_backend {
                 let _ = std::fs::create_dir_all(parent);
             }
         }
-        let conn = Connection::open(&path).map_err(|e| e.to_string())?;
-        conn.busy_timeout(Duration::from_secs(5))
-            .map_err(|e| e.to_string())?;
-        // WAL lets readers proceed while a job is being written.
-        let _ = conn.pragma_update(None, "journal_mode", "WAL");
-        let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-        let _ = conn.pragma_update(None, "foreign_keys", "ON");
-        let file = resolved(&path);
-        if let Some(f) = &file {
-            *OPEN.lock().unwrap().entry(f.clone()).or_insert(0) += 1;
-        }
+        let first = open(&path)?;
         Ok(Arc::new(SqliteBackend {
-            conn: Mutex::new(conn),
-            file,
+            path,
+            conn: Mutex::new(Some(first)),
         }))
     }
 
@@ -890,15 +915,14 @@ mod sqlite_backend {
 
     impl SqlBackend for SqliteBackend {
         fn exec_batch(&self, sql: &str) -> Result<(), String> {
-            self.conn
-                .lock()
-                .unwrap()
-                .execute_batch(sql)
-                .map_err(|e| e.to_string())
+            let guard = self.conn()?;
+            let conn = &guard.as_ref().unwrap().conn;
+            conn.execute_batch(sql).map_err(|e| e.to_string())
         }
 
         fn transaction(&self, statements: &[SqlStatement]) -> Result<(), String> {
-            let mut conn = self.conn.lock().unwrap();
+            let mut guard = self.conn()?;
+            let conn = &mut guard.as_mut().unwrap().conn;
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             for (sql, values) in statements {
                 let mut st = tx.prepare_cached(sql).map_err(|e| e.to_string())?;
@@ -910,7 +934,8 @@ mod sqlite_backend {
         }
 
         fn query(&self, sql: &str, values: &[SqlValue]) -> Result<Vec<SqlRow>, String> {
-            let conn = self.conn.lock().unwrap();
+            let guard = self.conn()?;
+            let conn = &guard.as_ref().unwrap().conn;
             let mut st = conn.prepare_cached(sql).map_err(|e| e.to_string())?;
             let cols = st.column_count();
             let params: Vec<Value> = values.iter().map(to_sqlite).collect();
@@ -926,6 +951,15 @@ mod sqlite_backend {
                 out.push(r);
             }
             Ok(out)
+        }
+
+        fn close(&self) {
+            let mut guard = self.conn.lock().unwrap();
+            // An in-memory database is its connection: closing it would
+            // lose the jobs.
+            if guard.as_ref().is_some_and(|o| o.file.is_some()) {
+                guard.take();
+            }
         }
     }
 }
