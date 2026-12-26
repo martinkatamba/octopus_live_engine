@@ -48,6 +48,15 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 9.1.0
+
+9.1.0 runs on `octopus-live-core` 0.13.0. Nothing changes for Rust: 0.13.0
+adds `octopus_core::adapters::outbound::sql_backend::open_sqlite_files()`,
+the SQLite files the core's stores have open in this process, for hosts
+whose own SQLite would be a second copy (Python's, D40). A Rust app's
+`rusqlite` shares the core's SQLite (cargo links one `libsqlite3-sys`), so
+that hazard doesn't arise here.
+
 ## Upgrading to 9.0.0
 
 9.0.0 runs on `octopus-live-core` 0.12.0, with decisions D36 to D39 and the
