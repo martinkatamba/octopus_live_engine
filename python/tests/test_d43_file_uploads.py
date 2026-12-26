@@ -251,8 +251,14 @@ def test_an_input_model_checks_the_text_fields(tmp_path, mode):
 
         body = c.get("/openapi.json").json()["paths"]["/api/v1/avatars"]["post"]["requestBody"]
         schema = body["content"]["multipart/form-data"]["schema"]
-        assert schema["properties"]["avatar"] == {"type": "string", "format": "binary"}
-        assert schema["properties"]["extras"]["items"] == {"type": "string", "format": "binary"}
+        # Each file's picker says what it takes.
+        assert schema["properties"]["avatar"] == {
+            "type": "string", "format": "binary", "description": "Takes image/png or image/jpeg, up to 1 KB."}
+        assert schema["properties"]["extras"] == {
+            "type": "array", "items": {"type": "string", "format": "binary"}, "maxItems": 2,
+            "description": "Takes up to 2 files: image/*, up to 10 MB each."}
+        assert body["content"]["multipart/form-data"]["encoding"] == {
+            "avatar": {"contentType": "image/png, image/jpeg"}, "extras": {"contentType": "image/*"}}
         assert "age" in schema["properties"]
         assert set(schema["required"]) == {"user", "age", "avatar"}
 
@@ -333,3 +339,12 @@ def test_a_typed_activity_gets_an_uploaded_file(tmp_path, mode):
         r = c.post("/api/v1/avatars", data={"user": "ada"}, files={"avatar": ("cat.png", PNG, "image/png")})
     assert r.status_code == 200, r.text
     assert r.json() == {"user": "ada", "name": "cat.png", "n": len(PNG)}
+
+
+def test_a_file_of_any_type_says_so_in_the_api_docs(tmp_path):
+    e = _engine(tmp_path, "python", BLUEPRINT.replace("files: [doc]", "files: [{name: doc, max_size: 1500}]"))
+    with TestClient(e.create_api_app()) as c:
+        body = c.get("/openapi.json").json()["paths"]["/api/v1/docs"]["post"]["requestBody"]
+    media = body["content"]["multipart/form-data"]
+    assert media["schema"]["properties"]["doc"]["description"] == "Takes any type, up to 1500 bytes."
+    assert "encoding" not in media

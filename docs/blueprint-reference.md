@@ -312,7 +312,8 @@ A request the route can't take is answered before a job starts, with no
 | 400 | `BadRequestException` | A file the route doesn't name, text in a file's field, more files than allowed, or a body that doesn't parse. |
 
 The API docs at `/docs` show the route's form, with a file picker for each
-file. `PayloadValidationMiddleware`'s `require_json_body` refuses a
+file that says what it takes ("Takes image/png or image/jpeg, up to 5 MB."),
+and its types in the body's `encoding`. `PayloadValidationMiddleware`'s `require_json_body` refuses a
 multipart body: leave the route out of it with `excludes`.
 
 The core ignores `files`, and so do Go, Java, .NET and Rust for now: their

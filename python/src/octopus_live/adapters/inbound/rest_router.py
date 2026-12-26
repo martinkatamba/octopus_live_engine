@@ -199,9 +199,11 @@ def create_live_router(
 
     def upload_openapi(endpoint_cfg: ApiEndpointConfig, in_model_cls: Optional[Type[BaseModel]]) -> Dict[str, Any]:
         """The multipart body, for the API docs: a file picker for each file,
-        and the input model's fields when it has plain ones."""
+        saying the types and size it takes, and the input model's fields when
+        it has plain ones."""
         properties: Dict[str, Any] = {}
         required: List[str] = []
+        encoding: Dict[str, Any] = {}
         if in_model_cls is not None:
             schema = in_model_cls.model_json_schema()
             if "$defs" not in schema:
@@ -209,13 +211,34 @@ def create_live_router(
                 required.extend(schema.get("required", []))
         for f in endpoint_cfg.files:
             one = {"type": "string", "format": "binary"}
-            properties[f.name] = {"type": "array", "items": one, "maxItems": f.max_count} if f.multiple else one
+            taken = (", ".join(f.types[:-1]) + " or " + f.types[-1] if len(f.types) > 1
+                     else f.types[0] if f.types else "any type")
+            size = readable_size(f.max_size)
+            if f.multiple:
+                properties[f.name] = {
+                    "type": "array", "items": one, "maxItems": f.max_count,
+                    "description": f"Takes up to {f.max_count} files: {taken}, up to {size} each.",
+                }
+            else:
+                properties[f.name] = dict(one, description=f"Takes {taken}, up to {size}.")
+            if f.types:
+                encoding[f.name] = {"contentType": ", ".join(f.types)}
             if f.required:
                 required.append(f.name)
         schema = {"type": "object", "properties": properties}
         if required:
             schema["required"] = required
-        return {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": schema}}}}
+        media: Dict[str, Any] = {"schema": schema}
+        if encoding:
+            media["encoding"] = encoding
+        return {"requestBody": {"required": True, "content": {"multipart/form-data": media}}}
+
+    def readable_size(n: int) -> str:
+        """`max_size` as the blueprint would say it: 5 MB, 512 KB, 1500 bytes."""
+        for unit, factor in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+            if n >= factor and n % factor == 0:
+                return f"{n // factor} {unit}"
+        return f"{n} bytes"
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
         """What trusted middleware set wins over the request, as in the core's
