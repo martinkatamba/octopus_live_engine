@@ -147,7 +147,7 @@ wheels = [
 
 [[package]]
 name = "octopus-live-wire"
-version = "12.2.0"
+version = "13.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
