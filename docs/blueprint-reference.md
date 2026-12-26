@@ -1538,6 +1538,11 @@ Read jobs through the engine (`get_execution_state`, the job lists and
 routes), or open the file from another process (the `sqlite3` command line, a
 job or a report that runs on its own).
 
+From `octopus-core` 0.13.0 Python refuses it (decision D40): with the
+core's store open, `sqlite3.connect` on that file, by any name, raises
+`octopus_core.JobStoreInUse` instead of opening it. .NET can't check: don't
+open the store with `Microsoft.Data.Sqlite` in the engine's process.
+
 ## Refused keys
 
 The core refuses these when the blueprint loads, so they can't be silently

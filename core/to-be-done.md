@@ -3006,6 +3006,13 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.10.0 origin/main && git push origin go/v1.10.0`.
+- [ ] Decide D40, Python refuses the core's open SQLite files (proposed
+      2026-12-26, from the tutorial's 30). In the core and the binding;
+      merging its PR decides it. Then a release: core 0.13.0, Python
+      12.0.0.
+- [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
+      on the job store in the engine's process has the hazard Python's
+      `sqlite3` had, with no hook to refuse it. The reference warns.
 - [ ] .NET's timed-out async activities (D39): a C ABI function for the
       time a call has left, and a `CancellationToken` in the SDK.
 - [ ] Waits in a host's own store (D38): Python's store objects and

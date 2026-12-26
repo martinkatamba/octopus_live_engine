@@ -996,6 +996,37 @@ mod tests {
     }
 
     #[test]
+    fn the_sqlite_files_a_store_has_open_are_listed() {
+        let dir = std::env::temp_dir().join(format!("octopus-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("jobs.sqlite");
+        // A path with `..` in it, listed as the OS resolves it.
+        let roundabout = dir
+            .join("..")
+            .join(dir.file_name().unwrap())
+            .join("jobs.sqlite");
+        let listed = || {
+            let want = std::fs::canonicalize(&path).unwrap();
+            sql_backend::open_sqlite_files()
+                .iter()
+                .filter(|f| std::fs::canonicalize(f).ok().as_ref() == Some(&want))
+                .count()
+        };
+        let a = sql_backend::connect("sqlite", &roundabout.to_string_lossy(), 4).unwrap();
+        let b = sql_backend::connect("sqlite", &format!("sqlite://{}", path.display()), 4).unwrap();
+        assert_eq!(listed(), 1, "{:?}", sql_backend::open_sqlite_files());
+        drop(a);
+        assert_eq!(listed(), 1, "still open in b");
+        drop(b);
+        assert_eq!(listed(), 0);
+        // An in-memory database has no file.
+        let before = sql_backend::open_sqlite_files().len();
+        let _mem = sql_backend::connect("sqlite", ":memory:", 1).unwrap();
+        assert_eq!(sql_backend::open_sqlite_files().len(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_database_from_before_the_newer_columns_gets_them() {
         let dir = std::env::temp_dir().join(format!("octopus-old-schema-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

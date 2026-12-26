@@ -1395,6 +1395,14 @@ fn activity_time_left() -> Option<f64> {
     octopus_core::deadline::activity_time_left().map(|d| d.as_secs_f64())
 }
 
+/// The SQLite files the core has open in this process, resolved (D40).
+/// `octopus_core` refuses `sqlite3.connect` on one of them: Python's SQLite
+/// is a second copy that doesn't see the core's locks.
+#[pyfunction]
+fn sqlite_files() -> Vec<String> {
+    octopus_core::adapters::outbound::sql_backend::open_sqlite_files()
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
@@ -1402,6 +1410,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CoreMiddleware>()?;
     m.add_function(wrap_pyfunction!(visualizer_html, m)?)?;
     m.add_function(wrap_pyfunction!(activity_time_left, m)?)?;
+    m.add_function(wrap_pyfunction!(sqlite_files, m)?)?;
     m.add("OctopusError", m.py().get_type::<OctopusError>())?;
     m.add("CORE_VERSION", octopus_core::VERSION)?;
     m.add("CONTRACT_VERSION", octopus_core::CONTRACT_VERSION)?;
