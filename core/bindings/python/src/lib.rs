@@ -1077,6 +1077,14 @@ impl Engine {
     fn stop_worker(&self) {
         self.inner.read().unwrap().stop_embedded_worker();
     }
+
+    /// Lets go of the job store's files (D41): a SQLite store closes its
+    /// connection and leaves `sqlite_files()`. The engine still works and
+    /// opens the file again if it's used. `octopus_live` calls it when an
+    /// app shuts down.
+    fn close_store(&self, py: Python<'_>) {
+        py.detach(|| self.inner.read().unwrap().close_state_store());
+    }
 }
 
 /// The Python callables in `hooks` as the core's `MiddlewareHooks`.

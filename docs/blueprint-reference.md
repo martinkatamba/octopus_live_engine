@@ -1543,6 +1543,12 @@ core's store open, `sqlite3.connect` on that file, by any name, raises
 `octopus_core.JobStoreInUse` instead of opening it. .NET can't check: don't
 open the store with `Microsoft.Data.Sqlite` in the engine's process.
 
+From `octopus-core` 0.14.0 the store is let go of when the host is done with
+it (decision D41): Python's app shutdown and `engine.close()`, or
+`Engine::close_state_store` in Rust, close the SQLite connection, and the
+file can be opened in the process again. The engine opens it again if it's
+used.
+
 ## Refused keys
 
 The core refuses these when the blueprint loads, so they can't be silently

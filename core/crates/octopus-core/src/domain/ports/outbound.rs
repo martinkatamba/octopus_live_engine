@@ -57,6 +57,10 @@ pub trait IStateStore: Send + Sync {
     fn waits(&self) -> Option<&dyn IWaitStore> {
         None
     }
+    /// Lets go of the store's files (D41), when the host is done with it:
+    /// the SQLite store closes its connection, and opens it again if it's
+    /// used after all. Stores without a file of their own do nothing.
+    fn close(&self) {}
 }
 
 /// Paused jobs' waits, kept with the jobs (D38) so a restart, or another

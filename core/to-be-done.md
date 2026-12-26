@@ -3035,6 +3035,13 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.13.0, then `octopus-live-wire` 12.0.0).
+- [ ] Decide D41, an app's shutdown lets go of the job store (proposed
+      2026-12-26, from the tutorial's 38). In the core, the binding and
+      Python; merging its PR decides it. Then a release: core 0.14.0,
+      Python 12.1.0.
+- [ ] Close the core's other stores' files too (D41): DuckDB keeps its
+      file open until the engine is dropped. Its connection would need to
+      reopen on use, as SQLite's does.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
