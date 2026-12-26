@@ -48,6 +48,15 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 9.3.0
+
+9.3.0 runs on `octopus-live-core` 0.15.0. Nothing changes for Rust: 0.15.0
+makes `Engine::close_state_store` wait, up to `CLOSE_WAIT` (10 s), for the
+work still running in the background before it closes, adds
+`Engine::close_state_store_within`, and gives `IAsyncActivityDispatcher` a
+`wait_idle` that doesn't wait by default, so a dispatcher of your own still
+compiles (D42).
+
 ## Upgrading to 9.2.0
 
 9.2.0 runs on `octopus-live-core` 0.14.0. Nothing changes for Rust: 0.14.0
