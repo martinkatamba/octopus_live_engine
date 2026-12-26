@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "octopus-live-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "anyhow",
  "duckdb",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "octopus-py"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "octopus-live-core",
  "pyo3",

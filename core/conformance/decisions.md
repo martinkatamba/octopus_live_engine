@@ -99,10 +99,10 @@ D39 is decided (#198) and in the core and Python, with Python tests (what a call
 
 ## D40: Python refuses the core's open SQLite files
 
-**Proposed** 2026-12-26, from the tutorial's issue 30 (documented in
+**Decided** (#200 merged; proposed 2026-12-26), from the tutorial's issue 30 (documented in
 11.0.0, still open: reading the job store with `sqlite3` in the engine's
 process ended Lesson 15's tests with a bus error). Implemented on its
-branch the same day; merging that PR decides it.
+branch the same day; merging that PR decided it.
 
 **Why.** The core writes SQLite with the copy of SQLite compiled into it.
 Python's `sqlite3` is another copy, and POSIX file locks belong to the

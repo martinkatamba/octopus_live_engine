@@ -2973,7 +2973,8 @@ through the Python SDK.
 - [x] Decide D39 (decided: #198 merged), a timed-out call is stopped where
       it can be (proposed 2026-12-25, from the tutorial's 9). In the core
       and Python; it ships in the D36 release.
-- [ ] Publish the D36 release (prepared 2026-12-25). Majors: a step's
+- [x] Publish the D36 release (prepared 2026-12-25; published 2026-12-26
+      except Java 10.0.0, below). Majors: a step's
       catch-all now answers (D36), a persistent store's paused jobs resume
       after a restart (D38), and Python cancels a timed-out coroutine (D39).
       It also carries D37 (`fields` on a wait) and the tutorial's fixes for
@@ -3006,10 +3007,34 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.10.0 origin/main && git push origin go/v1.10.0`.
-- [ ] Decide D40, Python refuses the core's open SQLite files (proposed
-      2026-12-26, from the tutorial's 30). In the core and the binding;
-      merging its PR decides it. Then a release: core 0.13.0, Python
-      12.0.0.
+- [ ] Publish Java 10.0.0 (D36) to Maven Central: Central still has 8.0.0
+      (9.0.0 wasn't published either; 10.0.0 carries both). Run `java` on
+      `main` with `publish`, approve `maven`, then *Publish* at
+      central.sonatype.com.
+- [x] Decide D40 (decided: #200 merged), Python refuses the core's open
+      SQLite files (proposed 2026-12-26, from the tutorial's 30). In the
+      core and the binding; it ships in the D40 release.
+- [ ] Publish the D40 release (prepared 2026-12-26). Python's major: on
+      the core, `sqlite3.connect` on the job store the core has open in the
+      process is refused with `octopus_core.JobStoreInUse` (D40), where it
+      could crash the process. With it, the last of the tutorial's issues
+      (30) is fixed.
+      - `octopus-live-core` and `octopus-live-ffi` 0.13.0, and the Python
+        binding `octopus-core` 0.13.0. The C contract stays version 1. The
+        core crate adds `sql_backend::open_sqlite_files()`; the binding
+        adds `sqlite_files()` and `JobStoreInUse`.
+      - Python `octopus-live-wire` 12.0.0, pinning `octopus-core==0.13.0`.
+      - Rust SDK `octopus_live_engine` 9.1.0: on core 0.13.0 (its pin
+        `^0.12.0` doesn't take 0.13.0), nothing else changes.
+      - .NET, Java and Go don't change: .NET's next release carries the
+        new library, and nothing in it changes for .NET.
+      `python/uv.lock` is relocked once `octopus-core` 0.13.0 is on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.13.0, then `octopus-live-wire` 12.0.0).
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
@@ -3044,6 +3069,11 @@ through the Python SDK.
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
+      - **Open on 11.0.0 (2026-12-26), prepared after it:**
+        - [x] 30 (Python on the core), as D40 decided: `sqlite3.connect`
+              on the job store the core has open in the process is refused
+              with `octopus_core.JobStoreInUse`, where it could crash the
+              process. With it, none of the tutorial's issues is open.
       - **Found on 10.0.0 (2026-12-24), prepared after it:**
         - [x] 37 (every engine), as D36 proposes: a step's catch-all entry
               answers before the middlewares' entries and the global

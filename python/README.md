@@ -16,6 +16,30 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 12.0.0
+
+12.0.0 runs on `octopus-core` 0.13.0, which pip installs with it. It
+carries decision D40, the tutorial's fix for issue 30. What can break:
+
+- **On the core, `sqlite3.connect` on the job store is refused (D40).**
+  While the core has a SQLite store open (`sqlite_path`, or a
+  `persistence:` SQLite store), opening that file with Python's `sqlite3`
+  in the same process raises `octopus_core.JobStoreInUse`, a
+  `RuntimeError`, by any name: a relative path, a link or a `file:` URI.
+  Anything built on `sqlite3.connect` (`aiosqlite`, SQLAlchemy, pandas) is
+  refused too. It could crash the process with a bus error: the core
+  writes the file with its own copy of SQLite, which doesn't see Python's
+  locks. Read jobs through the engine, or run the SQL from another process
+  ([Reading jobs](#reading-jobs)). Other files, and Python's own engine,
+  are unaffected.
+
+What's new:
+
+- **`octopus_core.sqlite_files()`** lists the SQLite files the core has
+  open in this process.
+
+See [Python refuses the core's open SQLite files](../core/conformance/decisions.md#d40-python-refuses-the-cores-open-sqlite-files).
+
 ### Upgrading to 11.0.0
 
 11.0.0 runs on `octopus-core` 0.12.0, which pip installs with it. It
