@@ -1082,8 +1082,21 @@ impl Engine {
     /// connection and leaves `sqlite_files()`. The engine still works and
     /// opens the file again if it's used. `octopus_live` calls it when an
     /// app shuts down.
-    fn close_store(&self, py: Python<'_>) {
-        py.detach(|| self.inner.read().unwrap().close_state_store());
+    ///
+    /// It first waits up to `wait` seconds (10 by default) for the work still
+    /// running in the background (a 202's job, async steps, post-request
+    /// activities) to finish, so its writes don't open the file again (D42).
+    /// True if it had; the store closes either way.
+    #[pyo3(signature = (wait = None))]
+    fn close_store(&self, py: Python<'_>, wait: Option<f64>) -> bool {
+        let wait = match wait {
+            Some(s) if s > 0.0 => {
+                std::time::Duration::try_from_secs_f64(s).unwrap_or(std::time::Duration::MAX)
+            }
+            Some(_) => std::time::Duration::ZERO,
+            None => octopus_core::engine::CLOSE_WAIT,
+        };
+        py.detach(|| self.inner.read().unwrap().close_state_store_within(wait))
     }
 }
 

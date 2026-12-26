@@ -104,6 +104,13 @@ pub trait IAsyncActivityDispatcher: Send + Sync {
     fn get_dispatched_tasks_history(&self) -> Vec<ValueMap> {
         Vec::new()
     }
+    /// Waits until the work it was handed has finished in this process,
+    /// its completion hook included, or `deadline` passes; true if it has
+    /// (D42). Work handed to another process isn't waited for. The default
+    /// doesn't wait.
+    fn wait_idle(&self, _deadline: std::time::Instant) -> bool {
+        true
+    }
 }
 
 pub trait ISuspensionStore: Send + Sync {

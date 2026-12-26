@@ -3060,6 +3060,10 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.14.0, then `octopus-live-wire` 12.1.0).
+- [ ] Decide D42, closing waits for the jobs' last writes (proposed
+      2026-12-26, from the rest of the tutorial's 38, found on 12.1.0). In
+      the core, the binding and Python; merging its PR decides it. Then a
+      release: core 0.15.0, Python 12.2.0, Rust 9.3.0.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
@@ -3097,6 +3101,12 @@ through the Python SDK.
       and test that pins each one; `ep01/octopus_live_wire_example/octopus-live-wire-issues.md`
       there has nine earlier ones that overlap. Go and Java weren't checked.
       Numbers are the tutorial's.
+      - **Open on 12.1.0 (2026-12-26), prepared after it:**
+        - [x] 38's rest (Python on the core), as D42 proposes: an app shut
+              down within about 0.3 s of a request let go of the store,
+              then the request's background work (an async step, a
+              post-request activity) wrote and opened it again. Closing
+              now waits for that work, up to 10 s.
       - **Found on 12.0.0 (2026-12-26), prepared after it:**
         - [x] 38 (Python on the core), as D41 decided: an app's shutdown
               closes the core's SQLite store, which FastAPI's cache of

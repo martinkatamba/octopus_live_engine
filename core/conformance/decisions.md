@@ -99,6 +99,40 @@ D39 is decided (#198) and in the core and Python, with Python tests (what a call
 D40 is decided (#200) and in the core and the Python binding, with Python tests (a guard in the host's process isn't an HTTP answer); it ships in core 0.13.0 and Python 12.0.0.
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 
+## D42: closing waits for the jobs' last writes
+
+**Proposed** 2026-12-26, from the rest of the tutorial's issue 38 (found
+checking 12.1.0: with Lesson 15's app shut down within about 0.3 s of
+placing an order, `jobs.db` was let go of and then opened again, and
+`sqlite3.connect` was refused for the rest of the process). Implemented on
+its branch the same day; merging that PR decides it.
+
+**Why.** A request's answer doesn't wait for everything it starts: an
+`async: true` step (the order's receipt), an async compensation, a
+`post-request` activity (the audit), and a 202's whole job run on
+background threads, and each records its outcome in the job store when it
+ends. D41 closed the store at shutdown whatever was still running, so the
+first of those writes opened the file again, and nothing closed it after.
+
+**Rule.** Closing the store first waits for the work in flight in this
+process to finish, its writes included, then closes: a 202's job, a
+webhook's resume, and what the async dispatcher was handed (async steps,
+compensations and post-request activities; the dispatcher's
+`wait_idle`, which a dispatcher of the host's own may implement and which
+by default doesn't wait). It waits up to 10 seconds
+(`Engine::close_state_store`), or as long as asked
+(`Engine::close_state_store_within`, Python's `engine.close(wait=...)`),
+and says whether the work had finished; the store closes either way, and
+work still running then opens it again when it writes. Python's app
+shutdown waits off the event loop, as its async activities run on it.
+
+**Not covered.** A paused job's timer fires when it's due, however long
+after; it opens the file again. With Temporal, an activity started on the
+server is waited for until its workflow has started, not until it ends.
+
+**Versions.** Closing can take longer, by at most the wait; nothing a host
+did breaks, so a minor for Python and the core.
+
 ## D41: an app's shutdown lets go of the job store
 
 **Decided** (#202 merged; proposed 2026-12-26), from the tutorial's issue 38 (found checking
