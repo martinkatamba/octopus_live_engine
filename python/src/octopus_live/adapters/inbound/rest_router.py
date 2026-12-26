@@ -7,13 +7,16 @@ import time
 logger = logging.getLogger(__name__)
 from typing import Any, Dict, List, Optional, Type
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
 from ...domain.services.answer_code import compensation_failed, error_status_code, failure_code, is_job_id_refusal, settled_by as settle_trace
 from ...domain.services.job_ids import new_job_id
+from ...uploads import TooLarge, _store as upload_store, type_allowed
 from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
 
@@ -25,10 +28,12 @@ def create_live_router(
     model_registry: Optional[Dict[str, Type[BaseModel]]] = None,
     tooling_guard: Optional[ToolingGuard] = None,
     allow_api_key_in_query: bool = False,
+    upload_owner: str = "",
 ) -> APIRouter:
     """`tooling_guard` decides who may use the tooling routes (the visualizer,
     history, status, timelines, streams and diagrams); by default, this machine
-    only, or the API key when one is set."""
+    only, or the API key when one is set. `upload_owner` names whose uploaded
+    files these routes keep (D43): the engine's, which `close()` deletes."""
     router = APIRouter()
     models = model_registry or {}
 
@@ -187,6 +192,53 @@ def create_live_router(
             {"error": "MalformedJsonException", "detail": "Malformed JSON syntax in request body.", "status_code": 400},
             status_code=400,
         )
+
+    def upload_refused(code: int, error: str, detail: str) -> JSONResponse:
+        """An upload the route can't take (D43), answered before a job starts."""
+        return JSONResponse({"error": error, "detail": detail, "status_code": code}, status_code=code)
+
+    def upload_openapi(endpoint_cfg: ApiEndpointConfig, in_model_cls: Optional[Type[BaseModel]]) -> Dict[str, Any]:
+        """The multipart body, for the API docs: a file picker for each file,
+        saying the types and size it takes, and the input model's fields when
+        it has plain ones."""
+        properties: Dict[str, Any] = {}
+        required: List[str] = []
+        encoding: Dict[str, Any] = {}
+        if in_model_cls is not None:
+            schema = in_model_cls.model_json_schema()
+            if "$defs" not in schema:
+                properties.update(schema.get("properties", {}))
+                required.extend(schema.get("required", []))
+        for f in endpoint_cfg.files:
+            one = {"type": "string", "format": "binary"}
+            taken = (", ".join(f.types[:-1]) + " or " + f.types[-1] if len(f.types) > 1
+                     else f.types[0] if f.types else "any type")
+            size = readable_size(f.max_size)
+            if f.multiple:
+                properties[f.name] = {
+                    "type": "array", "items": one, "maxItems": f.max_count,
+                    "description": f"Takes up to {f.max_count} files: {taken}, up to {size} each.",
+                }
+            else:
+                properties[f.name] = dict(one, description=f"Takes {taken}, up to {size}.")
+            if f.types:
+                encoding[f.name] = {"contentType": ", ".join(f.types)}
+            if f.required:
+                required.append(f.name)
+        schema = {"type": "object", "properties": properties}
+        if required:
+            schema["required"] = required
+        media: Dict[str, Any] = {"schema": schema}
+        if encoding:
+            media["encoding"] = encoding
+        return {"requestBody": {"required": True, "content": {"multipart/form-data": media}}}
+
+    def readable_size(n: int) -> str:
+        """`max_size` as the blueprint would say it: 5 MB, 512 KB, 1500 bytes."""
+        for unit, factor in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
+            if n >= factor and n % factor == 0:
+                return f"{n // factor} {unit}"
+        return f"{n} bytes"
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
         """What trusted middleware set wins over the request, as in the core's
@@ -630,6 +682,199 @@ def create_live_router(
                 in_model_cls = models.get(endpoint_cfg.input_model) if (endpoint_cfg.input_model and models) else None
                 out_model_cls = models.get(endpoint_cfg.output_model) if (endpoint_cfg.output_model and models) else None
 
+                async def _run_declared(request: Request, response: Response, payload: Dict[str, Any], job_id: str):
+                    """Runs the route's job on the request's data and answers it."""
+                    payload["job_id"] = job_id
+                    extract_injections(request, payload)
+
+                    start_time = time.perf_counter()
+                    state = await workflow_use_case.execute_sync(
+                        w_name,
+                        payload,
+                        endpoint=endpoint_cfg,
+                        route=ep_route,
+                        method=ep_method
+                    )
+                    duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                    if (refused := job_id_refused(state)) is not None:
+                        return refused
+
+                    # The code the job was answered with: a settle step's
+                    # own (decision D29), else the route's.
+                    answer_code = state.status_code or ep_status
+                    response.status_code = answer_code
+                    response.headers["X-Job-ID"] = state.job_id
+                    response.headers["X-Execution-Status"] = state.status.value
+                    response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
+
+                    # Waiting for a signal (D24): 202, and where to look it
+                    # up, with the real output so far (D5).
+                    if (answer := await paused(w_name, state, state.route_output, response)) is not None:
+                        return answer
+
+                    if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
+                        return failed_answer(state, duration_ms)
+
+                    if answer_code == 204:
+                        # No body, raw or not.
+                        return Response(status_code=204, headers=dict(response.headers))
+
+                    if request.query_params.get("raw") in ("true", "1"):
+                        return {
+                            "job_id": state.job_id,
+                            "workflow_name": state.workflow_name,
+                            "route": ep_route,
+                            "method": ep_method,
+                            "status": state.status.value,
+                            "data": public_data(state.data),
+                            "traces": [
+                                {
+                                    "step_id": t.step_id,
+                                    "activity": t.activity_name,
+                                    "status": t.status,
+                                    "duration_ms": t.duration_ms,
+                                    "output": t.output_payload
+                                }
+                                for t in state.traces
+                            ]
+                        }
+
+                    # A declared route responds with the real output; the state itself is
+                    # masked (decision D5).
+                    out_payload = state.route_output if state.route_output is not None else public_data(state.data)
+                    return await checked_output(
+                        state, out_payload, out_model_cls, endpoint_cfg.output_model, response.headers, duration_ms
+                    )
+
+                if endpoint_cfg.files:
+                    # D43: the route takes multipart/form-data. Its text fields
+                    # join the data as a JSON body's would; each file is kept
+                    # aside, and the data gets its descriptor.
+                    specs = {f.name: f for f in endpoint_cfg.files}
+                    # What the body may hold: each file at its largest, plus
+                    # room for the text fields and the parts' headers.
+                    body_cap = sum(f.max_size * (f.max_count if f.multiple else 1) for f in endpoint_cfg.files) + 1024 * 1024
+
+                    async def _upload_endpoint_handler(request: Request, response: Response):
+                        check_auth(request)
+                        content_type = (request.headers.get("content-type") or "").lower()
+                        if not content_type.startswith("multipart/form-data"):
+                            return upload_refused(415, "UnsupportedMediaTypeException",
+                                                  "This route takes multipart/form-data.")
+                        try:
+                            if int(request.headers.get("content-length") or 0) > body_cap:
+                                return upload_refused(413, "PayloadTooLargeException",
+                                                      f"The body is larger than this route's files allow ({body_cap} bytes).")
+                        except ValueError:
+                            return upload_refused(400, "BadRequestException", "Invalid Content-Length header value.")
+
+                        # Counts the body as it arrives, for one sent without
+                        # a Content-Length: the form parser writes the files
+                        # to disk as it reads them.
+                        received = 0
+                        receive = request.receive
+
+                        async def capped_receive():
+                            nonlocal received
+                            message = await receive()
+                            if message.get("type") == "http.request":
+                                received += len(message.get("body", b""))
+                                if received > body_cap:
+                                    raise TooLarge()
+                            return message
+                        request._receive = capped_receive
+
+                        try:
+                            form = await request.form()
+                        except TooLarge:
+                            return upload_refused(413, "PayloadTooLargeException",
+                                                  f"The body is larger than this route's files allow ({body_cap} bytes).")
+                        except Exception:
+                            return upload_refused(400, "BadRequestException", "Malformed multipart/form-data body.")
+
+                        saved: List[Dict[str, Any]] = []
+                        try:
+                            fields: Dict[str, Any] = {}
+                            parts: Dict[str, List[Any]] = {}
+                            for key, value in form.multi_items():
+                                if isinstance(value, StarletteUploadFile):
+                                    if key not in specs:
+                                        return upload_refused(400, "BadRequestException",
+                                                              f"This route takes no file named '{key}'.")
+                                    parts.setdefault(key, []).append(value)
+                                elif key in specs:
+                                    return upload_refused(400, "BadRequestException",
+                                                          f"'{key}' must be a file.")
+                                else:
+                                    fields[key] = value
+
+                            descriptors: Dict[str, Any] = {}
+                            for spec in endpoint_cfg.files:
+                                got = parts.get(spec.name, [])
+                                if not got:
+                                    if spec.required:
+                                        return upload_refused(400, "MissingFileException",
+                                                              f"Missing required file '{spec.name}'.")
+                                    descriptors[spec.name] = [] if spec.multiple else None
+                                    continue
+                                limit = spec.max_count if spec.multiple else 1
+                                if len(got) > limit:
+                                    return upload_refused(400, "BadRequestException",
+                                                          f"Too many files named '{spec.name}': at most {limit}.")
+                                for part in got:
+                                    part_type = part.content_type or "application/octet-stream"
+                                    if not type_allowed(part_type, spec.types):
+                                        return upload_refused(415, "UnsupportedMediaTypeException",
+                                                              f"File '{spec.name}' is {part_type}; this route takes "
+                                                              f"{', '.join(spec.types)}.")
+                                    try:
+                                        d = await asyncio.get_running_loop().run_in_executor(
+                                            None, upload_store.save, upload_owner, part.file,
+                                            part.filename or "", part_type, spec.max_size, spec.keep)
+                                    except TooLarge:
+                                        return upload_refused(413, "PayloadTooLargeException",
+                                                              f"File '{spec.name}' is larger than {spec.max_size} bytes.")
+                                    saved.append(d)
+                                descriptors[spec.name] = saved[-len(got):] if spec.multiple else saved[-1]
+
+                            if in_model_cls is not None:
+                                try:
+                                    model = in_model_cls.model_validate(fields)
+                                except ValidationError as e:
+                                    return JSONResponse({"detail": jsonable_encoder(e.errors(include_url=False, include_context=False))},
+                                                        status_code=422)
+                                fields = model.model_dump()
+
+                            payload: Dict[str, Any] = dict(fields)
+                            # The body's own job_id, before the query can set one (D32).
+                            job_id = extract_or_create_job_id(request, payload)
+                            for k, v in request.query_params.items():
+                                payload[k] = v
+                            for k, v in request.path_params.items():
+                                payload[k] = v
+                            # Last, so neither the query nor the path replaces a file.
+                            payload.update(descriptors)
+                            saved = []
+                        finally:
+                            for d in saved:
+                                upload_store.discard(d)
+                            await form.close()
+                        return await _run_declared(request, response, payload, job_id)
+
+                    router.add_api_route(
+                        path=ep_route,
+                        endpoint=_upload_endpoint_handler,
+                        methods=[ep_method],
+                        tags=ep_tags,
+                        summary=ep_summary,
+                        description=ep_description,
+                        status_code=ep_status,
+                        response_model=out_model_cls,
+                        include_in_schema=True,
+                        openapi_extra=upload_openapi(endpoint_cfg, in_model_cls),
+                    )
+                    return
+
                 if in_model_cls:
                     async def _typed_endpoint_handler(
                         request: Request,
@@ -653,67 +898,7 @@ def create_live_router(
                         for k, v in request.path_params.items():
                             payload[k] = v
 
-                        payload["job_id"] = job_id
-                        extract_injections(request, payload)
-
-                        start_time = time.perf_counter()
-                        state = await workflow_use_case.execute_sync(
-                            w_name,
-                            payload,
-                            endpoint=endpoint_cfg,
-                            route=ep_route,
-                            method=ep_method
-                        )
-                        duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
-                        if (refused := job_id_refused(state)) is not None:
-                            return refused
-
-                        # The code the job was answered with: a settle step's
-                        # own (decision D29), else the route's.
-                        answer_code = state.status_code or ep_status
-                        response.status_code = answer_code
-                        response.headers["X-Job-ID"] = state.job_id
-                        response.headers["X-Execution-Status"] = state.status.value
-                        response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
-
-                        # Waiting for a signal (D24): 202, and where to look it
-                        # up, with the real output so far (D5).
-                        if (answer := await paused(w_name, state, state.route_output, response)) is not None:
-                            return answer
-
-                        if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            return failed_answer(state, duration_ms)
-
-                        if answer_code == 204:
-                            # No body, raw or not.
-                            return Response(status_code=204, headers=dict(response.headers))
-
-                        if request.query_params.get("raw") in ("true", "1"):
-                            return {
-                                "job_id": state.job_id,
-                                "workflow_name": state.workflow_name,
-                                "route": ep_route,
-                                "method": ep_method,
-                                "status": state.status.value,
-                                "data": public_data(state.data),
-                                "traces": [
-                                    {
-                                        "step_id": t.step_id,
-                                        "activity": t.activity_name,
-                                        "status": t.status,
-                                        "duration_ms": t.duration_ms,
-                                        "output": t.output_payload
-                                    }
-                                    for t in state.traces
-                                ]
-                            }
-
-                        # A declared route responds with the real output; the state itself is
-                        # masked (decision D5).
-                        out_payload = state.route_output if state.route_output is not None else public_data(state.data)
-                        return await checked_output(
-                            state, out_payload, out_model_cls, endpoint_cfg.output_model, response.headers, duration_ms
-                        )
+                        return await _run_declared(request, response, payload, job_id)
 
                     router.add_api_route(
                         path=ep_route,
@@ -751,67 +936,7 @@ def create_live_router(
                         for k, v in request.path_params.items():
                             payload[k] = v
 
-                        payload["job_id"] = job_id
-                        extract_injections(request, payload)
-
-                        start_time = time.perf_counter()
-                        state = await workflow_use_case.execute_sync(
-                            w_name,
-                            payload,
-                            endpoint=endpoint_cfg,
-                            route=ep_route,
-                            method=ep_method
-                        )
-                        duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
-                        if (refused := job_id_refused(state)) is not None:
-                            return refused
-
-                        # The code the job was answered with: a settle step's
-                        # own (decision D29), else the route's.
-                        answer_code = state.status_code or ep_status
-                        response.status_code = answer_code
-                        response.headers["X-Job-ID"] = state.job_id
-                        response.headers["X-Execution-Status"] = state.status.value
-                        response.headers["X-Execution-Duration-Ms"] = str(duration_ms)
-
-                        # Waiting for a signal (D24): 202, and where to look it
-                        # up, with the real output so far (D5).
-                        if (answer := await paused(w_name, state, state.route_output, response)) is not None:
-                            return answer
-
-                        if state.status in (ExecutionStatus.FAILED, ExecutionStatus.ROLLED_BACK):
-                            return failed_answer(state, duration_ms)
-
-                        if answer_code == 204:
-                            # No body, raw or not.
-                            return Response(status_code=204, headers=dict(response.headers))
-
-                        if request.query_params.get("raw") in ("true", "1"):
-                            return {
-                                "job_id": state.job_id,
-                                "workflow_name": state.workflow_name,
-                                "route": ep_route,
-                                "method": ep_method,
-                                "status": state.status.value,
-                                "data": public_data(state.data),
-                                "traces": [
-                                    {
-                                        "step_id": t.step_id,
-                                        "activity": t.activity_name,
-                                        "status": t.status,
-                                        "duration_ms": t.duration_ms,
-                                        "output": t.output_payload
-                                    }
-                                    for t in state.traces
-                                ]
-                            }
-
-                        # A declared route responds with the real output; the state itself is
-                        # masked (decision D5).
-                        out_payload = state.route_output if state.route_output is not None else public_data(state.data)
-                        return await checked_output(
-                            state, out_payload, out_model_cls, endpoint_cfg.output_model, response.headers, duration_ms
-                        )
+                        return await _run_declared(request, response, payload, job_id)
 
                     router.add_api_route(
                         path=ep_route,

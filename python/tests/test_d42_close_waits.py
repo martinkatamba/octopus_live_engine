@@ -91,14 +91,22 @@ def test_a_shutdown_right_after_a_request_lets_go_for_good(tmp_path, yaml, slow)
         assert receipt == ["ASYNC_COMPLETED"]
 
 
+def _slower(p):
+    time.sleep(1.0)
+    return {"sent": True}
+
+
 def test_close_waits_no_longer_than_asked(tmp_path):
-    e, db = _engine(tmp_path, STEP, _slow)
+    e, db = _engine(tmp_path, STEP, _slower)
     with TestClient(e.create_api_app()) as c:
         assert c.post("/orders", json={}).status_code == 200
         started = time.monotonic()
         assert e.close(wait=0.05) is False  # the receipt is still being sent
-        assert time.monotonic() - started < 0.25
-        time.sleep(0.5)
+        # Well before the receipt's second is up. Not much more than the
+        # wait: closing the file itself can take a few hundred ms on a
+        # Windows runner (#206: 0.375 s).
+        assert time.monotonic() - started < 0.75
+        time.sleep(1.2)
         assert _listed(db)  # its write opened the file again
         assert e.close() is True
         assert not _listed(db)

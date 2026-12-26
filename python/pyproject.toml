@@ -31,6 +31,9 @@ dependencies = [
     "opentelemetry-api<1.46",
     "uvicorn>=0.28.0",
     "pydantic>=2.6.0",
+    # Starlette's form parser, for routes that take files (D43). 0.0.18
+    # fixed a denial of service in parsing a body's boundaries.
+    "python-multipart>=0.0.18",
     "pyyaml>=6.0",
     "sse-starlette>=2.0.0",
     # The Rust engine core, on the platforms it has wheels for (it has no

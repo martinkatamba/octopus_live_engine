@@ -3,6 +3,7 @@ import inspect
 import re
 import logging
 import os
+import secrets
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple, Type, Union
 from fastapi import FastAPI, HTTPException, Request
@@ -52,6 +53,7 @@ from .domain.services.middleware import (
 from .core_backend import CorePipelineManager, CoreStateStore, core_available, engine_choice, new_core_engine
 from .domain.services.job_ids import JOB_ORIGIN, new_job_id, request_origin
 from .domain.services.pipeline_manager import PipelineManager
+from .uploads import _store as _upload_store
 from .domain.services.replication_manager import DurableReplicationManager
 
 # FastAPI's docs pages (create_api_app serves /docs and /openapi.json; /redoc is
@@ -1143,7 +1145,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             return await call_next(request)
 
         router = create_live_router(self, self, api_key=api_key, model_registry=self._models, tooling_guard=guard,
-                                    allow_api_key_in_query=self.allow_api_key_in_query)
+                                    allow_api_key_in_query=self.allow_api_key_in_query,
+                                    upload_owner=self._upload_owner())
         app.include_router(router)
 
         # Custom OpenAPI schema generator configuring Security Schemes dynamically based on active middlewares
@@ -1299,11 +1302,24 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         activities), so the jobs' last writes don't open the file again
         (D42). It returns True if that work had finished; the store closes
         either way. It blocks: from async code, run it in an executor, or
-        an async activity it waits for can't run."""
+        an async activity it waits for can't run.
+
+        Once that work has finished, it also deletes the files uploaded to
+        this engine's routes (D43). On Python's own engine, which doesn't
+        wait, it deletes them at once."""
         close_store = getattr(self.core, "close_store", None)  # octopus-core 0.14.0
-        if close_store is None:
-            return True
-        return bool(close_store(wait))
+        idle = True if close_store is None else bool(close_store(wait))
+        if idle:
+            _upload_store.discard_owner(self._upload_owner())
+        return idle
+
+    def _upload_owner(self) -> str:
+        """Whose uploaded files a route keeps (D43): this engine's, so that
+        `close()` deletes them and no other engine's."""
+        owner = getattr(self, "_uploads_owner", None)
+        if owner is None:
+            owner = self._uploads_owner = secrets.token_hex(8)
+        return owner
 
     async def stop_embedded_worker(self) -> None:
         """Stops the embedded Temporal SDK worker."""

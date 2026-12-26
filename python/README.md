@@ -747,6 +747,63 @@ async def calculate_order_total(data: OrderTotalsInput) -> OrderTotals:
   `@engine.activity` and `@engine.model` can also be used without
   parentheses, taking the function's or the class's name.
 
+## Uploaded files
+
+From 13.0.0 a route can take files (decision D43). List them under
+`files`, and the route takes `multipart/form-data`:
+
+```yaml
+api:
+  - route: /api/v1/avatars
+    method: POST
+    files:
+      - name: avatar
+        max_size: 5MB
+        types: [image/png, image/jpeg]
+    steps:
+      - id: step_save
+        activity: SaveAvatar
+        is_output: true
+```
+
+```python
+from octopus_live import UploadedFile, file_bytes
+from pydantic import BaseModel
+
+class AvatarIn(BaseModel):
+    user: str               # a text field of the form
+    avatar: UploadedFile    # the file's descriptor
+
+@engine.activity("SaveAvatar")
+def save_avatar(data: AvatarIn) -> dict:
+    raw = file_bytes(data.avatar)          # or file_path(...) for a path
+    my_storage.put(f"avatars/{data.user}.png", raw)
+    return {"saved": data.avatar.filename, "bytes": data.avatar.size}
+```
+
+```sh
+curl -F user=ada -F avatar=@cat.png http://localhost:8000/api/v1/avatars
+```
+
+- **The data holds a descriptor, never the bytes:** `id`, `filename`,
+  `content_type`, `size` and `sha256`. That's what the job store, the
+  traces and the visualizer show. An untyped activity gets it as a dict;
+  `file_bytes` and `file_path` take either.
+- **The bytes are kept in this process for an hour** (the file's `keep`),
+  or until `discard_file(...)` or `engine.close()` (an app's shutdown).
+  After that, or in another process, `file_bytes` raises `UploadGone`, a
+  410 that isn't retried. Copy what you keep into your own storage in the
+  step that gets the file.
+- **Refused before a job starts:** a body that isn't multipart, or a type
+  not in `types` (415); a file over `max_size` (413); a required file
+  missing, or a file the route doesn't name (400). The type is what the
+  client says; check the bytes yourself if it matters.
+- **Text fields** join the data as a JSON body's fields would, and an
+  `input_model` checks them.
+
+The [blueprint reference](../docs/blueprint-reference.md#files) lists every
+key. Only Python takes files for now.
+
 ## Who can see the visualizer
 
 The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs (`/docs`, `/openapi.json`, `/redoc`) show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`create_api_app(api_key=...)`), they require the key in the `X-API-Key` header instead, from anywhere. The key then guards `/execute`, `/initiate` and your declared routes too: a request without it gets 401. `/health` stays open. To guard only the tooling, leave `api_key` out and pass `tooling_authorizer=` (below). Up to 9.0.0 this paragraph said the declared routes weren't affected; they always were.

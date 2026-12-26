@@ -99,6 +99,48 @@ D39 is decided (#198) and in the core and Python, with Python tests (what a call
 D40 is decided (#200) and in the core and the Python binding, with Python tests (a guard in the host's process isn't an HTTP answer); it ships in core 0.13.0 and Python 12.0.0.
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
+D43 is proposed and in Python, with Python tests (both engines; the core ignores `files`); it would ship in Python 13.0.0.
+
+## D43: a route can take files
+
+**Proposed** (2026-12-26), on request: the tutorial's Lesson 16 lists file
+uploads among what Octopus doesn't do, as a route took a JSON body only.
+Python first; Go, Java, .NET and Rust later.
+
+**Why.** A route's body becomes the job's data, which the job store keeps,
+the traces and the visualizer show, and replays and resumes read back. A
+file's bytes in it (base64) would make every store write as large as the
+file, put the file in front of whoever can see the visualizer, and hold it
+for as long as the job is kept.
+
+**Rule.** A `POST`, `PUT` or `PATCH` route with `files` takes
+`multipart/form-data`. Each entry names a form field, with `max_size` (10
+MB), `types` (any), `required` (true), `multiple` (false), `max_count`
+(10) and `keep` (1 hour). Text fields join the data as a JSON body's fields
+would, and the route's `input_model` checks them. Each file is copied to a
+private temporary directory in the process, and the data gets its
+descriptor: `id` (128 random bits), `filename`, `content_type`, `size` and
+`sha256`, set after the query and path values so neither replaces it. A
+step reads the bytes with `file_bytes(f)` or `file_path(f)`, which need the
+descriptor's `id` and its `sha256` both. The bytes go when `keep` runs out,
+when a step calls `discard_file(f)`, or when the engine closes, after its
+background work (D42); after that, or in another process, reading raises
+`UploadGone` (410, not retried). A request the route can't take is answered
+before a job starts, with no job: 415 for a body that isn't multipart or a
+type not listed, 413 for a file over its size or a body over what the
+files allow together (plus 1 MB), 400 for a missing file, a file the route
+doesn't name, text in a file's field or too many files. A mistake in
+`files` fails the load.
+
+**Not covered.** The bytes don't outlive the process, so a job resumed
+after a restart, on another worker, or later than `keep` can't read its
+file; a step that needs the file later copies it to the host's storage. The
+type is what the client says; the bytes aren't checked. The core ignores
+`files`, so on Go, Java, .NET and Rust such a route takes JSON for now.
+
+**Versions.** A route with `files` answered a JSON body and now refuses it
+(415), and a mistake in `files` that loaded now fails: a major for Python.
+The core doesn't change.
 
 ## D42: closing waits for the jobs' last writes
 
