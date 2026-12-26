@@ -1030,10 +1030,11 @@ mod tests {
         assert_eq!(listed(), 1);
         drop(b);
         assert_eq!(listed(), 0);
-        // An in-memory database has no file.
-        let before = sql_backend::open_sqlite_files().len();
+        // An in-memory database has no file. (Not by the list's length:
+        // tests running alongside open and close their own files.)
         let mem = sql_backend::connect("sqlite", ":memory:", 1).unwrap();
-        assert_eq!(sql_backend::open_sqlite_files().len(), before);
+        let files = sql_backend::open_sqlite_files();
+        assert!(!files.iter().any(|f| f.contains(":memory:")), "{files:?}");
         // Closing an in-memory database would lose it: it stays open.
         mem.exec_batch("CREATE TABLE t (x INTEGER)").unwrap();
         mem.close();
