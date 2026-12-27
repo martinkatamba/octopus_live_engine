@@ -114,6 +114,11 @@ def blueprint_to_raw(bp: WorkflowBlueprint) -> Dict[str, Any]:
     strip_steps(raw.get("steps"))
     for ep in raw.get("api") or []:
         strip_steps(ep.get("steps"))
+        # A single file's max_count is only the default: the core, as the YAML
+        # reader, refuses one given without `multiple: true` (D45).
+        for spec in ep.get("files") or []:
+            if not spec.get("multiple"):
+                spec.pop("max_count", None)
     return _clean(raw)
 
 

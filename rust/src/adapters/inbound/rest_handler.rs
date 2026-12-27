@@ -9,12 +9,14 @@ use crate::domain::models::{EngineOptions, WorkflowBlueprint};
 use crate::domain::ports::{IVisualizerCompiler, IWorkflowEngine};
 use crate::domain::services::{
     apply_caller, apply_injections, choose_job_id, decide_tooling_access, job_id_refusal_of,
-    job_list_item, result_answer, run_declared_route, run_execute, signal_answer, webhook_answer,
-    Caller, DeclaredRoute, RouteAnswer, RouteMatcher, RouteRequest, ToolingDecision,
+    job_list_item, result_answer, run_declared_route, run_execute, run_upload_route, signal_answer,
+    webhook_answer, Caller, DeclaredRoute, RouteAnswer, RouteMatcher, RouteRequest,
+    ToolingDecision,
 };
 use crate::http::{HandlerFunc, HttpContext, Router, SseEventMessage, SSE_POLL};
 use crate::json::{Value, ValueMap};
 use crate::vmap;
+use octopus_core::uploads::{body_cap, openapi_request_body};
 
 pub type ToolingAuthorizer = Arc<dyn Fn(&mut HttpContext) -> bool + Send + Sync>;
 
@@ -24,6 +26,10 @@ pub struct RouteConfig {
     pub options: EngineOptions,
     pub tooling_authorizer: Option<ToolingAuthorizer>,
     pub registered_models: HashMap<String, Value>,
+    /// Whose files the routes' uploads are, in the process's store (D45):
+    /// the engine's ([`octopus_core::Engine::upload_owner`]), so they go
+    /// when it closes. Empty: they go when their `keep` runs out.
+    pub upload_owner: String,
 }
 
 pub fn register_live_routes(
@@ -42,6 +48,7 @@ pub fn register_live_routes(
             options: EngineOptions::default(),
             tooling_authorizer: None,
             registered_models,
+            upload_owner: String::new(),
         },
     );
 }
@@ -89,6 +96,7 @@ fn route_request(
         user_id: c.get("user_id").cloned(),
         roles: c.get("roles").cloned(),
         raw: c.query("raw") == "true" || c.query("raw") == "1",
+        uploads: Vec::new(),
     }
 }
 
@@ -194,6 +202,7 @@ pub fn register_live_routes_with_config(
     let opts = cfg.options.clone();
     let authorizer = cfg.tooling_authorizer.clone();
     let registered_models = cfg.registered_models.clone();
+    let upload_owner = cfg.upload_owner.clone();
 
     let tooling_mw: HandlerFunc = {
         let api_key = api_key.clone();
@@ -342,7 +351,14 @@ pub fn register_live_routes_with_config(
                         "parameters" => Value::Array(endpoint_params),
                     };
 
-                    if (method_lower == "post" || method_lower == "put" || method_lower == "patch")
+                    if !ep.files.is_empty() {
+                        // D45: a form with a file picker for each file, and
+                        // the input model's plain fields.
+                        op.insert(
+                            "requestBody".to_string(),
+                            openapi_request_body(&ep.files, models_clone.get(&ep.input_model)),
+                        );
+                    } else if (method_lower == "post" || method_lower == "put" || method_lower == "patch")
                         && !ep.input_model.is_empty() {
                             if !schemas.contains_key(&ep.input_model) {
                                 schemas.insert(
@@ -1030,6 +1046,50 @@ pub fn register_live_routes_with_config(
             let bp_obj = blueprint_obj.clone();
             let api_key = api_key.clone();
             let opts = opts.clone();
+
+            if !declared.endpoint.files.is_empty() {
+                // D45: the route takes multipart/form-data. The server reads
+                // up to the route's limit; the core refuses past it.
+                let cap = body_cap(&declared.endpoint.files);
+                router.allow_body_up_to(usize::try_from(cap).unwrap_or(usize::MAX));
+                let owner = upload_owner.clone();
+                router.handle(
+                    &ep_method,
+                    &gin_route,
+                    Arc::new(move |c: &mut HttpContext| {
+                        if !check_auth(c, &api_key, &opts) {
+                            return;
+                        }
+                        // The query's and the path's values; the core puts
+                        // the form's text fields under them (D32's job_id
+                        // too, after the header).
+                        let mut payload = ValueMap::new();
+                        for (k, vals) in &c.query_params {
+                            if let Some(first) = vals.first() {
+                                payload.insert(k.clone(), Value::String(first.clone()));
+                            }
+                        }
+                        for (k, v) in &c.params {
+                            payload.insert(k.clone(), Value::String(v.clone()));
+                        }
+                        let candidates = vec![c.get_header("X-Job-ID")];
+                        let content_type = c.content_type();
+                        let body = std::mem::take(&mut c.body);
+                        let answer = run_upload_route(
+                            wf_uc.as_ref(),
+                            &bp_obj,
+                            &declared,
+                            &opts,
+                            route_request(c, payload, candidates),
+                            &owner,
+                            &content_type,
+                            &body,
+                        );
+                        write_answer(c, answer);
+                    }),
+                );
+                continue;
+            }
 
             router.handle(
                 &ep_method,

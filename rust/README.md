@@ -391,6 +391,32 @@ core gains functions and the jobs gain traces.
 
 `--no-default-features` builds a memory-only engine with no dependencies.
 
+## Files
+
+A route with `files:` takes `multipart/form-data` (D45, as Python's D43).
+The activity gets each file's descriptor (`id`, `filename`,
+`content_type`, `size`, `sha256`), never its bytes, and reads them with
+`file_bytes`, or opens `file_path`:
+
+```rust
+use octopus_live_engine::{discard_file, file_bytes, Value, ValueMap};
+
+engine.register_activity("SaveAvatar", |input: &ValueMap| -> Result<ValueMap, String> {
+    let avatar = input.get("avatar").cloned().unwrap_or(Value::Null);
+    let bytes = file_bytes(&avatar)?; // `UploadGone` (410) once it isn't kept
+    // ... copy what you need into your own storage ...
+    discard_file(&avatar);
+    Ok(ValueMap::new())
+});
+```
+
+The bytes are kept in a private temporary directory in the process, for the
+file's `keep` (an hour by default), until `discard_file`, or until the
+engine closes. An upload the route can't take is answered before a job
+starts (415, 413 or 400), and the server reads a body as large as the
+route's files allow. The [blueprint reference](../docs/blueprint-reference.md#files)
+lists every key.
+
 ## Require a role
 
 `RoleAuthorizationMiddleware` lets a request through only if the caller has one

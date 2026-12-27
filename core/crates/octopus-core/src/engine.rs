@@ -62,6 +62,15 @@ pub struct Engine {
     /// Middleware registered in code as auth (D30): name to what a caller
     /// sends it.
     auth_middleware: Mutex<BTreeMap<String, String>>,
+    /// Whose uploaded files these are in the process's store (D45): they go
+    /// when the engine closes.
+    upload_owner: String,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        crate::uploads::discard_owner(&self.upload_owner);
+    }
 }
 
 impl Engine {
@@ -97,6 +106,10 @@ impl Engine {
             options: EngineOptions::default(),
             middleware_chain: Mutex::new(None),
             auth_middleware: Mutex::new(BTreeMap::new()),
+            upload_owner: crate::crypto::random_bytes(8)
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect(),
         }
     }
 
@@ -156,6 +169,11 @@ impl Engine {
             .unwrap_or_else(|| now + std::time::Duration::from_secs(100 * 365 * 86_400));
         let idle = self.pipeline_manager.wait_idle(deadline);
         self.state_store.close();
+        // The files the requests uploaded go too, once nothing is left to
+        // read them (D45).
+        if idle {
+            crate::uploads::discard_owner(&self.upload_owner);
+        }
         idle
     }
 
@@ -459,6 +477,13 @@ impl Engine {
 
     // --- Requests ---
 
+    /// Whose files this engine's requests uploaded, in the process's store
+    /// (D45): a host that runs [`crate::domain::services::run_upload_route`]
+    /// itself passes it, so they go when the engine closes.
+    pub fn upload_owner(&self) -> &str {
+        &self.upload_owner
+    }
+
     /// The declared `api:` routes of every registered blueprint.
     pub fn declared_routes(&self) -> Vec<DeclaredRoute> {
         declared_routes(&self.list_blueprints())
@@ -482,6 +507,37 @@ impl Engine {
             route,
             &self.options,
             req,
+        )
+    }
+
+    /// Runs a declared route that takes files (`files:`, D43, D45) on a
+    /// `multipart/form-data` body: `content_type` is the request's header,
+    /// `body` all of it (a host refuses a `Content-Length` over
+    /// [`crate::uploads::body_cap`] before reading it, and reads no more).
+    /// The form's text fields go under `req.payload`'s values (the query's
+    /// and the path's), and each file's descriptor over them; a text field
+    /// `job_id` is a candidate after the host's (D32). An upload the route
+    /// can't take is answered 415, 413 or 400 before a job starts, and keeps
+    /// nothing. A route without files runs as [`Engine::call_route`].
+    pub fn call_route_upload(
+        &self,
+        route: &DeclaredRoute,
+        req: RouteRequest,
+        content_type: &str,
+        body: &[u8],
+    ) -> RouteAnswer {
+        let Ok(bp) = self.blueprint_repo.get_blueprint(&route.workflow_name) else {
+            return self.call_route(route, req);
+        };
+        crate::domain::services::run_upload_route(
+            self.pipeline_manager.as_ref(),
+            &bp,
+            route,
+            &self.options,
+            req,
+            &self.upload_owner,
+            content_type,
+            body,
         )
     }
 

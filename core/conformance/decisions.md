@@ -101,6 +101,42 @@ D41 is decided (#202) and in the core, the Python binding and Python, with core 
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
+D45 is proposed (2026-12-28) and in the core, Rust and .NET (cases 067 and 068, and each SDK's own tests); Go and Java follow in their own PRs.
+
+## D45: files on every SDK
+
+**Proposed** (2026-12-28), on request after D43 and D44: a route with
+`files` takes JSON on Go, Java, .NET and Rust, so a blueprint written for
+Python's uploads answers differently on the other SDKs. Merging this PR
+decides it.
+
+**Why.** D43 left the other SDKs for later, because the core ignored
+`files`. A blueprint is meant to answer the same on every SDK, and the
+retry rule of D44 only holds where the engine that takes the files lists
+them.
+
+**Rule.** D43 and D44 as written, on every SDK. The core reads `files`
+when a blueprint loads and refuses the same mistakes Python does, with the
+same messages (case 068). It takes a route's multipart body, keeps the
+files and answers what it refuses, so Rust and .NET (and Python on the
+core, which keeps its own reader) give the same answers, descriptors and
+OpenAPI form (case 067). Each SDK reads a file the same way: Rust's
+`file_bytes`, `file_path` and `discard_file`, and .NET's
+`UploadedFiles.ReadBytes`, `GetPath` and `Discard`; reading a file that
+isn't kept any more raises `UploadGone` (410). Go and Java take files
+natively, in their own PRs; until then 067 and 068 stay pending for them.
+
+**Not covered.** As D43: the bytes don't outlive the process. On .NET, a
+blueprint built in code rather than loaded from YAML carries no `files`
+(the model has no such field), so such a route takes JSON.
+
+**Versions.** A route with `files` answered a JSON body and now refuses it
+(415), and a mistake in `files` that loaded now fails: a minor for the
+core, and a major for Rust and .NET. Rust's `APIEndpointConfig` gains
+`files` and `files_error`, so code that builds it as a struct literal
+needs `..Default::default()`. Python's engine doesn't change; Python on the
+core needs the core's release, and leaves a single file's default
+`max_count` out of the blueprint it hands the core.
 
 ## D44: a retried upload is the same request
 

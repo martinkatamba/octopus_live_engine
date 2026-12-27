@@ -170,6 +170,29 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
         byte* body, nuint bodyLen, out OctopusBuf output);
 
+    /// <summary>What a declared route takes as files (D45): JSON null, or <c>{files, body_cap, request_body}</c>. Not in libraries before core 0.17.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_route_files(
+        IntPtr engine, string workflow, string method, string route, out OctopusBuf output);
+
+    /// <summary>Takes a request's files (D45): <c>{"form": {fields, files, descriptors}}</c> or <c>{"refused": {status, headers, body}}</c>.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_upload_take(
+        IntPtr engine, string workflow, string method, string route, string? contentType,
+        byte* body, nuint bodyLen, out OctopusBuf output);
+
+    /// <summary>The answer to a body over a route's <c>body_cap</c> (D45).</summary>
+    [LibraryImport(Library)]
+    internal static partial int octopus_upload_too_large(ulong bodyCap, out OctopusBuf output);
+
+    /// <summary>Where an uploaded file is kept (D45), as a JSON string; <see cref="ErrNotFound"/> once it's gone.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_upload_path(string descriptorJson, out OctopusBuf output);
+
+    /// <summary>Lets go of an uploaded file now (D45).</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_upload_discard(string descriptorJson);
+
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_save_state(IntPtr engine, string stateJson);
 

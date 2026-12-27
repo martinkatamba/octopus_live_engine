@@ -1,0 +1,12 @@
+workflow_name: conf_route_files_load
+version: "1.0.0"
+api:
+  - route: /api/conf/avatar
+    method: GET
+    files:
+      - name: avatar
+        max_size: 1KB
+    steps:
+      - id: step_show
+        activity: Show
+        is_output: true

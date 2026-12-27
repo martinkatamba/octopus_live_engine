@@ -164,6 +164,7 @@ impl OctopusLiveEngine {
                 options,
                 tooling_authorizer: self.tooling_authorizer.clone(),
                 registered_models: self.models.clone(),
+                upload_owner: self.upload_owner().to_string(),
             },
         );
     }

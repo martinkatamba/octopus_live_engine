@@ -115,6 +115,14 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             : null;
     }
 
+    /// <summary>What a declared route takes as files (D45): null for a route without files,
+    /// else <c>{files, body_cap, request_body}</c>.</summary>
+    internal System.Text.Json.Nodes.JsonNode? RouteFiles(WorkflowBlueprint bp, string method, string route)
+    {
+        SyncBlueprint(bp);
+        return Core.RouteFiles(bp.WorkflowName, method, route);
+    }
+
     /// <summary>The visualizer's graph from the core, or null for an unknown workflow.</summary>
     internal async Task<string?> DiagramAsync(string workflowName, string? jobId, string? route, string? method)
     {

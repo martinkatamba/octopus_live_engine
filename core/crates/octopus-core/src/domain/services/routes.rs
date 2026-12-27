@@ -373,6 +373,11 @@ pub struct RouteRequest {
     pub roles: Option<Value>,
     /// `?raw=true`: answer with the job's traces instead of its output.
     pub raw: bool,
+    /// The descriptors of the files the request uploaded (D43, D45), each
+    /// already in `payload` under its name. The job's data lists their ids
+    /// under `_uploads`, so a retry is the same request (D44); a repeat that
+    /// runs nothing lets go of them.
+    pub uploads: Vec<Value>,
 }
 
 /// How to answer a declared route.
@@ -414,6 +419,15 @@ pub fn run_declared_route(
         req.user_id.as_ref(),
         req.roles.as_ref(),
     );
+    let upload_ids: Vec<Value> = req
+        .uploads
+        .iter()
+        .filter_map(|d| d.get("id").cloned())
+        .collect();
+    if !upload_ids.is_empty() {
+        // Set after apply_injections, which drops a client's `_uploads`.
+        payload.insert(UPLOADS.to_string(), Value::Array(upload_ids.clone()));
+    }
 
     let start = Instant::now();
     let res = engine.execute_endpoint_sync(
@@ -424,6 +438,20 @@ pub fn run_declared_route(
         payload,
     );
     let duration_ms = start.elapsed().as_micros() as f64 / 1000.0;
+    if !upload_ids.is_empty() {
+        // A repeat (D32) is answered, or refused, without a run: no activity
+        // reads this request's files (D44).
+        let ran = match &res {
+            Ok(st) => st.data.get(UPLOADS) == Some(&Value::Array(upload_ids.clone())),
+            Err((Some(st), _)) => st.data.get(UPLOADS) == Some(&Value::Array(upload_ids.clone())),
+            Err((None, _)) => false,
+        };
+        if !ran {
+            for d in &req.uploads {
+                crate::uploads::discard_file(d);
+            }
+        }
+    }
 
     let mut headers = BTreeMap::new();
     let mut job_headers = |st: &ExecutionState| {
@@ -501,6 +529,52 @@ pub fn run_declared_route(
         headers,
         body,
     }
+}
+
+/// Runs a declared route that takes files (`files:`, D43, D45) on a
+/// `multipart/form-data` body, and builds the answer as
+/// [`run_declared_route`] does. `content_type` is the request's header and
+/// `body` all of it: a host refuses a `Content-Length` over
+/// [`crate::uploads::body_cap`] before it reads the body, and reads no more.
+/// The form's text fields go under `req.payload`'s values (the query's and
+/// the path's), and each file's descriptor over them; a text field `job_id`
+/// is a candidate after the host's (D32). The files are kept in the
+/// process's store under `owner` (the engine's), which lets go of them when
+/// the engine closes. An upload the route can't take is answered 415, 413
+/// or 400 before a job starts, and keeps nothing. A route without files
+/// runs as [`run_declared_route`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_upload_route(
+    engine: &dyn IWorkflowEngine,
+    bp: &WorkflowBlueprint,
+    route: &DeclaredRoute,
+    opts: &EngineOptions,
+    mut req: RouteRequest,
+    owner: &str,
+    content_type: &str,
+    body: &[u8],
+) -> RouteAnswer {
+    if route.endpoint.files.is_empty() {
+        return run_declared_route(engine, bp, route, opts, req);
+    }
+    let up = match crate::uploads::take(&route.endpoint.files, owner, content_type, body) {
+        Ok(up) => up,
+        Err(refusal) => return upload_refused(refusal),
+    };
+    if let Some(Value::String(id)) = up.fields.get("job_id") {
+        req.job_id_candidates.push(id.clone());
+    }
+    let mut payload = up.fields;
+    for (k, v) in std::mem::take(&mut req.payload).into_iter() {
+        payload.insert(k, v);
+    }
+    // Last, so neither the query nor the path replaces a file.
+    for (k, v) in up.files.into_iter() {
+        payload.insert(k, v);
+    }
+    req.payload = payload;
+    req.uploads = up.descriptors;
+    run_declared_route(engine, bp, route, opts, req)
 }
 
 /// Runs a workflow for `POST <prefix>/execute` and builds the answer: the
@@ -682,6 +756,21 @@ fn current_wait(bp: &WorkflowBlueprint, state: &ExecutionState) -> Option<Signal
 /// Where a job is looked up (D24): `<prefix>/result/<job_id>`.
 pub fn status_url(bp: &WorkflowBlueprint, job_id: &str) -> String {
     format!("{}/result/{}", bp.api_prefix(), job_id)
+}
+
+/// An upload a route can't take (D43, D45), answered before a job starts:
+/// `{error, detail, status_code}`, with no job ID.
+pub fn upload_refused(refusal: crate::uploads::Refusal) -> RouteAnswer {
+    let (status, error, detail) = refusal;
+    RouteAnswer {
+        status,
+        headers: BTreeMap::new(),
+        body: Value::Object(vmap! {
+            "error" => error,
+            "detail" => detail,
+            "status_code" => status as i64,
+        }),
+    }
 }
 
 fn error_answer(status: u16, error: &str, detail: &str) -> RouteAnswer {

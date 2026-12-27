@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Octopus.LiveEngine.Domain.Models;
 using Octopus.LiveEngine.Domain.Ports;
 
@@ -239,6 +240,63 @@ internal sealed unsafe class CoreEngine : IDisposable
         }
         return Answer(status, buf) ?? throw LastError(status);
     }
+
+    // --- Uploaded files (D45) ---
+
+    /// <summary>What a declared route takes as files: null for a route without files, else
+    /// <c>{files, body_cap, request_body}</c> as JSON.</summary>
+    public JsonNode? RouteFiles(string workflow, string method, string route)
+    {
+        var status = NativeMethods.octopus_route_files(Ptr, workflow, method, route, out var buf);
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        Check(status);
+        return JsonNode.Parse(text);
+    }
+
+    /// <summary>Takes a request's files for a declared route: <c>{"form": ...}</c>, or
+    /// <c>{"refused": ...}</c> with the answer to send.</summary>
+    public JsonNode UploadTake(string workflow, string method, string route, string? contentType, byte[] body)
+    {
+        int status;
+        OctopusBuf buf;
+        fixed (byte* p = body)
+        {
+            status = NativeMethods.octopus_upload_take(Ptr, workflow, method, route, contentType, p, (nuint)body.Length, out buf);
+        }
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        Check(status);
+        return JsonNode.Parse(text)!;
+    }
+
+    /// <summary>The answer to a body over a route's <c>body_cap</c>.</summary>
+    public static CoreAnswer UploadTooLarge(long bodyCap)
+    {
+        var status = NativeMethods.octopus_upload_too_large((ulong)Math.Max(0, bodyCap), out var buf);
+        var text = NativeMethods.Take(buf);
+        Check(status);
+        return CoreAnswer.Parse(text);
+    }
+
+    /// <summary>Where an uploaded file is kept; null once it's gone, with the core's message.</summary>
+    public static string? UploadPath(string descriptorJson, out string gone)
+    {
+        gone = "";
+        var status = NativeMethods.octopus_upload_path(descriptorJson, out var buf);
+        var text = NativeMethods.Take(buf);
+        if (status == NativeMethods.ErrNotFound)
+        {
+            gone = LastErrorJson().Message;
+            return null;
+        }
+        Check(status);
+        return JsonSerializer.Deserialize<string>(text);
+    }
+
+    /// <summary>Lets go of an uploaded file now.</summary>
+    public static void UploadDiscard(string descriptorJson) =>
+        Check(NativeMethods.octopus_upload_discard(descriptorJson));
 
     // The core's {status, headers, body}; null when it found no such job or workflow.
     private CoreAnswer? Answer(int status, OctopusBuf buf)

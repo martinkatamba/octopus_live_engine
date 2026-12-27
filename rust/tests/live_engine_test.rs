@@ -320,6 +320,7 @@ fn test_rust_declarative_multi_route_api() {
                         ..Default::default()
                     },
                 ],
+                ..Default::default()
             },
             APIEndpointConfig {
                 route: "/api/v1/checkout/quick-tax".to_string(),
@@ -336,6 +337,7 @@ fn test_rust_declarative_multi_route_api() {
                     is_output: true,
                     ..Default::default()
                 }],
+                ..Default::default()
             },
         ],
         ..Default::default()

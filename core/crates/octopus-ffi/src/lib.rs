@@ -212,3 +212,5 @@ pub unsafe extern "C" fn octopus_buf_free(buf: OctopusBuf) {
 mod tests;
 #[cfg(test)]
 mod tests_signal;
+#[cfg(test)]
+mod tests_upload;

@@ -58,6 +58,21 @@ fn register(engine: &OctopusLiveEngine, name: String, script: Vec<Value>, calls:
                 out.insert(k.clone(), v);
             }
         }
+        // D43, D45: the bytes of the file whose descriptor is in `src`, as text.
+        if let Some(Value::Object(read)) = entry.get("read_file") {
+            for (k, src) in read {
+                let d = src
+                    .as_str()
+                    .and_then(|s| input.get(s))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let bytes = octopus_live_engine::file_bytes(&d)?;
+                out.insert(
+                    k.clone(),
+                    Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                );
+            }
+        }
         if let Some(Value::Object(ret)) = entry.get("return") {
             out.extend(ret.clone());
         }

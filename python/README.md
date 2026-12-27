@@ -856,7 +856,7 @@ curl -F user=ada -F avatar=@cat.png http://localhost:8000/api/v1/avatars
   `id`. Before D44 such a retry got `422 JobIdReused`.
 
 The [blueprint reference](../docs/blueprint-reference.md#files) lists every
-key. Only Python takes files for now.
+key. Rust and .NET take files too (D45); Go and Java don't yet.
 
 ## Who can see the visualizer
 

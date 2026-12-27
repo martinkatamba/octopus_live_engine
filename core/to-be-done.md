@@ -3129,9 +3129,13 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.16.0, then `octopus-live-wire` 14.0.0).
-- [ ] Files on the other SDKs (D43): Go, Java, .NET and Rust ignore
-      `files`. Each needs its own multipart parsing and a place for the
-      bytes; the core could check `files` at load for all of them.
+- [ ] Decide D45 (files on every SDK): the core reads `files` at load,
+      takes a route's multipart body and keeps the files, for Rust and
+      .NET (cases 067, 068). Merging its PR decides it.
+- [ ] D45 for Go: native multipart, a store, `_uploads` in the
+      fingerprint, the OpenAPI form, `FileBytes`/`FilePath`/`DiscardFile`
+      and `UploadGone` (410). Then drop go from 067/068's pending.
+- [ ] D45 for Java: the same. Then drop java from 067/068's pending.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
