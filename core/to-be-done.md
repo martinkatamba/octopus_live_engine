@@ -3107,6 +3107,10 @@ through the Python SDK.
          deployment finds `octopus-core` 0.15.0 already there and uploads
          nothing (it warns), then `pypi-wire` uploads `octopus-live-wire`
          13.0.0.
+- [ ] Decide D44, a retried upload is the same request (proposed
+      2026-12-27, the tutorial's issue 39). In the core and Python: the
+      fingerprint counts a file the engine listed under `_uploads` without
+      its id. A minor for the core, a major for Python.
 - [ ] Files on the other SDKs (D43): Go, Java, .NET and Rust ignore
       `files`. Each needs its own multipart parsing and a place for the
       bytes; the core could check `files` at load for all of them.

@@ -19,6 +19,11 @@ from typing import Any, Dict, Optional
 #: and the visualizer leave it out; activities see it.
 JOB_ORIGIN = "_job_origin"
 
+#: The data key holding the ids of the files a request uploaded (D43, D44),
+#: set by the engine: the fingerprint counts each of those files by what the
+#: client sent, without its id.
+UPLOADS = "_uploads"
+
 _REFUSAL_MESSAGES = {
     "JobIdReused": "Job ID '{}' was already used for a different request.",
     "JobInProgress": "Job '{}' is still running.",
@@ -39,7 +44,9 @@ def request_origin(payload: Dict[str, Any]) -> Dict[str, Any]:
     `_`, which the engine and its middleware own, and those holding what
     middleware recorded for them, under `_injected_<key>` or in
     `_auth_claims` (a token's claims copied under their bare names, whose
-    `iat` and `exp` change with every token)."""
+    `iat` and `exp` change with every token). A file the request uploaded,
+    one whose descriptor's id is listed under `_uploads`, counts without that
+    id, which the engine gives each upload (D44)."""
     claims = payload.get("_auth_claims")
     if not isinstance(claims, dict):
         claims = {}
@@ -49,8 +56,20 @@ def request_origin(payload: Dict[str, Any]) -> Dict[str, Any]:
         return (payload.get(f"_injected_{k}", missing) == v
                 or claims.get(k, missing) == v)
 
+    uploads = payload.get(UPLOADS)
+    ids = {i for i in uploads if isinstance(i, str)} if isinstance(uploads, list) else set()
+
+    def as_sent(v: Any) -> Any:
+        # An uploaded file as the client sent it (D44): its descriptor
+        # without the id the engine gave it, new with each upload.
+        if isinstance(v, dict) and v.get("id") in ids:
+            return {k: x for k, x in v.items() if k != "id"}
+        if isinstance(v, list):
+            return [as_sent(x) for x in v]
+        return v
+
     sent = {
-        k: v for k, v in payload.items()
+        k: as_sent(v) for k, v in payload.items()
         if not (isinstance(k, str) and k.startswith("_"))
         and k not in ("job_id", "client_ip", "client_host")
         and not from_middleware(k, v)

@@ -100,6 +100,38 @@ D40 is decided (#200) and in the core and the Python binding, with Python tests 
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
+D44 is proposed and in the core and Python, with core and Python tests (both engines).
+
+## D44: a retried upload is the same request
+
+**Proposed** (2026-12-27), from the tutorial's issue 39 (found with Lesson
+19 on 13.0.0: ana attaches `broken-mug.png` under `X-Job-ID: photo-1` and
+gets `201`; she sends the same photo, with the same note, under the same ID
+and gets `422 JobIdReused`). Merging its PR decides it.
+
+**Why.** D32 answers a repeat of the same request from the same caller with
+the first answer, so a client whose first try timed out can send it again
+safely. D43 gives each upload a new descriptor `id`, and the descriptor sits
+in the data under the file's name, where the fingerprint counts it. So an
+upload never repeats: the retry is refused, and the client's only way on is
+a new job ID, which attaches the file twice if the first try got through.
+
+**Rule.** The SDK that took a request's files lists the ids it gave them in
+the data under `_uploads`. The fingerprint counts a value whose `id` is
+listed there (a descriptor, or one in a list of them) without that `id`: by
+its `filename`, `content_type`, `size` and `sha256`, which is what the client
+sent. A repeat that runs nothing, the first answer again or a refusal,
+discards the files it sent at once. A client can't send `_uploads`: the
+engine drops it, as it drops `_injected_*` (on the core, `apply_injections`).
+
+**Not covered.** An object a client sends itself keeps its `id` in the
+fingerprint, even one shaped like a descriptor: only the ids the engine gave
+are left out.
+
+**Versions.** A retried upload was answered `422` and now gets the first
+answer, and a client-sent `_uploads` no longer reaches the activities: a
+minor for the core, a major for Python. Rust and .NET get the core's change;
+they take no files.
 
 ## D43: a route can take files
 

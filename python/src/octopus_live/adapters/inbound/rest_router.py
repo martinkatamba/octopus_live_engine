@@ -15,7 +15,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from ...domain.models.models import ApiEndpointConfig, BaseWorkflowPayload, ExecutionState, ExecutionStatus, WorkflowBlueprint
 from ...domain.ports.inbound import ILiveWorkflowUseCase, IVisualizerUseCase
 from ...domain.services.answer_code import compensation_failed, error_status_code, failure_code, is_job_id_refusal, settled_by as settle_trace
-from ...domain.services.job_ids import new_job_id
+from ...domain.services.job_ids import UPLOADS, new_job_id
 from ...uploads import TooLarge, _store as upload_store, type_allowed
 from .tooling_access import ToolingGuard, presented_api_key
 from .visualizer_html import VisualizerHtmlRenderer
@@ -242,9 +242,9 @@ def create_live_router(
 
     def extract_injections(request: Request, payload: Dict[str, Any]) -> None:
         """What trusted middleware set wins over the request, as in the core's
-        `apply_injections`: a client can't send `_injected_*`, `_auth_claims`
-        or its own address, and can't replace an injected value."""
-        for k in [k for k in payload if isinstance(k, str) and (k.startswith("_injected_") or k == "_auth_claims")]:
+        `apply_injections`: a client can't send `_injected_*`, `_auth_claims`,
+        `_uploads` (D44) or its own address, and can't replace an injected value."""
+        for k in [k for k in payload if isinstance(k, str) and (k.startswith("_injected_") or k in ("_auth_claims", UPLOADS))]:
             del payload[k]
 
         # 1. Values from auth middlewares (BearerAuthAndClaimsMiddleware maps
@@ -682,10 +682,16 @@ def create_live_router(
                 in_model_cls = models.get(endpoint_cfg.input_model) if (endpoint_cfg.input_model and models) else None
                 out_model_cls = models.get(endpoint_cfg.output_model) if (endpoint_cfg.output_model and models) else None
 
-                async def _run_declared(request: Request, response: Response, payload: Dict[str, Any], job_id: str):
-                    """Runs the route's job on the request's data and answers it."""
+                async def _run_declared(request: Request, response: Response, payload: Dict[str, Any], job_id: str,
+                                        uploads: Optional[List[Dict[str, Any]]] = None):
+                    """Runs the route's job on the request's data and answers it.
+                    `uploads`: the descriptors of the files the request sent (D43)."""
                     payload["job_id"] = job_id
                     extract_injections(request, payload)
+                    upload_ids = [d["id"] for d in uploads or []]
+                    if upload_ids:
+                        # The fingerprint counts these files without their ids (D44).
+                        payload[UPLOADS] = upload_ids
 
                     start_time = time.perf_counter()
                     state = await workflow_use_case.execute_sync(
@@ -696,6 +702,11 @@ def create_live_router(
                         method=ep_method
                     )
                     duration_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+                    if upload_ids and (state.data or {}).get(UPLOADS) != upload_ids:
+                        # A repeat (D32): answered, or refused, without a run,
+                        # so no activity reads this request's files (D44).
+                        for d in uploads or []:
+                            upload_store.discard(d)
                     if (refused := job_id_refused(state)) is not None:
                         return refused
 
@@ -854,12 +865,12 @@ def create_live_router(
                                 payload[k] = v
                             # Last, so neither the query nor the path replaces a file.
                             payload.update(descriptors)
-                            saved = []
+                            uploaded, saved = saved, []
                         finally:
                             for d in saved:
                                 upload_store.discard(d)
                             await form.close()
-                        return await _run_declared(request, response, payload, job_id)
+                        return await _run_declared(request, response, payload, job_id, uploaded)
 
                     router.add_api_route(
                         path=ep_route,

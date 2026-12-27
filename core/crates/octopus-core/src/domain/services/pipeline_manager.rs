@@ -36,6 +36,11 @@ pub const ERR_SIGNAL_DATA: &str = "SignalDataInvalid";
 /// (`routes::public_data`), and a wait's `input` keeps it.
 pub const JOB_ORIGIN: &str = "_job_origin";
 
+/// Where a request's data lists the ids of the files it uploaded (D43,
+/// D44), set by the SDK that took them: [`request_origin`] counts each of
+/// those files by what the client sent, without its id.
+pub const UPLOADS: &str = "_uploads";
+
 /// D32's refusals of a repeated job ID, as `(error type, code)`.
 pub const JOB_ID_IN_USE: (&str, u16) = ("JobIdInUse", 409);
 pub const JOB_ID_REUSED: (&str, u16) = ("JobIdReused", 422);
@@ -50,7 +55,9 @@ pub const JOB_IN_PROGRESS: (&str, u16) = ("JobInProgress", 409);
 /// the engine and its middleware own, and those holding what middleware
 /// recorded for them, under `_injected_<key>` or in `_auth_claims` (a
 /// token's claims copied under their bare names, whose `iat` and `exp`
-/// change with every token).
+/// change with every token). A file the request uploaded, one whose
+/// descriptor's `id` is listed under `_uploads`, counts without that id,
+/// which the SDK gives each upload (D44).
 pub fn request_origin(payload: &ValueMap) -> Value {
     let claims = match payload.get("_auth_claims") {
         Some(Value::Object(c)) => Some(c),
@@ -60,6 +67,27 @@ pub fn request_origin(payload: &ValueMap) -> Value {
         payload.get(&format!("_injected_{}", k)) == Some(v)
             || claims.and_then(|c| c.get(k)) == Some(v)
     };
+    let ids: Vec<&Value> = match payload.get(UPLOADS) {
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .filter(|i| matches!(i, Value::String(_)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    // An uploaded file as the client sent it: its descriptor without the id
+    // it was given, new with each upload.
+    fn as_sent(v: &Value, ids: &[&Value]) -> Value {
+        match v {
+            Value::Object(d) if d.get("id").is_some_and(|id| ids.contains(&id)) => Value::Object(
+                d.iter()
+                    .filter(|(k, _)| k.as_str() != "id")
+                    .map(|(k, x)| (k.clone(), x.clone()))
+                    .collect(),
+            ),
+            Value::Array(items) => Value::Array(items.iter().map(|x| as_sent(x, ids)).collect()),
+            _ => v.clone(),
+        }
+    }
     let sent: ValueMap = payload
         .iter()
         .filter(|(k, v)| {
@@ -67,7 +95,7 @@ pub fn request_origin(payload: &ValueMap) -> Value {
                 && !matches!(k.as_str(), "job_id" | "client_ip" | "client_host")
                 && !from_middleware(k, v)
         })
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .map(|(k, v)| (k.clone(), as_sent(v, &ids)))
         .collect();
     let hash: String = sha256(Value::Object(sent).to_json_string().as_bytes())
         .iter()

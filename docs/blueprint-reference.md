@@ -301,6 +301,11 @@ restarted engine, another worker), gets `UploadGone`, a 410 that isn't
 retried. So a job that waits for a signal longer than `keep` can't read its
 file: copy what you need into your own storage in the first step.
 
+A client whose upload timed out can send it again under the same `X-Job-ID`:
+the same files and fields get the first answer, and the job doesn't run
+again ([Job IDs and repeats](#job-ids-and-repeats), D44). A repeat that runs
+nothing, answered or refused, lets go of the files it sent at once.
+
 A request the route can't take is answered before a job starts, with no
 `X-Job-ID`, and its files aren't kept:
 
@@ -356,7 +361,9 @@ runs nothing, and is answered by who sent it and what they sent:
   claims copied under their bare names. So a retry with a refreshed token
   (a new `iat` and `exp`) is the same request. The same request from
   another address replays; one that adds or drops a query value (`?raw=1`
-  included) is `422`.
+  included) is `422`. An uploaded [file](#files) counts by its `filename`,
+  `content_type`, `size` and `sha256`, not the `id` the engine gave it
+  (D44), so the same file sent again is the same request.
 - **A refusal** runs and saves nothing, and names nothing of the job:
 
   ```json
