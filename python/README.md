@@ -16,6 +16,26 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 14.0.0
+
+14.0.0 runs on `octopus-core` 0.16.0. It carries decision D44: a retried
+upload is the same request. It's a major because a request that was refused
+before now gets a different answer:
+
+- **A retried upload gets the first answer (D44).** A client that sends
+  the same files and fields again under the same `X-Job-ID` gets the first
+  job's answer, and the job doesn't run again. In 13.0.0 it got `422
+  JobIdReused`, because each upload's new descriptor `id` counted in the
+  request's fingerprint. Now a file counts by its `filename`,
+  `content_type`, `size` and `sha256`. Other bytes or other fields under
+  the same ID are still `422`.
+- **A repeat lets go of its files at once.** A retry that's answered from
+  the first job, or refused, deletes the copies it sent instead of keeping
+  them for the file's `keep`.
+- **`_uploads` is the engine's.** The engine lists the ids of a request's
+  files in the data under `_uploads`; a `_uploads` a client sends is
+  dropped, as `_injected_*` is.
+
 ### Upgrading to 13.0.0
 
 13.0.0 runs on `octopus-core` 0.15.0, as 12.2.0 does. It carries decision

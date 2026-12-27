@@ -48,6 +48,15 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 9.4.0
+
+9.4.0 runs on `octopus-live-core` 0.16.0. Nothing changes for Rust's API:
+0.16.0 counts a file a request uploaded, one whose descriptor's `id` is
+listed under `_uploads`, without that `id` when it compares a repeated job
+ID's request (D44), and `apply_injections` drops a `_uploads` the client
+sent, as it drops `_injected_*`. Rust takes no files, so only a client that
+sends `_uploads` itself sees a difference: activities no longer get it.
+
 ## Upgrading to 9.3.0
 
 9.3.0 runs on `octopus-live-core` 0.15.0. Nothing changes for Rust: 0.15.0
