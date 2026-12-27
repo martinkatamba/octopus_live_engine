@@ -89,7 +89,8 @@ func IsJobIDRefusal(state *models.ExecutionState) bool {
 // "_", which the engine and its middleware own, and those holding what
 // middleware recorded for them, under _injected_<key> or in _auth_claims (a
 // token's claims copied under their bare names, whose iat and exp change
-// with every token).
+// with every token). A file the request uploaded, one whose descriptor's id
+// is listed under _uploads, counts without that id (D44).
 func RequestOrigin(payload map[string]interface{}) map[string]interface{} {
 	claims, _ := payload["_auth_claims"].(map[string]interface{})
 	fromMiddleware := func(k string, v interface{}) bool {
@@ -99,12 +100,44 @@ func RequestOrigin(payload map[string]interface{}) map[string]interface{} {
 		claim, ok := claims[k]
 		return ok && sameJSON(claim, v)
 	}
+	// A file the request uploaded counts as the client sent it: its
+	// descriptor without the id the engine gave it, new with each upload (D44).
+	listed := map[string]bool{}
+	if ids, ok := payload[Uploads].([]interface{}); ok {
+		for _, id := range ids {
+			if s, ok := id.(string); ok {
+				listed[s] = true
+			}
+		}
+	}
+	var asSent func(v interface{}) interface{}
+	asSent = func(v interface{}) interface{} {
+		switch d := v.(type) {
+		case map[string]interface{}:
+			if id, ok := d["id"].(string); ok && listed[id] {
+				out := make(map[string]interface{}, len(d))
+				for k, x := range d {
+					if k != "id" {
+						out[k] = x
+					}
+				}
+				return out
+			}
+		case []interface{}:
+			out := make([]interface{}, len(d))
+			for i, x := range d {
+				out[i] = asSent(x)
+			}
+			return out
+		}
+		return v
+	}
 	sent := make(map[string]interface{}, len(payload))
 	for k, v := range payload {
 		if strings.HasPrefix(k, "_") || k == "job_id" || k == "client_ip" || k == "client_host" || fromMiddleware(k, v) {
 			continue
 		}
-		sent[k] = v
+		sent[k] = asSent(v)
 	}
 	raw, _ := json.Marshal(sent) // map keys come out sorted
 	sum := sha256.Sum256(raw)

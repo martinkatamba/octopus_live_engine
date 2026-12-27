@@ -165,7 +165,8 @@ func RegisterLiveRoutesWithConfig(
 	// reserved keys can't be supplied by the client.
 	extractInjections := func(c *gin.Context, payload map[string]interface{}) {
 		for k := range payload {
-			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" {
+			// _uploads lists the files the engine took for this request (D44).
+			if strings.HasPrefix(k, "_injected_") || k == "_auth_claims" || k == services.Uploads {
 				delete(payload, k)
 			}
 		}
@@ -377,8 +378,10 @@ func RegisterLiveRoutesWithConfig(
 					"parameters":  endpointParams,
 				}
 
-				// 2. Request Body
-				if methodLower == "post" || methodLower == "put" || methodLower == "patch" {
+				// 2. Request Body: a route with files takes a form (D45).
+				if len(ep.Files) > 0 {
+					op["requestBody"] = models.OpenAPIRequestBody(ep.Files)
+				} else if methodLower == "post" || methodLower == "put" || methodLower == "patch" {
 					if ep.InputModel != "" {
 						if _, ok := schemas[ep.InputModel]; !ok {
 							schemas[ep.InputModel] = gin.H{
@@ -1147,12 +1150,28 @@ func RegisterLiveRoutesWithConfig(
 					}
 
 					payload := make(map[string]interface{})
-					if methodStr == "POST" || methodStr == "PUT" || methodStr == "PATCH" {
+					// A route with files takes multipart/form-data (D43, D45):
+					// what it can't take is answered before a job starts.
+					var upload *services.Upload
+					if len(endpoint.Files) > 0 {
+						up, refusal := takeUpload(c, endpoint.Files)
+						if refusal != nil {
+							c.AbortWithStatusJSON(refusal.Status, gin.H{
+								"error": refusal.Error, "detail": refusal.Detail, "status_code": refusal.Status,
+							})
+							return
+						}
+						upload = up
+						for k, v := range up.Fields {
+							payload[k] = v
+						}
+					} else if methodStr == "POST" || methodStr == "PUT" || methodStr == "PATCH" {
 						if !bindJSON(c, &payload) {
 							return
 						}
 					}
-					// The body's own job_id, before the query can set one (D32).
+					// The body's own job_id, before the query can set one (D32):
+					// for a route with files, the form's.
 					jobID := extractOrCreateJobID(c, payload)
 
 					// Ingest query params
@@ -1165,6 +1184,13 @@ func RegisterLiveRoutesWithConfig(
 					for _, p := range c.Params {
 						payload[p.Key] = p.Value
 					}
+					// The files' descriptors, over any field, query or path
+					// value of the same name.
+					if upload != nil {
+						for k, v := range upload.Files {
+							payload[k] = v
+						}
+					}
 
 					payload["job_id"] = jobID
 					clientIP := c.ClientIP()
@@ -1174,6 +1200,9 @@ func RegisterLiveRoutesWithConfig(
 					payload["client_host"] = clientIP
 					payload["client_ip"] = clientIP
 					extractInjections(c, payload)
+					if upload != nil {
+						payload[services.Uploads] = services.UploadIDs(upload.Descriptors)
+					}
 
 					startT := time.Now()
 					var state *models.ExecutionState
@@ -1183,6 +1212,11 @@ func RegisterLiveRoutesWithConfig(
 						state, err = epExec.ExecuteEndpointSync(c.Request.Context(), wName, &endpoint, routeStr, methodStr, payload)
 					} else {
 						state, err = workflowUseCase.ExecuteSync(c.Request.Context(), wName, payload)
+					}
+					// The files stay only when this request's job lists them
+					// (D44): a repeat or a refusal lets go of them now.
+					if upload != nil {
+						services.DiscardUnkept(state, upload.Descriptors)
 					}
 
 					durationMs := float64(time.Since(startT).Microseconds()) / 1000.0
@@ -1239,6 +1273,24 @@ func RegisterLiveRoutesWithConfig(
 			}(wfName, epCopy, statusCode, epMethod, epRoute))
 		}
 	}
+}
+
+// takeUpload reads a route's multipart body, up to what its files allow,
+// and takes its files. A body that says in Content-Length it's too large
+// isn't read.
+func takeUpload(c *gin.Context, files []models.FileSpec) (*services.Upload, *services.UploadRefusal) {
+	limit := models.BodyCap(files)
+	if c.Request.ContentLength > limit {
+		return nil, services.TooLargeBody(limit)
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, limit+1))
+	if err != nil {
+		return nil, &services.UploadRefusal{Status: http.StatusBadRequest, Error: "BadRequestException", Detail: "Malformed multipart/form-data body."}
+	}
+	if int64(len(body)) > limit {
+		return nil, services.TooLargeBody(limit)
+	}
+	return services.TakeUpload(files, c.GetHeader("Content-Type"), body)
 }
 
 func convertOpenApiRouteToGin(route string) string {

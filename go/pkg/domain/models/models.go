@@ -190,6 +190,11 @@ type APIEndpointConfig struct {
 	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
 	Tags        []string       `json:"tags,omitempty" yaml:"tags,omitempty"`
 	Steps       []WorkflowStep `json:"steps,omitempty" yaml:"steps,omitempty"`
+	// RawFiles is `files:` as the blueprint wrote it (D43, D45); Validate
+	// reads it into Files, refusing a mistake.
+	RawFiles interface{} `json:"files,omitempty" yaml:"files,omitempty"`
+	// Files are the files the route takes, as multipart/form-data.
+	Files []FileSpec `json:"-" yaml:"-"`
 }
 
 type APIEndpoints []APIEndpointConfig
@@ -860,6 +865,19 @@ func (b *WorkflowBlueprint) Validate() error {
 		if err := check(ep.Steps); err != nil {
 			return err
 		}
+	}
+	// D43, D45: a route's files, refused when they're wrong, never ignored.
+	for i := range b.API {
+		ep := &b.API[i]
+		method := strings.ToUpper(ep.Method)
+		if method == "" {
+			method = "POST"
+		}
+		files, err := ParseFiles(ep.RawFiles, fmt.Sprintf("route %s %s", method, ep.Route), method)
+		if err != nil {
+			return fmt.Errorf("blueprint %q: %s", b.WorkflowName, err)
+		}
+		ep.Files = files
 	}
 
 	// D24: a webhook's URL names its wait, so two waits with one name must

@@ -30,6 +30,7 @@ type entry struct {
 	ErrorType  string                 `json:"error_type"`
 	ErrorBases []string               `json:"error_bases"`
 	Echo       map[string]string      `json:"echo"`
+	ReadFile   map[string]string      `json:"read_file"`
 	Return     map[string]interface{} `json:"return"`
 }
 
@@ -284,6 +285,14 @@ func newEngine(dir string, c *caseFile, mu *sync.Mutex, calls map[string]int, se
 			out := map[string]interface{}{}
 			for k, src := range e.Echo {
 				out[k] = input[src]
+			}
+			// D43, D45: the bytes of the file whose descriptor is in src, as text.
+			for k, src := range e.ReadFile {
+				data, err := services.FileBytes(input[src])
+				if err != nil {
+					return nil, err
+				}
+				out[k] = string(data)
 			}
 			for k, v := range e.Return {
 				out[k] = v

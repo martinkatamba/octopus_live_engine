@@ -517,6 +517,32 @@ put this line at the top of its `main` package:
 //go:debug x509negativeserial=1
 ```
 
+## Files
+
+A route with `files:` takes `multipart/form-data` (D45, as Python's D43).
+The activity gets each file's descriptor (`id`, `filename`,
+`content_type`, `size`, `sha256`), never its bytes, and reads them with
+`octopus_live.FileBytes`, or opens `FilePath`:
+
+```go
+engine.RegisterActivity("SaveAvatar", func(ctx context.Context, in map[string]interface{}) (map[string]interface{}, error) {
+	data, err := octopus_live.FileBytes(in["avatar"]) // an UploadGone error (410) once it isn't kept
+	if err != nil {
+		return nil, err
+	}
+	// ... copy what you need into your own storage ...
+	octopus_live.DiscardFile(in["avatar"])
+	return map[string]interface{}{"size": len(data)}, nil
+})
+```
+
+The bytes are kept in a private temporary directory in the process for the
+file's `keep` (an hour by default), or until `DiscardFile`; the Go engine
+has no close, so they're not let go of before that. An upload the route
+can't take is answered before a job starts (415, 413 or 400), and
+`/openapi.json` shows the route's form. The
+[blueprint reference](../docs/blueprint-reference.md#files) lists every key.
+
 ## Who can see the visualizer
 
 The visualizer, the job history, each job's status, timeline, live stream and diagram, and the API docs show your requests' data. By default they answer only requests from the same machine; others get 403. With an API key (`octopus_live.NewLiveEngine("<key>")`), they require it in the `X-API-Key` header instead, from anywhere. The key then guards `/execute`, `/initiate` and your declared routes too: a request without it gets 401. `/health` stays open. To guard only the tooling, leave the key out and set a `ToolingAuthorizer` (below).
