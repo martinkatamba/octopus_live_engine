@@ -3135,7 +3135,10 @@ through the Python SDK.
 - [x] D45 for Go: native multipart, a store, `_uploads` in the
       fingerprint (D44), the OpenAPI form, `FileBytes`/`FilePath`/
       `DiscardFile` and `UploadGone` (410); 067 and 068 pass on Go.
-- [ ] D45 for Java: the same. Then drop java from 067/068's pending.
+- [x] D45 for Java: the same; 067 and 068 pass on Java, and no engine is
+      pending for them. Java's route matching took a named regex group for
+      each path parameter, which can't hold `_`, so a `{order_id}` route
+      never matched; it uses positional groups now.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
