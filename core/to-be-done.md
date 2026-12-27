@@ -3092,7 +3092,7 @@ through the Python SDK.
 - [x] Decide D43 (decided: #206 merged), a route can take files
       (proposed 2026-12-26). In Python (both engines), with
       `python-multipart` as a new dependency; it ships in the D43 release.
-- [ ] Publish the D43 release (prepared 2026-12-27). A major for Python
+- [x] Publish the D43 release (prepared and published 2026-12-27). A major for Python
       only: a route with `files:` takes `multipart/form-data` and refuses a
       JSON body (415), and a mistake in `files` fails the load (D43).
       - Python `octopus-live-wire` 13.0.0, still pinning
@@ -3107,10 +3107,28 @@ through the Python SDK.
          deployment finds `octopus-core` 0.15.0 already there and uploads
          nothing (it warns), then `pypi-wire` uploads `octopus-live-wire`
          13.0.0.
-- [ ] Decide D44, a retried upload is the same request (proposed
-      2026-12-27, the tutorial's issue 39). In the core and Python: the
-      fingerprint counts a file the engine listed under `_uploads` without
-      its id. A minor for the core, a major for Python.
+- [x] Decide D44 (decided: #208 merged), a retried upload is the same
+      request (proposed 2026-12-27, the tutorial's issue 39). In the core
+      and Python; it ships in the D44 release.
+- [ ] Publish the D44 release (prepared 2026-12-27). A minor for the core,
+      a major for Python: a retried upload under the same `X-Job-ID` gets
+      the first answer instead of `422 JobIdReused`, and a client-sent
+      `_uploads` is dropped (D44). With it, the tutorial's 39 is fixed.
+      - `octopus-live-core` and `octopus-live-ffi` 0.16.0, and the Python
+        binding `octopus-core` 0.16.0. The C contract stays version 1:
+        nothing in the FFI changes. The core crate adds
+        `pipeline_manager::UPLOADS`.
+      - Python `octopus-live-wire` 14.0.0, pinning `octopus-core==0.16.0`.
+      - Rust SDK `octopus_live_engine` 9.4.0: on core 0.16.0 (its pin
+        `^0.15.0` doesn't take 0.16.0), nothing else changes.
+      - .NET, Java and Go don't change.
+      `python/uv.lock` is relocked once `octopus-core` 0.16.0 is on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.16.0, then `octopus-live-wire` 14.0.0).
 - [ ] Files on the other SDKs (D43): Go, Java, .NET and Rust ignore
       `files`. Each needs its own multipart parsing and a place for the
       bytes; the core could check `files` at load for all of them.

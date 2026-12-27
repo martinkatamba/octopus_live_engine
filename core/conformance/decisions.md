@@ -100,14 +100,14 @@ D40 is decided (#200) and in the core and the Python binding, with Python tests 
 D41 is decided (#202) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.14.0 and Python 12.1.0.
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
-D44 is proposed and in the core and Python, with core and Python tests (both engines).
+D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
 
 ## D44: a retried upload is the same request
 
-**Proposed** (2026-12-27), from the tutorial's issue 39 (found with Lesson
+**Decided** (#208 merged; proposed 2026-12-27), from the tutorial's issue 39 (found with Lesson
 19 on 13.0.0: ana attaches `broken-mug.png` under `X-Job-ID: photo-1` and
 gets `201`; she sends the same photo, with the same note, under the same ID
-and gets `422 JobIdReused`). Merging its PR decides it.
+and gets `422 JobIdReused`). Merging that PR decided it.
 
 **Why.** D32 answers a repeat of the same request from the same caller with
 the first answer, so a client whose first try timed out can send it again
