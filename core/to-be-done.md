@@ -3110,7 +3110,7 @@ through the Python SDK.
 - [x] Decide D44 (decided: #208 merged), a retried upload is the same
       request (proposed 2026-12-27, the tutorial's issue 39). In the core
       and Python; it ships in the D44 release.
-- [ ] Publish the D44 release (prepared 2026-12-27). A minor for the core,
+- [x] Publish the D44 release (prepared and published 2026-12-27). A minor for the core,
       a major for Python: a retried upload under the same `X-Job-ID` gets
       the first answer instead of `422 JobIdReused`, and a client-sent
       `_uploads` is dropped (D44). With it, the tutorial's 39 is fixed.
@@ -3122,7 +3122,7 @@ through the Python SDK.
       - Rust SDK `octopus_live_engine` 9.4.0: on core 0.16.0 (its pin
         `^0.15.0` doesn't take 0.16.0), nothing else changes.
       - .NET, Java and Go don't change.
-      `python/uv.lock` is relocked once `octopus-core` 0.16.0 is on PyPI.
+      `python/uv.lock` was relocked on 0.16.0 after the publish.
 
       By hand, on `main` after the merge:
       1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
