@@ -983,19 +983,46 @@ public class LiveHttpServer {
             }
         }
 
-        /** A route's multipart body, or null when it's over {@code cap} (a Content-Length that says so isn't read). */
+        /**
+         * A route's multipart body, or null when it's over {@code cap}: one
+         * whose Content-Length says so isn't kept. What's left of a refused
+         * body is read and dropped, up to {@link #DRAIN_LIMIT}, before the
+         * answer: closing a connection with unread bytes resets it on Linux,
+         * and the client loses the 413.
+         */
         private byte[] readUploadBody(HttpExchange exchange, long cap) throws IOException {
             String declared = exchange.getRequestHeaders().getFirst("Content-Length");
-            if (declared != null) {
-                try {
-                    if (Long.parseLong(declared.trim()) > cap) return null;
-                } catch (NumberFormatException ignored) {
-                    // Counted as it arrives.
-                }
-            }
             try (InputStream is = exchange.getRequestBody()) {
+                if (declared != null) {
+                    try {
+                        if (Long.parseLong(declared.trim()) > cap) {
+                            drain(is);
+                            return null;
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // Counted as it arrives.
+                    }
+                }
                 byte[] body = is.readNBytes((int) Math.min(cap + 1, Integer.MAX_VALUE - 8));
-                return body.length > cap ? null : body;
+                if (body.length > cap) {
+                    drain(is);
+                    return null;
+                }
+                return body;
+            }
+        }
+
+        /** How much of a refused body is read and dropped before the answer. */
+        private static final long DRAIN_LIMIT = 64L * 1024 * 1024;
+
+        private static void drain(InputStream is) {
+            byte[] buf = new byte[64 * 1024];
+            long left = DRAIN_LIMIT;
+            try {
+                int n;
+                while (left > 0 && (n = is.read(buf, 0, (int) Math.min(buf.length, left))) > 0) left -= n;
+            } catch (IOException ignored) {
+                // The client stopped sending: nothing left to drop.
             }
         }
 
