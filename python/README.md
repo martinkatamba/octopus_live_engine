@@ -830,6 +830,10 @@ curl -F user=ada -F avatar=@cat.png http://localhost:8000/api/v1/avatars
   client says; check the bytes yourself if it matters.
 - **Text fields** join the data as a JSON body's fields would, and an
   `input_model` checks them.
+- **A retry is safe** (D44): the same files and fields sent again under
+  the same `X-Job-ID` get the first answer, and the job doesn't run again.
+  A file counts by its name, type, size and hash, not the descriptor's
+  `id`. Before D44 such a retry got `422 JobIdReused`.
 
 The [blueprint reference](../docs/blueprint-reference.md#files) lists every
 key. Only Python takes files for now.

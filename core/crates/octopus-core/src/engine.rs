@@ -751,6 +751,7 @@ impl IActivityExecutor for ListedActivities {
 mod tests {
     use super::*;
     use crate::domain::models::{ExecutionStatus, ToolingAccess};
+    use crate::domain::services::pipeline_manager::UPLOADS;
     use crate::domain::services::{job_list_item, request_origin, RequestMeta, JOB_ORIGIN};
     use crate::vmap;
     use std::collections::BTreeMap;
@@ -3816,6 +3817,51 @@ api:
         assert_eq!(hash(&payload), hash(&client_only));
         client_only.insert("roles".into(), Value::from("partner"));
         assert_ne!(hash(&payload), hash(&client_only));
+    }
+
+    #[test]
+    fn an_uploaded_file_counts_without_the_id_it_was_given() {
+        // D44: each upload gets a new descriptor id; a retry of the same file is
+        // the same request. Only the ids listed under `_uploads` are left out.
+        let descriptor = |id: &str, sha: &str| {
+            Value::Object(vmap! {
+                "id" => id, "filename" => "mug.png", "content_type" => "image/png",
+                "size" => 3i64, "sha256" => sha,
+            })
+        };
+        let upload = |id: &str, sha: &str, listed: bool| {
+            let mut p = vmap! { "note" => "broken" };
+            p.insert("photo".into(), descriptor(id, sha));
+            p.insert(
+                "extras".into(),
+                Value::Array(vec![descriptor(&format!("{id}x"), sha)]),
+            );
+            if listed {
+                p.insert(
+                    UPLOADS.into(),
+                    Value::Array(vec![
+                        Value::from(id),
+                        Value::from(format!("{id}x").as_str()),
+                    ]),
+                );
+            }
+            p
+        };
+        let hash = |p: &ValueMap| request_origin(p).get("sha256").cloned();
+        assert_eq!(
+            hash(&upload("a1", "s1", true)),
+            hash(&upload("b2", "s1", true))
+        );
+        // Other bytes are another request.
+        assert_ne!(
+            hash(&upload("a1", "s1", true)),
+            hash(&upload("b2", "s2", true))
+        );
+        // An object the client sent itself keeps its id.
+        assert_ne!(
+            hash(&upload("a1", "s1", false)),
+            hash(&upload("b2", "s1", false))
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
 use crate::domain::services::pipeline_manager::{
     correlation_text, ERR_NO_SUSPENSION, ERR_SIGNAL_DATA, ERR_SIGNAL_MISMATCH, JOB_ID_IN_USE,
-    JOB_ID_REUSED, JOB_IN_PROGRESS, JOB_ORIGIN,
+    JOB_ID_REUSED, JOB_IN_PROGRESS, JOB_ORIGIN, UPLOADS,
 };
 use crate::json::{Value, ValueMap};
 use crate::vmap;
@@ -46,13 +46,15 @@ pub fn choose_job_id(opts: &EngineOptions, candidates: &[String]) -> String {
 /// Replaces any client-sent injection keys with the ones middleware set:
 /// each injection as `_injected_<key>`, and the auth claims as
 /// `_auth_claims`. Never under the bare names (D33): a name a client can
-/// send in the body stays what the client sent.
+/// send in the body stays what the client sent. A client-sent `_uploads`
+/// is dropped too (D44).
 pub fn apply_injections(
     payload: &mut ValueMap,
     injections: Option<&Value>,
     auth_claims: Option<&Value>,
 ) {
-    payload.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims");
+    // `_uploads` too: only an SDK that took the request's files sets it (D44).
+    payload.retain(|k, _| !k.starts_with("_injected_") && k != "_auth_claims" && k != UPLOADS);
     if let Some(Value::Object(inj)) = injections {
         for (k, v) in inj {
             payload.insert(format!("_injected_{}", k), v.clone());
@@ -1182,10 +1184,12 @@ mod tests {
         let mut payload = ValueMap::new();
         payload.insert("_injected_role".into(), Value::String("admin".into()));
         payload.insert("_auth_claims".into(), Value::String("forged".into()));
+        payload.insert(UPLOADS.into(), Value::Array(vec![Value::from("forged")]));
         let inj = Value::Object(vmap! { "user_id" => "u1" });
         apply_injections(&mut payload, Some(&inj), None);
         assert!(!payload.contains_key("_injected_role"));
         assert!(!payload.contains_key("_auth_claims"));
+        assert!(!payload.contains_key(UPLOADS));
         assert_eq!(payload["_injected_user_id"].as_str(), Some("u1"));
         // D33: never under the bare name.
         assert!(!payload.contains_key("user_id"));
