@@ -590,6 +590,31 @@ Redis can't be reached.
 
 The Java SDK has no SQLite store: `store: sqlite` is refused.
 
+## Files
+
+A route with `files:` takes `multipart/form-data` (D45, as Python's D43).
+The activity gets each file's descriptor (`id`, `filename`,
+`content_type`, `size`, `sha256`), never its bytes, and reads them with
+`UploadedFiles.fileBytes`, or opens `filePath`:
+
+```java
+import io.octopus.live.uploads.UploadedFiles;
+
+engine.registerActivity("SaveAvatar", in -> {
+    byte[] data = UploadedFiles.fileBytes(in.get("avatar")); // UploadGone (410) once it isn't kept
+    // ... copy what you need into your own storage ...
+    UploadedFiles.discardFile(in.get("avatar"));
+    return Map.of("size", data.length);
+});
+```
+
+The bytes are kept in a private temporary directory in the process for the
+file's `keep` (an hour by default), or until `discardFile`; stopping the
+server doesn't let go of them, as background activities may still read
+them. An upload the route can't take is answered before a job starts (415,
+413 or 400), and `/openapi.json` shows the route's form. The
+[blueprint reference](../docs/blueprint-reference.md#files) lists every key.
+
 ## Who can see the visualizer
 
 The visualizer, the job history, each job's status, timeline and diagram, and

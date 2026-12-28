@@ -56,6 +56,8 @@ public class PipelineManager implements ILiveWorkflowUseCase {
      * D32). Answers and the visualizer leave it out; activities see it.
      */
     public static final String JOB_ORIGIN = "_job_origin";
+    /** The data key listing the ids of the files a request uploaded (D44): the engine sets it, a client can't. */
+    public static final String UPLOADS = "_uploads";
     private static final ObjectMapper CANONICAL = new ObjectMapper()
             .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
@@ -214,11 +216,17 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         Map<String, Object> caller = new LinkedHashMap<>();
         if (payload != null) {
             Map<?, ?> claims = payload.get("_auth_claims") instanceof Map<?, ?> m ? m : Map.of();
+            // A file the request uploaded counts as the client sent it: its
+            // descriptor without the id the engine gave it (D44).
+            java.util.Set<Object> listed = new java.util.HashSet<>();
+            if (payload.get(UPLOADS) instanceof List<?> ids) {
+                for (Object id : ids) if (id instanceof String) listed.add(id);
+            }
             for (Map.Entry<String, Object> e : payload.entrySet()) {
                 String k = e.getKey();
                 if (k.startsWith("_") || "job_id".equals(k) || "client_ip".equals(k) || "client_host".equals(k)) continue;
                 if (fromMiddleware(payload, claims, k, e.getValue())) continue;
-                sent.put(k, e.getValue());
+                sent.put(k, asSent(e.getValue(), listed));
             }
             userId = claims.get("sub");
             caller.put("auth", payload.get("_injected_auth"));
@@ -232,6 +240,21 @@ public class PipelineManager implements ILiveWorkflowUseCase {
         origin.put("caller", caller);
         origin.put("sha256", sha256(canonical(sent)));
         return origin;
+    }
+
+    /** An uploaded file as the client sent it: its descriptor without a listed id (D44). */
+    private static Object asSent(Object value, java.util.Set<Object> listed) {
+        if (value instanceof Map<?, ?> d && d.containsKey("id") && listed.contains(d.get("id"))) {
+            Map<Object, Object> out = new LinkedHashMap<>(d);
+            out.remove("id");
+            return out;
+        }
+        if (value instanceof List<?> items) {
+            List<Object> out = new java.util.ArrayList<>(items.size());
+            for (Object x : items) out.add(asSent(x, listed));
+            return out;
+        }
+        return value;
     }
 
     /** Whether a key holds what middleware recorded for it (decision D32). */

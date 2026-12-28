@@ -391,6 +391,13 @@ public class Runner {
                         output.put(e.getKey(), payload.get(String.valueOf(e.getValue())));
                     }
                 }
+                // D43, D45: the bytes of the file whose descriptor is in the source, as text.
+                if (entry.get("read_file") instanceof Map) {
+                    for (Map.Entry<String, Object> e : ((Map<String, Object>) entry.get("read_file")).entrySet()) {
+                        byte[] data = io.octopus.live.uploads.UploadedFiles.fileBytes(payload.get(String.valueOf(e.getValue())));
+                        output.put(e.getKey(), new String(data, java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
                 if (entry.get("return") instanceof Map) {
                     output.putAll((Map<String, Object>) entry.get("return"));
                 }

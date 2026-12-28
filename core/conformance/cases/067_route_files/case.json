@@ -1,11 +1,5 @@
 {
   "description": "D43, D45: a route with `files` takes multipart/form-data. The text fields join the job's data, and each file is kept aside: the data gets its descriptor (filename, content_type, size, sha256, an id), never its bytes, and the activity reads the bytes from the engine. A retry under the same job ID is the same request (D44): the first answer again, nothing runs. An upload the route can't take is refused before a job starts: another type or JSON 415, a missing file or too many 400, a file over its size 413.",
-  "pending": {
-    "until": "D45",
-    "engines": [
-      "java"
-    ]
-  },
   "workflow": "conf_route_files",
   "options": {
     "allow_client_job_ids": true

@@ -121,6 +121,11 @@ public class LiveHttpServer {
         return key.startsWith("_injected_") || "_auth_claims".equals(key) || PipelineManager.JOB_ORIGIN.equals(key);
     }
 
+    /** The files the engine took for this request: a client can't list them (D44). */
+    static boolean isEngineKey(String key) {
+        return isInjectedKey(key) || PipelineManager.UPLOADS.equals(key);
+    }
+
     /**
      * What trusted middleware set wins over the request (D27), as in the
      * core's {@code apply_injections}: the {@code _injected_*} keys and
@@ -130,7 +135,7 @@ public class LiveHttpServer {
      * own name (D33), and the verified token claims as {@code _auth_claims}.
      */
     static void applyInjections(Map<String, Object> payload, LiveRequestContext ctx) {
-        payload.keySet().removeIf(LiveHttpServer::isInjectedKey);
+        payload.keySet().removeIf(LiveHttpServer::isEngineKey);
         if (ctx.getClientIp() != null) {
             payload.put("client_ip", ctx.getClientIp());
             payload.put("client_host", ctx.getClientIp());
@@ -303,8 +308,10 @@ public class LiveHttpServer {
                                 ));
                                 op.put("parameters", params);
 
-                                // 2. Request Body
-                                if (("post".equals(m) || "put".equals(m) || "patch".equals(m)) && ep.getInputModel() != null && !ep.getInputModel().isEmpty()) {
+                                // 2. Request Body: a route with files takes a form (D45).
+                                if (!ep.getFiles().isEmpty()) {
+                                    op.put("requestBody", io.octopus.live.uploads.FileSpec.openApiRequestBody(ep.getFiles()));
+                                } else if (("post".equals(m) || "put".equals(m) || "patch".equals(m)) && ep.getInputModel() != null && !ep.getInputModel().isEmpty()) {
                                     String modelName = ep.getInputModel();
                                     if (!schemas.containsKey(modelName)) {
                                         Class<?> modelCls = engine.getModel(modelName);
@@ -903,7 +910,21 @@ public class LiveHttpServer {
 
             LiveRequestContext ctx = buildRequestContext(exchange, path, method, new HashMap<>());
             Map<String, Object> payload = new HashMap<>();
-            if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
+            // A route with files takes multipart/form-data (D43, D45): its body
+            // is read up to what the files allow, and taken after the
+            // middlewares; what it can't take is answered before a job starts.
+            List<io.octopus.live.uploads.FileSpec> files = ep.getFiles();
+            byte[] form = null;
+            if (!files.isEmpty()) {
+                long cap = io.octopus.live.uploads.FileSpec.bodyCap(files);
+                form = readUploadBody(exchange, cap);
+                if (form == null) {
+                    io.octopus.live.uploads.Uploads.Refusal tooLarge = io.octopus.live.uploads.Uploads.tooLargeBody(cap);
+                    sendJson(exchange, tooLarge.status(), tooLarge.body());
+                    return;
+                }
+                ctx.setRawBodyBytes(form);
+            } else if ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
                 try {
                     payload = readJsonBody(exchange, ctx);
                 } catch (OctopusMiddlewareException exc) {
@@ -927,11 +948,99 @@ public class LiveHttpServer {
                 return;
             }
 
+            io.octopus.live.uploads.Uploads.Upload upload = null;
+            if (form != null) {
+                io.octopus.live.uploads.Uploads.Taken taken = io.octopus.live.uploads.Uploads.take(
+                        files, "", exchange.getRequestHeaders().getFirst("Content-Type"), form);
+                if (taken.refusal() != null) {
+                    sendJson(exchange, taken.refusal().status(), taken.refusal().body());
+                    return;
+                }
+                upload = taken.upload();
+                // Text fields, then the query and path values over them, then
+                // the files' descriptors over everything; the form's job_id
+                // is a candidate after X-Job-ID.
+                Map<String, Object> withForm = new HashMap<>(upload.fields());
+                withForm.putAll(payload);
+                withForm.putAll(upload.files());
+                payload = withForm;
+                bodyJobId = upload.fields().get("job_id");
+                ctx.setBody(payload);
+            }
+
             applyInjections(payload, ctx);
+            if (upload != null) payload.put(PipelineManager.UPLOADS, upload.ids());
 
             String jobId = extractOrCreateJobId(exchange, bodyJobId, ctx);
             payload.put("job_id", jobId);
 
+            try {
+                runCustomEndpoint(exchange, bp, ep, path, method, ctx, payload, qp, jobId);
+            } finally {
+                // The files stay only when this request's job lists them
+                // (D44): a repeat or a refusal lets go of them now.
+                if (upload != null) discardUnkept(jobId, upload);
+            }
+        }
+
+        /**
+         * A route's multipart body, or null when it's over {@code cap}: one
+         * whose Content-Length says so isn't kept. What's left of a refused
+         * body is read and dropped, up to {@link #DRAIN_LIMIT}, before the
+         * answer: closing a connection with unread bytes resets it on Linux,
+         * and the client loses the 413.
+         */
+        private byte[] readUploadBody(HttpExchange exchange, long cap) throws IOException {
+            String declared = exchange.getRequestHeaders().getFirst("Content-Length");
+            try (InputStream is = exchange.getRequestBody()) {
+                if (declared != null) {
+                    try {
+                        if (Long.parseLong(declared.trim()) > cap) {
+                            drain(is);
+                            return null;
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // Counted as it arrives.
+                    }
+                }
+                byte[] body = is.readNBytes((int) Math.min(cap + 1, Integer.MAX_VALUE - 8));
+                if (body.length > cap) {
+                    drain(is);
+                    return null;
+                }
+                return body;
+            }
+        }
+
+        /** How much of a refused body is read and dropped before the answer. */
+        private static final long DRAIN_LIMIT = 64L * 1024 * 1024;
+
+        private static void drain(InputStream is) {
+            byte[] buf = new byte[64 * 1024];
+            long left = DRAIN_LIMIT;
+            try {
+                int n;
+                while (left > 0 && (n = is.read(buf, 0, (int) Math.min(buf.length, left))) > 0) left -= n;
+            } catch (IOException ignored) {
+                // The client stopped sending: nothing left to drop.
+            }
+        }
+
+        private void discardUnkept(String jobId, io.octopus.live.uploads.Uploads.Upload upload) {
+            Object listed = null;
+            try {
+                ExecutionState stored = engine.getWorkflowUseCase().getExecutionState(jobId);
+                if (stored != null && stored.getData() != null) listed = stored.getData().get(PipelineManager.UPLOADS);
+            } catch (Exception ignored) {
+                // No job to check: the files go.
+            }
+            if (listed instanceof List<?> ids && ids.equals(upload.ids())) return;
+            for (Map<String, Object> d : upload.descriptors()) io.octopus.live.uploads.UploadedFiles.discardFile(d);
+        }
+
+        private void runCustomEndpoint(HttpExchange exchange, WorkflowBlueprint bp, WorkflowBlueprint.ApiEndpointConfig ep,
+                String path, String method, LiveRequestContext ctx, Map<String, Object> payload, Map<String, String> qp,
+                String jobId) throws IOException {
             long startNano = System.nanoTime();
             try {
                 ExecutionState state = engine.executeEndpointSync(bp.getWorkflowName(), ep, path, method, payload);
@@ -1412,20 +1521,24 @@ public class LiveHttpServer {
             if (routePattern == null || actualPath == null) return null;
             if (routePattern.equals(actualPath)) return new HashMap<>();
 
-            String regex = routePattern.replaceAll("\\{([^}]+)\\}", "(?<$1>[^/]+)");
-            try {
-                Pattern pattern = Pattern.compile("^" + regex + "$");
-                Matcher matcher = pattern.matcher(actualPath);
-                if (matcher.matches()) {
-                    Map<String, String> params = new HashMap<>();
-                    Matcher nameMatcher = Pattern.compile("\\{([^}]+)\\}").matcher(routePattern);
-                    while (nameMatcher.find()) {
-                        String paramName = nameMatcher.group(1);
-                        params.put(paramName, matcher.group(paramName));
-                    }
-                    return params;
-                }
-            } catch (Exception ignored) {}
+            // Positional groups: a Java group name can't hold `_`, so a named
+            // group for {order_id} never compiled and the route never matched.
+            Matcher nameMatcher = Pattern.compile("\\{([^}]+)\\}").matcher(routePattern);
+            StringBuilder regex = new StringBuilder("^");
+            List<String> names = new ArrayList<>();
+            int last = 0;
+            while (nameMatcher.find()) {
+                regex.append(Pattern.quote(routePattern.substring(last, nameMatcher.start()))).append("([^/]+)");
+                names.add(nameMatcher.group(1));
+                last = nameMatcher.end();
+            }
+            regex.append(Pattern.quote(routePattern.substring(last))).append("$");
+            Matcher matcher = Pattern.compile(regex.toString()).matcher(actualPath);
+            if (matcher.matches()) {
+                Map<String, String> params = new HashMap<>();
+                for (int i = 0; i < names.size(); i++) params.put(names.get(i), matcher.group(i + 1));
+                return params;
+            }
 
             return null;
         }

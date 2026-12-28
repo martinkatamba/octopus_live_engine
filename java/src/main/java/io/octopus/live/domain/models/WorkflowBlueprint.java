@@ -94,6 +94,16 @@ public class WorkflowBlueprint {
                     checkSettleSteps(ep.getSteps());
                 }
             }
+            // D43, D45: a route's files, refused when they're wrong, never ignored.
+            for (ApiEndpointConfig ep : api) {
+                if (ep == null) continue;
+                String m = ep.getMethod() != null && !ep.getMethod().isBlank() ? ep.getMethod().toUpperCase(java.util.Locale.ROOT) : "POST";
+                try {
+                    ep.files = io.octopus.live.uploads.FileSpec.parse(ep.rawFiles, "route " + m + " " + ep.getRoute(), m);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("blueprint \"" + workflowName + "\": " + e.getMessage());
+                }
+            }
         }
         io.octopus.live.domain.services.ConditionEvaluator.validateBlueprintConditions(this);
         io.octopus.live.domain.services.middleware.Caller.validateBlueprint(this);
@@ -423,6 +433,17 @@ public class WorkflowBlueprint {
         private String description;
         private List<String> tags = new ArrayList<>();
         private List<WorkflowStep> steps = new ArrayList<>();
+        /** {@code files:} as the blueprint wrote it (D43, D45); {@link WorkflowBlueprint#validate()} reads it. */
+        @JsonProperty("files")
+        private Object rawFiles;
+        /** The files the route takes, as multipart/form-data. */
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private List<io.octopus.live.uploads.FileSpec> files = new ArrayList<>();
+
+        public Object getRawFiles() { return rawFiles; }
+        public void setRawFiles(Object rawFiles) { this.rawFiles = rawFiles; }
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public List<io.octopus.live.uploads.FileSpec> getFiles() { return files; }
 
         public String getRoute() { return route; }
         public void setRoute(String route) { this.route = route; }
