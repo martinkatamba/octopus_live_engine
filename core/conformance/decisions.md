@@ -101,14 +101,14 @@ D41 is decided (#202) and in the core, the Python binding and Python, with core 
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
-D45 is proposed (2026-12-28) and in every engine (cases 067 and 068, and each SDK's own tests).
+D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and each SDK's own tests); it ships in core 0.17.0, Python 14.1.0, Rust 10.0.0, .NET 11.0.0, Java 11.0.0 and Go v1.11.0.
 
 ## D45: files on every SDK
 
-**Proposed** (2026-12-28), on request after D43 and D44: a route with
-`files` takes JSON on Go, Java, .NET and Rust, so a blueprint written for
-Python's uploads answers differently on the other SDKs. Merging this PR
-decides it.
+**Decided** (#211, #212 and #213 merged; proposed 2026-12-28), on request
+after D43 and D44: a route with `files` took JSON on Go, Java, .NET and
+Rust, so a blueprint written for Python's uploads answered differently on
+the other SDKs. Merging those PRs decided it.
 
 **Why.** D43 left the other SDKs for later, because the core ignored
 `files`. A blueprint is meant to answer the same on every SDK, and the

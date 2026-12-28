@@ -15,15 +15,18 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>9.0.0</version>
+    <version>11.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:9.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:11.0.0")`.
 
-6.0.0 and 7.0.0 were never published to Maven Central: 8.0.0 carries their
-changes. From 5.0.0, read [Upgrading to 8.0.0](#upgrading-to-800),
-[7.0.0](#upgrading-to-700) and [6.0.0](#upgrading-to-600).
+9.0.0 and 10.0.0 were never published to Maven Central: 11.0.0 carries
+their changes. From 8.0.0, read [Upgrading to 11.0.0](#upgrading-to-1100),
+[10.0.0](#upgrading-to-1000) and [9.0.0](#upgrading-to-900). 6.0.0 and
+7.0.0 weren't published either: 8.0.0 carries their changes. From 5.0.0,
+read [Upgrading to 8.0.0](#upgrading-to-800), [7.0.0](#upgrading-to-700)
+and [6.0.0](#upgrading-to-600).
 
 That's all a blueprint that keeps jobs in memory needs. A database, Redis or
 Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-a-database).
@@ -31,6 +34,43 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
+
+### Upgrading to 11.0.0
+
+11.0.0 carries decision D45: files on every SDK. It's a major because a
+blueprint that loaded before can now answer differently, or not load:
+
+- **A route with `files:` takes `multipart/form-data` (D45).** Java
+  ignored `files` and took JSON; now such a route refuses a JSON body
+  (`415`), and an upload it can't take is answered before a job starts
+  (`415`, `413` or `400`, with no `X-Job-ID`). See [Files](#files).
+- **A mistake in `files` fails the load**, naming the route and the file,
+  with the messages Python gives: an unknown key, a size or `keep` that
+  doesn't read, `max_count` without `multiple: true`, a name given twice
+  or one the engine sets (`job_id`, `client_ip`, `client_host`, `_…`), or
+  `files` on a route that isn't POST, PUT or PATCH.
+- **`_uploads` is the engine's.** The engine lists the ids of a request's
+  files in the data under `_uploads`; a `_uploads` a client sends is
+  dropped, as `_injected_*` is.
+
+What's new:
+
+- `io.octopus.live.uploads.UploadedFiles.fileBytes`, `filePath` and
+  `discardFile` read and drop a file from its descriptor; reading one
+  that isn't kept any more throws `UploadGone` (410), which isn't retried.
+- A retried upload under the same `X-Job-ID` gets the first answer (D44),
+  as on Python.
+- `/openapi.json` shows such a route's form: each file as `format:
+  binary`, with its types and size.
+
+What's fixed:
+
+- **A declared route with a path parameter whose name holds `_`**, such
+  as `/orders/{order_id}`, answered `404` to every request: each
+  parameter became a named regex group, which can't hold `_`. Routes
+  match by position now.
+
+See [Files on every SDK](../core/conformance/decisions.md#d45-files-on-every-sdk).
 
 ### Upgrading to 10.0.0
 

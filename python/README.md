@@ -16,6 +16,16 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 14.1.0
+
+14.1.0 runs on `octopus-core` 0.17.0. Nothing changes for Python: 0.17.0
+reads a route's `files` too (D45, files on every SDK), so Rust and .NET
+take uploads as Python does. On the core, Python still reads the
+multipart body itself, and its own load refuses a mistake in `files`
+before the core sees it. A single file's default `max_count` stays out of
+the blueprint Python hands the core, which refuses `max_count` without
+`multiple: true` as the YAML reader does.
+
 ### Upgrading to 14.0.0
 
 14.0.0 runs on `octopus-core` 0.16.0. It carries decision D44: a retried

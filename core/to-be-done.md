@@ -3007,10 +3007,10 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.10.0 origin/main && git push origin go/v1.10.0`.
-- [ ] Publish Java 10.0.0 (D36) to Maven Central: Central still has 8.0.0
-      (9.0.0 wasn't published either; 10.0.0 carries both). Run `java` on
-      `main` with `publish`, approve `maven`, then *Publish* at
-      central.sonatype.com.
+- [x] Not published as Java 10.0.0 (D36): folded into the D45 release
+      (Java 11.0.0 carries 9.0.0, 10.0.0 and D45; see "Publish the D45
+      release" under D45). Was: Publish Java 10.0.0 to Maven Central;
+      Central still has 8.0.0.
 - [x] Decide D40 (decided: #200 merged), Python refuses the core's open
       SQLite files (proposed 2026-12-26, from the tutorial's 30). In the
       core and the binding; it ships in the D40 release.
@@ -3129,9 +3129,10 @@ through the Python SDK.
          publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
       2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
          0.16.0, then `octopus-live-wire` 14.0.0).
-- [ ] Decide D45 (files on every SDK): the core reads `files` at load,
-      takes a route's multipart body and keeps the files, for Rust and
-      .NET (cases 067, 068). Merging its PR decides it.
+- [x] Decide D45 (decided: #211, #212 and #213 merged), files on every
+      SDK: the core reads `files` at load, takes a route's multipart body
+      and keeps the files, for Rust and .NET (cases 067, 068); Go and Java
+      read the body themselves. It ships in the D45 release.
 - [x] D45 for Go: native multipart, a store, `_uploads` in the
       fingerprint (D44), the OpenAPI form, `FileBytes`/`FilePath`/
       `DiscardFile` and `UploadGone` (410); 067 and 068 pass on Go.
@@ -3139,6 +3140,46 @@ through the Python SDK.
       pending for them. Java's route matching took a named regex group for
       each path parameter, which can't hold `_`, so a `{order_id}` route
       never matched; it uses positional groups now.
+- [ ] Publish the D45 release (prepared 2026-12-28). Majors for Rust, .NET
+      and Java, a minor for the core and Go: a route with `files:` takes
+      `multipart/form-data` and refuses a JSON body (415), and a mistake in
+      `files` fails the load, on every SDK (D45).
+      - `octopus-live-core` and `octopus-live-ffi` 0.17.0, and the Python
+        binding `octopus-core` 0.17.0. The C contract stays version 1: the
+        FFI adds `octopus_route_files`, `octopus_upload_take`,
+        `octopus_upload_too_large`, `octopus_upload_path`,
+        `octopus_upload_discard` and `octopus_call_route_upload`, and
+        changes none. The core crate adds the `uploads` module,
+        `crypto::random_bytes`, `APIEndpointConfig::files`/`files_error`,
+        `RouteRequest::uploads`, `routes::run_upload_route`,
+        `routes::upload_refused`, `Engine::upload_owner` and
+        `Engine::call_route_upload`.
+      - Rust SDK `octopus_live_engine` 10.0.0, on core 0.17.0; it adds
+        `file_bytes`, `file_path`, `discard_file`, `UPLOAD_GONE` and
+        `RouteConfig::upload_owner`. A struct literal of
+        `APIEndpointConfig` or `RouteConfig` needs `..Default::default()`.
+      - Python `octopus-live-wire` 14.1.0, pinning `octopus-core==0.17.0`;
+        a single file's default `max_count` stays out of the core's
+        blueprint. Python's own engine doesn't change.
+      - .NET `OctopusLiveWire` 11.0.0, carrying core 0.17.0's library; it
+        adds `UploadedFiles`, `UploadedFile` and `UploadGone`.
+      - Java `octopus-live-wire` 11.0.0 (D36 and D45, with the route
+        matching fix; pom, README, example poms, root README). Its
+        README's install snippet said 9.0.0, which was never published.
+      - Go `go/v1.11.0`.
+      Each README's "Upgrading to" section says what can break and what's
+      new. Lockfiles change only in their version lines; `python/uv.lock`
+      is relocked on `octopus-core` 0.17.0 once it's on PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.17.0, then `octopus-live-wire` 14.1.0).
+      3. NuGet: run `ffi` on `main` with `publish`, approve `nuget`.
+      4. Maven: run `java` on `main` with `publish`, approve `maven`, then
+         *Publish* at central.sonatype.com.
+      5. Go: `git tag go/v1.11.0 origin/main && git push origin go/v1.11.0`.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.

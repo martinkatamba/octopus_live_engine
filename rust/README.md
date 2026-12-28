@@ -48,6 +48,38 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 10.0.0
+
+10.0.0 runs on `octopus-live-core` 0.17.0. It carries decision D45: files
+on every SDK. It's a major because a blueprint that loaded before can now
+answer differently, or not load, and because a struct gains fields:
+
+- **A route with `files:` takes `multipart/form-data` (D45).** Rust
+  ignored `files` and took JSON; now such a route refuses a JSON body
+  (`415`), and an upload it can't take is answered before a job starts
+  (`415`, `413` or `400`, with no `X-Job-ID`). See [Files](#files).
+- **A mistake in `files` fails the load**, naming the route and the file,
+  with the messages Python gives: an unknown key, a size or `keep` that
+  doesn't read, `max_count` without `multiple: true`, a name given twice
+  or one the engine sets (`job_id`, `client_ip`, `client_host`, `_…`), or
+  `files` on a route that isn't POST, PUT or PATCH.
+- **`APIEndpointConfig` gains `files` and `files_error`, and
+  `RouteConfig` gains `upload_owner`.** Code that builds either as a
+  struct literal needs `..Default::default()`. For the core crate's own
+  users, `RouteRequest` gains `uploads`.
+
+What's new:
+
+- `file_bytes`, `file_path` and `discard_file` read and drop a file from
+  its descriptor; reading one that isn't kept any more is `UploadGone`
+  (`UPLOAD_GONE`, 410), which isn't retried.
+- A retried upload under the same `X-Job-ID` gets the first answer (D44),
+  as on Python.
+- `/openapi.json` shows such a route's form: each file as `format:
+  binary`, with its types and size.
+
+See [Files on every SDK](../core/conformance/decisions.md#d45-files-on-every-sdk).
+
 ## Upgrading to 9.4.0
 
 9.4.0 runs on `octopus-live-core` 0.16.0. Nothing changes for Rust's API:
