@@ -227,6 +227,31 @@ fn fill_random(b: &mut [u8]) -> bool {
     }
 }
 
+/// `n` random bytes, from `/dev/urandom`; where there is none (Windows), a
+/// hash of the time and a counter, which is unique but not secret.
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    let mut b = vec![0u8; n];
+    if !fill_random(&mut b) {
+        let mut filled = 0;
+        while filled < n {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let seq = JOB_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let mut seed = Vec::new();
+            seed.extend_from_slice(&nanos.to_le_bytes());
+            seed.extend_from_slice(&seq.to_le_bytes());
+            seed.extend_from_slice(&std::process::id().to_le_bytes());
+            let hash = sha256(&seed);
+            let take = (n - filled).min(32);
+            b[filled..filled + take].copy_from_slice(&hash[..take]);
+            filled += take;
+        }
+    }
+    b
+}
+
 pub fn new_job_id() -> String {
     let mut b = [0u8; 16];
     let filled = fill_random(&mut b);

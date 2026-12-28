@@ -8,7 +8,10 @@ pub mod domain;
 pub mod engine;
 pub mod http;
 
-pub use octopus_core::{crypto, json, net, vmap, yaml};
+/// Reading the files a route took (D45): an activity gets each file's
+/// descriptor in its input.
+pub use octopus_core::uploads::{discard_file, file_bytes, file_path, UPLOAD_GONE};
+pub use octopus_core::{crypto, json, net, uploads, vmap, yaml};
 
 pub use engine::OctopusLiveEngine;
 pub use http::{HandlerFunc, HttpContext, HttpRequest, HttpResponse, Router};

@@ -313,7 +313,11 @@ int32_t octopus_list_jobs(const struct OctopusEngine *engine,
 
 // The declared `api:` routes as a JSON array of
 // `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-// OpenAPI path form (`/orders/{id}`).
+// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+// `files` (each `{name, max_size, types, required, multiple, max_count,
+// keep, description}`), `body_cap`, the most its body may hold, and
+// `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`
+// form).
 //
 // # Safety
 // `engine` is a live engine and `out` writable.
@@ -334,6 +338,96 @@ int32_t octopus_call_route(const struct OctopusEngine *engine,
                            const char *route,
                            const char *request_json,
                            struct OctopusBuf *out);
+
+// Runs a declared route that takes files (`files:`, D45) on a
+// `multipart/form-data` body, and writes the answer as
+// [`octopus_call_route`] does. `request_json` is as there, its `payload`
+// holding the query's and the path's values; `content_type` is the
+// request's header and `body` its bytes, all of them: read no more than the
+// route's `body_cap` (from [`octopus_declared_routes`]), and answer a
+// longer `Content-Length` with [`octopus_upload_too_large`] instead. An
+// upload the route can't take is answered 415, 413 or 400 with no job. A
+// route without files runs as [`octopus_call_route`].
+//
+// # Safety
+// `engine` is a live engine; `method`, `route`, `request_json` and
+// `content_type` are NUL-terminated strings; `body` points to `body_len`
+// readable bytes (or is null with `body_len` 0); `out` is writable.
+int32_t octopus_call_route_upload(const struct OctopusEngine *engine,
+                                  const char *method,
+                                  const char *route,
+                                  const char *request_json,
+                                  const char *content_type,
+                                  const uint8_t *body,
+                                  size_t body_len,
+                                  struct OctopusBuf *out);
+
+// What a declared route takes as files (D45), for a host that runs the
+// route itself: `null` for a route without files, else `{files, body_cap,
+// request_body}` as [`octopus_declared_routes`] gives them. `route` is the
+// blueprint's, with or without the engine's prefix.
+//
+// # Safety
+// `engine` is a live engine; `workflow`, `method` and `route` are
+// NUL-terminated strings; `out` is writable.
+int32_t octopus_route_files(const struct OctopusEngine *engine,
+                            const char *workflow,
+                            const char *method,
+                            const char *route,
+                            struct OctopusBuf *out);
+
+// Takes a request's files for a declared route (D45), for a host that runs
+// the route itself: checks the `multipart/form-data` body against the
+// route's `files`, keeps each file under the engine (its files go when it
+// closes) and writes `{"form": {fields, files, descriptors}}`: the text
+// fields, each file's descriptor under its name (a list for `multiple`,
+// null or an empty list for an optional file left out), and every
+// descriptor. The host puts `fields` under the query's and the path's
+// values and `files` over them, lists the descriptors' ids under
+// `_uploads` after dropping a client's (D44), and discards them
+// ([`octopus_upload_discard`]) when the request runs nothing, a repeat or a
+// refusal. An upload the route can't take writes `{"refused": {status,
+// headers, body}}`, the answer to send, and keeps nothing.
+//
+// # Safety
+// `engine` is a live engine; `workflow`, `method`, `route` and
+// `content_type` are NUL-terminated strings; `body` points to `body_len`
+// readable bytes (or is null with `body_len` 0); `out` is writable.
+int32_t octopus_upload_take(const struct OctopusEngine *engine,
+                            const char *workflow,
+                            const char *method,
+                            const char *route,
+                            const char *content_type,
+                            const uint8_t *body,
+                            size_t body_len,
+                            struct OctopusBuf *out);
+
+// The answer to a body over a route's `body_cap` (D45): 413
+// `PayloadTooLargeException`, for a host that refuses the request by its
+// `Content-Length` without reading it. Written as `{status, headers, body}`.
+//
+// # Safety
+// `out` is writable.
+int32_t octopus_upload_too_large(uint64_t body_cap, struct OctopusBuf *out);
+
+// Where the uploaded file a descriptor names is kept (D45), written as the
+// JSON string of its path. `descriptor_json` is the descriptor from the
+// job's data, `{id, sha256, ...}`: it must carry the file's hash as well as
+// its id. A file that isn't kept any more returns `OCTOPUS_ERR_NOT_FOUND`,
+// with `octopus_last_error`'s type `UploadGone` and its message
+// `[UploadGone,LookupError:410] ...`: an activity that fails with that
+// message answers 410, which isn't retried.
+//
+// # Safety
+// `descriptor_json` is a NUL-terminated JSON object; `out` is writable.
+int32_t octopus_upload_path(const char *descriptor_json, struct OctopusBuf *out);
+
+// Lets go of the uploaded file a descriptor names now, instead of when its
+// `keep` runs out (D45). A file that's gone already is no error.
+//
+// # Safety
+// `descriptor_json` is a NUL-terminated JSON object.
+int32_t octopus_upload_discard(const char *descriptor_json);
 
 // The answer to a request whose job is waiting for a signal (D24): `202`
 // with `Location` (the lookup URL), `X-Job-ID` and `X-Execution-Status`,

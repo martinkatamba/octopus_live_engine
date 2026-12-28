@@ -1,0 +1,28 @@
+{
+  "description": "D43, D45: a mistake in a route's `files` is refused when the blueprint loads, never ignored: an ignored limit would take any file. Here, files on a GET route, which has no body.",
+  "pending": {
+    "until": "D45",
+    "engines": [
+      "go",
+      "java"
+    ]
+  },
+  "workflow": "conf_route_files_load",
+  "activities": {
+    "Show": [
+      {
+        "return": {
+          "shown": true
+        }
+      }
+    ]
+  },
+  "runs": [
+    {
+      "input": {},
+      "expect": {
+        "load_fails": true
+      }
+    }
+  ]
+}

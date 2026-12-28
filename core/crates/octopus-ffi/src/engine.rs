@@ -14,8 +14,8 @@ use octopus_core::domain::models::{EngineOptions, ExecutionState, LiveEvent, Mid
 use octopus_core::domain::ports::IActivityExecutor;
 use octopus_core::domain::ports::{IBlueprintRepository, IStateStore};
 use octopus_core::domain::services::{
-    build_middleware, job_list_item, paused_answer, Caller, Middleware, RequestMeta, ResponseMeta,
-    RouteAnswer, RouteRequest, ToolingDecision,
+    build_middleware, job_list_item, paused_answer, Caller, DeclaredRoute, Middleware, RequestMeta,
+    ResponseMeta, RouteAnswer, RouteRequest, ToolingDecision,
 };
 use octopus_core::json::{self, Value, ValueMap};
 use octopus_core::net::IpNet;
@@ -893,7 +893,11 @@ pub unsafe extern "C" fn octopus_list_jobs(
 
 /// The declared `api:` routes as a JSON array of
 /// `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-/// OpenAPI path form (`/orders/{id}`).
+/// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+/// `files` (each `{name, max_size, types, required, multiple, max_count,
+/// keep, description}`), `body_cap`, the most its body may hold, and
+/// `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`
+/// form).
 ///
 /// # Safety
 /// `engine` is a live engine and `out` writable.
@@ -911,13 +915,31 @@ pub unsafe extern "C" fn octopus_declared_routes(
             .declared_routes()
             .iter()
             .map(|r| {
-                Value::Object(vmap! {
+                let mut v = vmap! {
                     "workflow_name" => r.workflow_name.clone(),
                     "method" => r.method.clone(),
                     "route" => r.route.clone(),
                     "status_code" => r.status_code as i64,
                     "has_body" => r.has_body(),
-                })
+                };
+                // D45: a route with files takes multipart/form-data, and its
+                // body may be up to `body_cap` bytes.
+                if !r.endpoint.files.is_empty() {
+                    v.insert(
+                        "files".into(),
+                        Value::Array(r.endpoint.files.iter().map(|f| f.to_value()).collect()),
+                    );
+                    v.insert(
+                        "body_cap".into(),
+                        Value::Int(octopus_core::uploads::body_cap(&r.endpoint.files) as i64),
+                    );
+                    // The form, for the host's API docs (OpenAPI 3).
+                    v.insert(
+                        "request_body".into(),
+                        octopus_core::uploads::openapi_request_body(&r.endpoint.files, None),
+                    );
+                }
+                Value::Object(v)
             })
             .collect();
         write_json(out, &Value::Array(routes))?;
@@ -933,6 +955,47 @@ fn string_list(v: Option<&Value>) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The declared route `method route`, and the request `request_json` names.
+unsafe fn route_and_request(
+    e: &OctopusEngine,
+    method: *const c_char,
+    route: *const c_char,
+    request_json: *const c_char,
+) -> Result<(DeclaredRoute, RouteRequest), Error> {
+    let method = text(method, "method")?.to_uppercase();
+    let route = text(route, "route")?;
+    let req = object(json_arg(request_json, "request_json")?, "request_json")?;
+    let declared = e
+        .engine
+        .read()
+        .unwrap()
+        .declared_routes()
+        .into_iter()
+        .find(|r| r.method == method && r.route == route)
+        .ok_or_else(|| Error::not_found(format!("no declared route {} {}", method, route)))?;
+    let request = RouteRequest {
+        payload: object(
+            req.get("payload").cloned().unwrap_or(Value::Null),
+            "payload",
+        )?,
+        job_id_candidates: string_list(req.get("job_id_candidates")),
+        client_ip: req
+            .get("client_ip")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        injections: req.get("injections").cloned(),
+        auth_claims: req.get("auth_claims").cloned(),
+        auth: req.get("auth").cloned(),
+        client_id: req.get("client_id").cloned(),
+        user_id: req.get("user_id").cloned(),
+        roles: req.get("roles").cloned(),
+        raw: req.get("raw").and_then(|v| v.as_bool()).unwrap_or(false),
+        uploads: Vec::new(),
+    };
+    Ok((declared, request))
 }
 
 /// Runs a declared route and writes the answer `{status, headers, body}`.
@@ -955,36 +1018,268 @@ pub unsafe extern "C" fn octopus_call_route(
 ) -> i32 {
     guard(|| {
         let e = engine_ref(engine)?;
+        let (declared, request) = route_and_request(e, method, route, request_json)?;
+        let answer = e.engine.read().unwrap().call_route(&declared, request);
+        write_answer(out, answer)
+    })
+}
+
+/// Runs a declared route that takes files (`files:`, D45) on a
+/// `multipart/form-data` body, and writes the answer as
+/// [`octopus_call_route`] does. `request_json` is as there, its `payload`
+/// holding the query's and the path's values; `content_type` is the
+/// request's header and `body` its bytes, all of them: read no more than the
+/// route's `body_cap` (from [`octopus_declared_routes`]), and answer a
+/// longer `Content-Length` with [`octopus_upload_too_large`] instead. An
+/// upload the route can't take is answered 415, 413 or 400 with no job. A
+/// route without files runs as [`octopus_call_route`].
+///
+/// # Safety
+/// `engine` is a live engine; `method`, `route`, `request_json` and
+/// `content_type` are NUL-terminated strings; `body` points to `body_len`
+/// readable bytes (or is null with `body_len` 0); `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_call_route_upload(
+    engine: *const OctopusEngine,
+    method: *const c_char,
+    route: *const c_char,
+    request_json: *const c_char,
+    content_type: *const c_char,
+    body: *const u8,
+    body_len: usize,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let (declared, request) = route_and_request(e, method, route, request_json)?;
+        let content_type = if content_type.is_null() {
+            ""
+        } else {
+            text(content_type, "content_type")?
+        };
+        let body: &[u8] = if body_len == 0 {
+            &[]
+        } else if body.is_null() {
+            return Err(Error::argument("body is null"));
+        } else {
+            std::slice::from_raw_parts(body, body_len)
+        };
+        let answer =
+            e.engine
+                .read()
+                .unwrap()
+                .call_route_upload(&declared, request, content_type, body);
+        write_answer(out, answer)
+    })
+}
+
+/// A blueprint's declared route by the host's own `method` and `route`:
+/// the route as the blueprint gives it, or as the engine mounts it under the
+/// blueprint's prefix (`/api/v1.0.0/<workflow>/...`) when it doesn't start
+/// with `/api/`.
+fn host_route(
+    engine: &Engine,
+    workflow: &str,
+    method: &str,
+    route: &str,
+) -> Result<DeclaredRoute, Error> {
+    let bp = engine
+        .blueprint_repo
+        .get_blueprint(workflow)
+        .map_err(|_| Error::not_found(format!("no blueprint named '{}'", workflow)))?;
+    let route = if route.starts_with('/') {
+        route.to_string()
+    } else {
+        format!("/{}", route)
+    };
+    let prefixed = format!("{}/{}", bp.api_prefix(), route.trim_start_matches('/'));
+    engine
+        .declared_routes()
+        .into_iter()
+        .find(|r| {
+            r.workflow_name == workflow
+                && r.method == method
+                && (r.route == route || r.route == prefixed)
+        })
+        .ok_or_else(|| Error::not_found(format!("no declared route {} {}", method, route)))
+}
+
+/// What a declared route takes as files (D45), for a host that runs the
+/// route itself: `null` for a route without files, else `{files, body_cap,
+/// request_body}` as [`octopus_declared_routes`] gives them. `route` is the
+/// blueprint's, with or without the engine's prefix.
+///
+/// # Safety
+/// `engine` is a live engine; `workflow`, `method` and `route` are
+/// NUL-terminated strings; `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_route_files(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    method: *const c_char,
+    route: *const c_char,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
         let method = text(method, "method")?.to_uppercase();
         let route = text(route, "route")?;
-        let req = object(json_arg(request_json, "request_json")?, "request_json")?;
-        let engine = e.engine.read().unwrap();
-        let declared = engine
-            .declared_routes()
-            .into_iter()
-            .find(|r| r.method == method && r.route == route)
-            .ok_or_else(|| Error::not_found(format!("no declared route {} {}", method, route)))?;
-        let request = RouteRequest {
-            payload: object(
-                req.get("payload").cloned().unwrap_or(Value::Null),
-                "payload",
-            )?,
-            job_id_candidates: string_list(req.get("job_id_candidates")),
-            client_ip: req
-                .get("client_ip")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            injections: req.get("injections").cloned(),
-            auth_claims: req.get("auth_claims").cloned(),
-            auth: req.get("auth").cloned(),
-            client_id: req.get("client_id").cloned(),
-            user_id: req.get("user_id").cloned(),
-            roles: req.get("roles").cloned(),
-            raw: req.get("raw").and_then(|v| v.as_bool()).unwrap_or(false),
+        let r = host_route(&e.engine.read().unwrap(), workflow, &method, route)?;
+        let files = &r.endpoint.files;
+        let v = if files.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(vmap! {
+                "files" => Value::Array(files.iter().map(|f| f.to_value()).collect()),
+                "body_cap" => Value::Int(octopus_core::uploads::body_cap(files) as i64),
+                "request_body" => octopus_core::uploads::openapi_request_body(files, None),
+            })
         };
-        let answer = engine.call_route(&declared, request);
-        write_answer(out, answer)
+        write_json(out, &v)?;
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Takes a request's files for a declared route (D45), for a host that runs
+/// the route itself: checks the `multipart/form-data` body against the
+/// route's `files`, keeps each file under the engine (its files go when it
+/// closes) and writes `{"form": {fields, files, descriptors}}`: the text
+/// fields, each file's descriptor under its name (a list for `multiple`,
+/// null or an empty list for an optional file left out), and every
+/// descriptor. The host puts `fields` under the query's and the path's
+/// values and `files` over them, lists the descriptors' ids under
+/// `_uploads` after dropping a client's (D44), and discards them
+/// ([`octopus_upload_discard`]) when the request runs nothing, a repeat or a
+/// refusal. An upload the route can't take writes `{"refused": {status,
+/// headers, body}}`, the answer to send, and keeps nothing.
+///
+/// # Safety
+/// `engine` is a live engine; `workflow`, `method`, `route` and
+/// `content_type` are NUL-terminated strings; `body` points to `body_len`
+/// readable bytes (or is null with `body_len` 0); `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_upload_take(
+    engine: *const OctopusEngine,
+    workflow: *const c_char,
+    method: *const c_char,
+    route: *const c_char,
+    content_type: *const c_char,
+    body: *const u8,
+    body_len: usize,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let workflow = text(workflow, "workflow")?;
+        let method = text(method, "method")?.to_uppercase();
+        let route = text(route, "route")?;
+        let content_type = if content_type.is_null() {
+            ""
+        } else {
+            text(content_type, "content_type")?
+        };
+        let body: &[u8] = if body_len == 0 {
+            &[]
+        } else if body.is_null() {
+            return Err(Error::argument("body is null"));
+        } else {
+            std::slice::from_raw_parts(body, body_len)
+        };
+        let engine = e.engine.read().unwrap();
+        let r = host_route(&engine, workflow, &method, route)?;
+        let v = match octopus_core::uploads::take(
+            &r.endpoint.files,
+            engine.upload_owner(),
+            content_type,
+            body,
+        ) {
+            Ok(up) => Value::Object(vmap! {
+                "form" => Value::Object(vmap! {
+                    "fields" => Value::Object(up.fields),
+                    "files" => Value::Object(up.files),
+                    "descriptors" => Value::Array(up.descriptors),
+                }),
+            }),
+            Err(refusal) => {
+                let a = octopus_core::domain::services::upload_refused(refusal);
+                let headers: ValueMap = a
+                    .headers
+                    .into_iter()
+                    .map(|(k, v)| (k, Value::String(v)))
+                    .collect();
+                Value::Object(vmap! {
+                    "refused" => Value::Object(vmap! {
+                        "status" => a.status as i64,
+                        "headers" => Value::Object(headers),
+                        "body" => a.body,
+                    }),
+                })
+            }
+        };
+        write_json(out, &v)?;
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// The answer to a body over a route's `body_cap` (D45): 413
+/// `PayloadTooLargeException`, for a host that refuses the request by its
+/// `Content-Length` without reading it. Written as `{status, headers, body}`.
+///
+/// # Safety
+/// `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_upload_too_large(body_cap: u64, out: *mut OctopusBuf) -> i32 {
+    guard(|| {
+        write_answer(
+            out,
+            octopus_core::domain::services::upload_refused(octopus_core::uploads::too_large_body(
+                body_cap,
+            )),
+        )
+    })
+}
+
+/// Where the uploaded file a descriptor names is kept (D45), written as the
+/// JSON string of its path. `descriptor_json` is the descriptor from the
+/// job's data, `{id, sha256, ...}`: it must carry the file's hash as well as
+/// its id. A file that isn't kept any more returns `OCTOPUS_ERR_NOT_FOUND`,
+/// with `octopus_last_error`'s type `UploadGone` and its message
+/// `[UploadGone,LookupError:410] ...`: an activity that fails with that
+/// message answers 410, which isn't retried.
+///
+/// # Safety
+/// `descriptor_json` is a NUL-terminated JSON object; `out` is writable.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_upload_path(
+    descriptor_json: *const c_char,
+    out: *mut OctopusBuf,
+) -> i32 {
+    guard(|| {
+        let d = json_arg(descriptor_json, "descriptor_json")?;
+        let path = octopus_core::uploads::file_path(&d).map_err(|m| {
+            Error::new(
+                crate::OCTOPUS_ERR_NOT_FOUND,
+                octopus_core::uploads::UPLOAD_GONE,
+                m,
+            )
+        })?;
+        write_json(out, &Value::from(path.to_string_lossy().into_owned()))?;
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Lets go of the uploaded file a descriptor names now, instead of when its
+/// `keep` runs out (D45). A file that's gone already is no error.
+///
+/// # Safety
+/// `descriptor_json` is a NUL-terminated JSON object.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_upload_discard(descriptor_json: *const c_char) -> i32 {
+    guard(|| {
+        let d = json_arg(descriptor_json, "descriptor_json")?;
+        octopus_core::uploads::discard_file(&d);
+        Ok(OCTOPUS_OK)
     })
 }
 

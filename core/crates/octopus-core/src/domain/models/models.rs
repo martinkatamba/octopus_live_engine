@@ -541,14 +541,34 @@ pub struct APIEndpointConfig {
     pub description: String,
     pub tags: Vec<String>,
     pub steps: Vec<WorkflowStep>,
+    /// The files the route takes (`files:`, D43, D45): the route takes
+    /// `multipart/form-data`.
+    pub files: Vec<crate::uploads::FileSpec>,
+    /// A mistake in `files`, refused when the blueprint loads.
+    pub files_error: String,
 }
 
 impl APIEndpointConfig {
     pub fn from_value(v: &Value) -> Option<Self> {
         let map = v.as_object()?;
+        let method = get_str(map, "method");
+        let route = get_str(map, "route");
+        let upper = if method.is_empty() {
+            "POST".to_string()
+        } else {
+            method.to_uppercase()
+        };
+        let at = format!("route {} {}", upper, route);
+        let (files, files_error) = match crate::uploads::parse_files(map.get("files"), &at, &upper)
+        {
+            Ok(f) => (f, String::new()),
+            Err(e) => (Vec::new(), e),
+        };
         Some(Self {
-            route: get_str(map, "route"),
-            method: get_str(map, "method"),
+            files,
+            files_error,
+            route,
+            method,
             input_model: get_str(map, "input_model"),
             output_model: get_str(map, "output_model"),
             status_code: get_i64(map, "status_code").unwrap_or(0) as u16,
@@ -1014,6 +1034,13 @@ impl WorkflowBlueprint {
             return Err(format!(
                 "blueprint {:?}: allowed_initiator_roles is not supported; use an auth middleware",
                 self.workflow_name
+            ));
+        }
+        // D43, D45: a mistake in a route's `files` would take any file.
+        if let Some(ep) = self.api.iter().find(|ep| !ep.files_error.is_empty()) {
+            return Err(format!(
+                "blueprint {:?}: {}",
+                self.workflow_name, ep.files_error
             ));
         }
         // D30: how auth middlewares combine.

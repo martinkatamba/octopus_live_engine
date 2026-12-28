@@ -26,6 +26,7 @@ pub mod domain;
 pub mod engine;
 pub mod json;
 pub mod net;
+pub mod uploads;
 pub mod url;
 pub mod visualizer_html;
 mod workers;

@@ -131,6 +131,32 @@ store then doesn't replace it. The core calls your store from its own threads.
 (`persistence.temporal`). The core runs the worker when the routes are mounted,
 or when you call `StartWorkerAsync`.
 
+## Files
+
+A route with `files:` takes `multipart/form-data` (D45, as Python's D43).
+The activity gets each file's descriptor (`id`, `filename`,
+`content_type`, `size`, `sha256`), never its bytes, and reads them with
+`UploadedFiles`:
+
+```csharp
+engine.RegisterActivity("SaveAvatar", input =>
+{
+    var bytes = UploadedFiles.ReadBytes(input["avatar"]); // UploadGone (410) once it isn't kept
+    // ... copy what you need into your own storage ...
+    UploadedFiles.Discard(input["avatar"]);
+    return new Dictionary<string, object>();
+});
+```
+
+`UploadedFiles.GetPath` gives the file's path instead. The bytes are kept in
+a private temporary directory in the process, for the file's `keep` (an
+hour by default), until `Discard`, or until the engine closes. An upload the
+route can't take is answered before a job starts (415, 413 or 400), and
+`/openapi.json` shows the route's form. A blueprint built in code rather
+than loaded from YAML carries no `files`. The
+[blueprint reference](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#files)
+lists every key.
+
 ## Upgrading to 10.0.0
 
 10.0.0 carries core 0.12.0's library, with decisions D36 to D39 and the tutorial's

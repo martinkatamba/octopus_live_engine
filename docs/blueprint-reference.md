@@ -242,7 +242,7 @@ api:
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
 | `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body). Python also checks the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
-| `files` | list | — | The files the route takes, as `multipart/form-data`. Python only, from `octopus-live-wire` 13.0.0 (D43); see [Files](#files). |
+| `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust and .NET from their D45 releases; Go and Java later. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
@@ -291,7 +291,9 @@ api:
 | `keep` | seconds, or a time | `1h` | How long the bytes are kept: a number of seconds, or a number with `s`, `m` or `h`. |
 
 A step reads the bytes with `file_bytes(data["avatar"])`, or opens
-`file_path(...)` (in Python, from `octopus_live`). The job store, the
+`file_path(...)`: in Python from `octopus_live`, in Rust from
+`octopus_live_engine` (`file_bytes(&input["avatar"])`), and in .NET as
+`UploadedFiles.ReadBytes(input["avatar"])` and `UploadedFiles.GetPath(...)`. The job store, the
 traces, the visualizer and `?raw=true` hold the descriptor only. The bytes
 are kept in a private temporary directory, in the process that took the
 request, until the file's `keep` runs out, the step calls
@@ -321,11 +323,14 @@ file that says what it takes ("Takes image/png or image/jpeg, up to 5 MB."),
 and its types in the body's `encoding`. `PayloadValidationMiddleware`'s `require_json_body` refuses a
 multipart body: leave the route out of it with `excludes`.
 
-The core ignores `files`, and so do Go, Java, .NET and Rust for now: their
-route takes JSON, and a multipart body leaves the data without the files.
-A mistake in `files` (an unknown key, a `max_size` that isn't a size, a
-name given twice, `max_count` without `multiple`, files on a `GET` or
-`DELETE` route) fails the blueprint's load in Python.
+Python, the core, Rust and .NET take files (D45; the core reads the body
+for Rust and .NET, so their answers are the same). Go and Java ignore
+`files` for now: their route takes JSON, and a multipart body leaves the
+data without the files. A mistake in `files` (an unknown key, a
+`max_size` that isn't a size, a name given twice, `max_count` without
+`multiple`, files on a `GET` or `DELETE` route) fails the blueprint's load
+everywhere `files` is read. On .NET, a blueprint built in code rather than
+loaded from YAML carries no `files`.
 
 ### Job IDs and repeats
 

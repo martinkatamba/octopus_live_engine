@@ -683,3 +683,17 @@ api:
 """, Top=lambda p: {}, First=lambda p: {}, Second=lambda p: {})
     ids = {n["id"] for n in e.compile_x6_diagram("vis")["nodes"]}
     assert "node__first" in ids and "node__top" not in ids and "node__second" not in ids
+
+
+def test_a_single_files_default_max_count_stays_out_of_the_cores_blueprint():
+    # D45: the core refuses max_count without `multiple: true`, as the YAML
+    # reader does; the model's default for a single file isn't sent.
+    from octopus_live.domain.models.models import ApiEndpointConfig, FileSpec
+
+    bp = WorkflowBlueprint(
+        workflow_name="photos",
+        api=[ApiEndpointConfig(route="/photos", files=[FileSpec(name="photo"), FileSpec(name="extras", multiple=True, max_count=3)])],
+    )
+    files = blueprint_to_raw(bp)["api"][0]["files"]
+    assert "max_count" not in files[0]
+    assert files[1]["max_count"] == 3

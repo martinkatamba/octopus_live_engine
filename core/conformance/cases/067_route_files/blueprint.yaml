@@ -1,0 +1,18 @@
+workflow_name: conf_route_files
+version: "1.0.0"
+api:
+  - route: /api/conf/orders/{order_id}/photos
+    method: POST
+    status_code: 201
+    files:
+      - name: photo
+        max_size: 64
+        types: [text/plain, image/png]
+      - name: extras
+        required: false
+        multiple: true
+        max_count: 2
+    steps:
+      - id: step_attach
+        activity: Attach
+        is_output: true

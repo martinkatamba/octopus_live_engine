@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -12,6 +14,11 @@ namespace Octopus.LiveEngine.Adapters.Inbound;
 
 public static class LiveEndpointRouteExtensions
 {
+    // The engine-owned list of a request's uploaded files (D44), and where a request
+    // keeps what it took (D45).
+    private const string UploadsKey = "_uploads";
+    private const string UploadsItem = "octopus_uploads";
+
     /// <summary>D8: an <c>exceptions</c> entry matches an error by its type name, or by a
     /// case-insensitive substring of its message.</summary>
     internal static bool MatchesError(MiddlewareExceptionConfig entry, string errorName, string? message) =>
@@ -55,6 +62,66 @@ public static class LiveEndpointRouteExtensions
         // the route must not save over it. Only a client's own job ID can repeat one.
         async Task<bool> IsRepeat(string? clientJobId) =>
             clientJobId != null && await workflowUseCase.GetExecutionStateAsync(clientJobId) != null;
+
+        // A request's files stay only when its job lists them (D44, D45): a repeat replays
+        // the first job, and a refused or unsaved one keeps nothing, so their files go now.
+        async Task DiscardUnkept(HttpContext ctx)
+        {
+            if (!ctx.Items.TryGetValue(UploadsItem, out var item) || item is not ValueTuple<string, List<JsonNode?>, List<object>> taken) return;
+            var (jobId, descriptors, ids) = taken;
+            ExecutionState? stored = null;
+            try
+            {
+                stored = await workflowUseCase.GetExecutionStateAsync(jobId);
+            }
+            catch (Exception)
+            {
+                // No job to check: the files go.
+            }
+            if (stored?.Data is { } data && data.TryGetValue(UploadsKey, out var listed) && SameIds(listed, ids)) return;
+            foreach (var d in descriptors)
+            {
+                if (d != null) UploadedFiles.Discard(d);
+            }
+        }
+
+        // The core's answer for a route with files: the form, or the refusal to send. A body
+        // over the route's cap is refused unread.
+        async Task<(JsonNode? Form, IResult? Refused)> TakeUpload(HttpContext ctx, string workflow, string method, string route, long cap)
+        {
+            if (ctx.Request.ContentLength is long declared && declared > cap)
+            {
+                return (null, CoreResult(ctx, CoreEngine.UploadTooLarge(cap)));
+            }
+            if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+            {
+                limit.MaxRequestBodySize = cap + 1;
+            }
+            byte[] body;
+            try
+            {
+                using var buffer = new MemoryStream();
+                var chunk = new byte[81920];
+                int read;
+                while ((read = await ctx.Request.Body.ReadAsync(chunk, ctx.RequestAborted)) > 0)
+                {
+                    buffer.Write(chunk, 0, read);
+                    if (buffer.Length > cap) return (null, CoreResult(ctx, CoreEngine.UploadTooLarge(cap)));
+                }
+                body = buffer.ToArray();
+            }
+            catch (BadHttpRequestException)
+            {
+                // Kestrel's own limit: the body was over the cap.
+                return (null, CoreResult(ctx, CoreEngine.UploadTooLarge(cap)));
+            }
+            var taken = corePipeline.Core.UploadTake(workflow, method, route, ctx.Request.ContentType, body);
+            if (taken["refused"] is { } refused)
+            {
+                return (null, CoreResult(ctx, CoreAnswer.Parse(refused.ToJsonString())));
+            }
+            return (taken["form"], null);
+        }
 
         // A repeated job ID the core refused (D32): 409 or 422, nothing of the job and no
         // execution status. Nothing is saved. A run's refusal comes with its unsaved
@@ -118,6 +185,16 @@ public static class LiveEndpointRouteExtensions
         string ExtractClientIp(HttpContext context) => corePipeline.ClientIp(context);
 
         // Keys only trusted middleware sets; a client can't send them.
+        static bool SameIds(object? listed, List<object> ids)
+        {
+            var seen = listed switch
+            {
+                IEnumerable<object> items => items.Select(i => i?.ToString() ?? "").ToList(),
+                JsonElement { ValueKind: JsonValueKind.Array } e => e.EnumerateArray().Select(i => i.ToString()).ToList(),
+                _ => null,
+            };
+            return seen != null && seen.SequenceEqual(ids.Select(i => i.ToString() ?? ""));
+        }
         static bool IsInjectedKey(string k) => k.StartsWith("_injected_", StringComparison.Ordinal) || k == "_auth_claims";
 
         // Job data as clients may see it: without what middleware injected, or a job's
@@ -215,6 +292,8 @@ public static class LiveEndpointRouteExtensions
             {
                 payload.Remove(k);
             }
+            // The files this request uploaded are the engine's to list (D44, D45).
+            payload.Remove(UploadsKey);
             // As _injected_<key> only (D33): a name the body can send stays what the
             // client sent.
             if (ctx.Items.TryGetValue("workflow_injections", out var injObj) && injObj is Dictionary<string, object> injections)
@@ -363,8 +442,13 @@ public static class LiveEndpointRouteExtensions
                     };
                     op["parameters"] = pList;
 
-                    // Request Body
-                    if ((m == "post" || m == "put" || m == "patch") && !string.IsNullOrEmpty(ep.InputModel))
+                    // Request Body: a route with files takes multipart/form-data, as the
+                    // core describes it (D45).
+                    if (corePipeline.RouteFiles(bp, m.ToUpperInvariant(), r)?["request_body"] is { } formBody)
+                    {
+                        op["requestBody"] = formBody.DeepClone();
+                    }
+                    else if ((m == "post" || m == "put" || m == "patch") && !string.IsNullOrEmpty(ep.InputModel))
                     {
                         var modelName = ep.InputModel;
                         if (!schemas.ContainsKey(modelName))
@@ -987,6 +1071,9 @@ public static class LiveEndpointRouteExtensions
                 var epMethod = (ep.Method ?? "POST").ToUpperInvariant();
                 var epStatus = ep.StatusCode > 0 ? ep.StatusCode : 200;
                 var epTags = ep.Tags.Count > 0 ? ep.Tags.ToArray() : new[] { wfName };
+                // What the route takes as files (D45): null without `files:`.
+                var fileRoute = corePipeline.RouteFiles(bp, epMethod, ep.Route);
+                var bodyCap = fileRoute?["body_cap"]?.GetValue<long>() ?? 0;
 
                 Func<HttpContext, Task<IResult>> handler = async (HttpContext ctx) =>
                 {
@@ -1004,7 +1091,26 @@ public static class LiveEndpointRouteExtensions
                     if (!CheckAuth(ctx)) return Results.Unauthorized();
 
                     var payload = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
-                    if (epMethod is "POST" or "PUT" or "PATCH")
+                    // A route with files (D45): the core takes the multipart body, keeps
+                    // the files and answers what it refuses, before any job.
+                    List<JsonNode?>? uploads = null;
+                    Dictionary<string, object>? uploadedFiles = null;
+                    if (fileRoute != null)
+                    {
+                        var (form, refused) = await TakeUpload(ctx, wfName, epMethod, ep.Route, bodyCap);
+                        if (refused != null) return refused;
+                        foreach (var (k, v) in form!["fields"]!.AsObject())
+                        {
+                            payload[k] = UnwrapJsonElement(JsonSerializer.Deserialize<JsonElement>(v!.ToJsonString()))!;
+                        }
+                        uploadedFiles = new Dictionary<string, object>();
+                        foreach (var (k, v) in form["files"]!.AsObject())
+                        {
+                            uploadedFiles[k] = UnwrapJsonElement(JsonSerializer.Deserialize<JsonElement>(v!.ToJsonString()))!;
+                        }
+                        uploads = form["descriptors"]!.AsArray().ToList();
+                    }
+                    else if (epMethod is "POST" or "PUT" or "PATCH")
                     {
                         try
                         {
@@ -1024,7 +1130,8 @@ public static class LiveEndpointRouteExtensions
                         }
                         catch { }
                     }
-                    // The body's own job_id, before the query can set one (D32).
+                    // The body's own job_id, before the query can set one (D32): for a
+                    // route with files, the form's.
                     var clientJobId = ClientJobId(ctx, payload);
 
                     // Extract query params
@@ -1037,6 +1144,12 @@ public static class LiveEndpointRouteExtensions
                     {
                         if (rv.Value != null) payload[rv.Key] = rv.Value.ToString()!;
                     }
+                    // The files' descriptors, over any field, query or path value of the
+                    // same name.
+                    if (uploadedFiles != null)
+                    {
+                        foreach (var (k, v) in uploadedFiles) payload[k] = v;
+                    }
 
                     var jobId = clientJobId ?? JobIds.NewJobId();
                     var repeat = await IsRepeat(clientJobId);
@@ -1045,6 +1158,12 @@ public static class LiveEndpointRouteExtensions
                     payload["client_ip"] = clientIp;
                     payload["client_host"] = clientIp;
                     InjectAuthContext(ctx, payload);
+                    var uploadIds = uploads?.Select(d => (object)(d?["id"]?.GetValue<string>() ?? "")).ToList();
+                    if (uploadIds != null)
+                    {
+                        payload[UploadsKey] = uploadIds;
+                        ctx.Items[UploadsItem] = (jobId, uploads!, uploadIds);
+                    }
 
                     var sw = Stopwatch.StartNew();
                     ExecutionState state;
@@ -1351,6 +1470,21 @@ public static class LiveEndpointRouteExtensions
                     return Results.Json(outData, statusCode: answerCode);
 
                 };
+                if (fileRoute != null)
+                {
+                    var takesFiles = handler;
+                    handler = async (HttpContext ctx) =>
+                    {
+                        try
+                        {
+                            return await takesFiles(ctx);
+                        }
+                        finally
+                        {
+                            await DiscardUnkept(ctx);
+                        }
+                    };
+                }
 
                 switch (epMethod)
                 {

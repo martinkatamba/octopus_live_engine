@@ -299,11 +299,27 @@ pub struct Router {
     routes: Vec<RouteEntry>,
     middlewares: Vec<HandlerFunc>,
     trusted_proxies: Vec<IpNet>,
+    /// The most a body may hold, past [`MAX_REQUEST_BODY_BYTES`]: a route
+    /// that takes larger files raises it (D45). 0 leaves the default.
+    max_body_bytes: usize,
 }
 
 impl Router {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Lets the server read bodies of up to `n` bytes, when that's more
+    /// than [`MAX_REQUEST_BODY_BYTES`]: a route whose files allow more
+    /// calls it (D45), and refuses a body over its own limit itself.
+    pub fn allow_body_up_to(&mut self, n: usize) {
+        self.max_body_bytes = self.max_body_bytes.max(n);
+    }
+
+    /// The most a request's body may hold before the server refuses it
+    /// unread (413).
+    pub fn max_body_bytes(&self) -> usize {
+        self.max_body_bytes.max(MAX_REQUEST_BODY_BYTES)
     }
 
     pub fn use_middleware(&mut self, mw: HandlerFunc) {
@@ -597,7 +613,7 @@ fn handle_tcp_connection(mut stream: TcpStream, router: &Router) -> std::io::Res
         }
     }
 
-    if content_length > MAX_REQUEST_BODY_BYTES {
+    if content_length > router.max_body_bytes() {
         return write_simple_response(&mut stream, 413, "Payload Too Large");
     }
     let mut body = vec![0u8; content_length];

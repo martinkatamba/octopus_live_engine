@@ -363,6 +363,12 @@ static class Runner
                     {
                         output[key] = input.TryGetValue(source!.GetValue<string>(), out var v) ? v : null!;
                     }
+                    // D43, D45: the bytes of the file whose descriptor is in the source, as text.
+                    foreach (var (key, source) in entry["read_file"]?.AsObject() ?? new JsonObject())
+                    {
+                        input.TryGetValue(source!.GetValue<string>(), out var descriptor);
+                        output[key] = Encoding.UTF8.GetString(Octopus.LiveEngine.UploadedFiles.ReadBytes(descriptor!));
+                    }
                     foreach (var (key, value) in Plain.Object(entry["return"]?.AsObject()))
                     {
                         output[key] = value;

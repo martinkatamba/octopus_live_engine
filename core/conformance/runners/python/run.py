@@ -20,6 +20,7 @@ ENGINE_SRC = Path(__file__).resolve().parents[4] / "python" / "src"
 sys.path.insert(0, str(ENGINE_SRC))
 
 from octopus_live.engine import OctopusLiveEngine  # noqa: E402
+from octopus_live import file_bytes  # noqa: E402
 
 
 def scripted(name, script, calls, sequence):
@@ -33,6 +34,9 @@ def scripted(name, script, calls, sequence):
         if "fail" in entry:
             raise typed_error(entry)
         out = {key: payload.get(src) for key, src in entry.get("echo", {}).items()}
+        # D43, D45: the bytes of the file whose descriptor is in `src`, as text.
+        for key, src in entry.get("read_file", {}).items():
+            out[key] = file_bytes(payload.get(src)).decode("utf-8")
         out.update(entry.get("return", {}))
         return out
     return activity

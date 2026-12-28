@@ -62,6 +62,21 @@ fn register(engine: &Engine, name: String, script: Vec<Value>, calls: Calls) {
                 out.insert(k.clone(), v);
             }
         }
+        // D43, D45: the bytes of the file whose descriptor is in `src`, as text.
+        if let Some(Value::Object(read)) = entry.get("read_file") {
+            for (k, src) in read {
+                let d = src
+                    .as_str()
+                    .and_then(|s| input.get(s))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let bytes = octopus_core::uploads::file_bytes(&d)?;
+                out.insert(
+                    k.clone(),
+                    Value::String(String::from_utf8_lossy(&bytes).into_owned()),
+                );
+            }
+        }
         if let Some(Value::Object(ret)) = entry.get("return") {
             out.extend(ret.clone());
         }
@@ -260,6 +275,7 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         user_id: context.get("user_id").cloned(),
         roles: context.get("roles").cloned(),
         raw: matches!(query.get("raw").map(String::as_str), Some("1" | "true")),
+        uploads: Vec::new(),
     };
 
     // A declared `api:` route: the body, then query, then path values.
@@ -270,14 +286,30 @@ fn send(engine: &Engine, request: &Value, job_id: &str) -> Value {
         if route.method != method {
             continue;
         }
-        let mut payload = body.clone();
+        // D45: a route with files takes the body as a form; the core puts
+        // its fields under the query's and the path's values.
+        let takes_files = !route.endpoint.files.is_empty();
+        let mut payload = if takes_files {
+            ValueMap::new()
+        } else {
+            body.clone()
+        };
         payload.extend(
             query
                 .iter()
                 .map(|(k, v)| (k.clone(), Value::String(v.clone()))),
         );
         payload.extend(params);
-        let mut answer = engine.call_route(&route, route_request(payload));
+        let mut answer = if takes_files {
+            engine.call_route_upload(
+                &route,
+                route_request(payload),
+                &header("Content-Type"),
+                &raw,
+            )
+        } else {
+            engine.call_route(&route, route_request(payload))
+        };
         for (k, v) in &extra_headers {
             answer.headers.entry(k.clone()).or_insert_with(|| v.clone());
         }
