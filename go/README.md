@@ -15,6 +15,39 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.11.0
+
+v1.11.0 carries decision D45: files on every SDK. The module stays v1, so
+this behaviour change comes in a minor. What can break:
+
+- **A route with `files:` takes `multipart/form-data` (D45).** Go ignored
+  `files` and took JSON; now such a route refuses a JSON body (`415`),
+  and an upload it can't take is answered before a job starts (`415`,
+  `413` or `400`, with no `X-Job-ID`). See [Files](#files).
+- **A mistake in `files` fails the load**, naming the route and the file,
+  with the messages Python gives: an unknown key, a size or `keep` that
+  doesn't read, `max_count` without `multiple: true`, a name given twice
+  or one the engine sets (`job_id`, `client_ip`, `client_host`, `_…`), or
+  `files` on a route that isn't POST, PUT or PATCH.
+- **`_uploads` is the engine's.** The engine lists the ids of a request's
+  files in the data under `_uploads`; a `_uploads` a client sends is
+  dropped, as `_injected_*` is.
+
+What's new:
+
+- `octopus_live.FileBytes`, `FilePath` and `DiscardFile` read and drop a
+  file from its descriptor; reading one that isn't kept any more returns
+  an `UploadGone` error (410, `octopus_live.IsUploadGone`), which isn't
+  retried.
+- A retried upload under the same `X-Job-ID` gets the first answer (D44),
+  as on Python.
+- `/openapi.json` shows such a route's form: each file as `format:
+  binary`, with its types and size.
+- `models.APIEndpointConfig` gains `RawFiles` (the YAML) and `Files` (what
+  the load read from it).
+
+See [Files on every SDK](../core/conformance/decisions.md#d45-files-on-every-sdk).
+
 ### Upgrading to v1.10.0
 
 v1.10.0 carries decisions D36, D37 and D38 and the
