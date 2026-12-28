@@ -3,7 +3,6 @@
   "pending": {
     "until": "D45",
     "engines": [
-      "go",
       "java"
     ]
   },

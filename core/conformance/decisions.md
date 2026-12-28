@@ -101,7 +101,7 @@ D41 is decided (#202) and in the core, the Python binding and Python, with core 
 D42 is decided (#204) and in the core, the Python binding and Python, with core and Python tests; it ships in core 0.15.0 and Python 12.2.0.
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
-D45 is proposed (2026-12-28) and in the core, Rust and .NET (cases 067 and 068, and each SDK's own tests); Go and Java follow in their own PRs.
+D45 is proposed (2026-12-28) and in the core, Rust, .NET and Go (cases 067 and 068, and each SDK's own tests); Java follows in its own PR.
 
 ## D45: files on every SDK
 
@@ -122,17 +122,20 @@ files and answers what it refuses, so Rust and .NET (and Python on the
 core, which keeps its own reader) give the same answers, descriptors and
 OpenAPI form (case 067). Each SDK reads a file the same way: Rust's
 `file_bytes`, `file_path` and `discard_file`, and .NET's
-`UploadedFiles.ReadBytes`, `GetPath` and `Discard`; reading a file that
-isn't kept any more raises `UploadGone` (410). Go and Java take files
-natively, in their own PRs; until then 067 and 068 stay pending for them.
+`UploadedFiles.ReadBytes`, `GetPath` and `Discard`, and Go's
+`octopus_live.FileBytes`, `FilePath` and `DiscardFile`; reading a file that
+isn't kept any more raises `UploadGone` (410). Go reads the body itself,
+with the same rules and messages. Java takes files natively in its own PR;
+until then 067 and 068 stay pending for it.
 
 **Not covered.** As D43: the bytes don't outlive the process. On .NET, a
 blueprint built in code rather than loaded from YAML carries no `files`
-(the model has no such field), so such a route takes JSON.
+(the model has no such field), so such a route takes JSON. The Go engine
+has no close, so its files go when their `keep` runs out or are discarded.
 
 **Versions.** A route with `files` answered a JSON body and now refuses it
 (415), and a mistake in `files` that loaded now fails: a minor for the
-core, and a major for Rust and .NET. Rust's `APIEndpointConfig` gains
+core, a major for Rust and .NET, and a minor for Go (which stays v1). Rust's `APIEndpointConfig` gains
 `files` and `files_error`, so code that builds it as a struct literal
 needs `..Default::default()`. Python's engine doesn't change; Python on the
 core needs the core's release, and leaves a single file's default
