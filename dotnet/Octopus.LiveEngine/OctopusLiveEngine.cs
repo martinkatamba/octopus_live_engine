@@ -194,6 +194,29 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
 
     public Type? GetModel(string name) => _models.TryGetValue(name, out var t) ? t : null;
 
+    /// <summary>
+    /// Throws when a declared route's <c>input_model</c> or <c>output_model</c> names no model
+    /// registered with <see cref="RegisterModel{T}"/>, naming the blueprint, the route and the
+    /// model. Mounting the routes checks it: a misspelt name used to go unnoticed, with a
+    /// made-up schema in the API docs.
+    /// </summary>
+    public void CheckRouteModels()
+    {
+        foreach (var bp in BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult())
+        {
+            foreach (var ep in bp.Api ?? new List<ApiEndpointConfig>())
+            {
+                foreach (var (key, name) in new[] { ("input_model", ep.InputModel), ("output_model", ep.OutputModel) })
+                {
+                    if (string.IsNullOrWhiteSpace(name) || _models.ContainsKey(name)) continue;
+                    throw new InvalidOperationException(
+                        $"blueprint '{bp.WorkflowName}', route {ep.Method?.ToUpperInvariant()} {ep.Route}: {key} '{name}' " +
+                        $"is not registered; register it with engine.RegisterModel<T>(\"{name}\") before mounting the routes");
+                }
+            }
+        }
+    }
+
     public IReadOnlyDictionary<string, Type> GetModelRegistry() => _models;
 
     public void RegisterActivity(string name, ActivityHandlerFunc handler)
