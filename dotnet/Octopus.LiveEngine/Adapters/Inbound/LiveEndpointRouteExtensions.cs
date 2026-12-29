@@ -1315,6 +1315,17 @@ public static class LiveEndpointRouteExtensions
                         // declares is left to the middlewares.
                         var (parsed, malformed) = await ReadRouteBody(ctx);
                         if (malformed != null) return malformed;
+                        // The body fits the route's input_model, its DataAnnotations too, or
+                        // the route answers 422 naming the fields, before any job (the
+                        // tutorial's D4), as Python does.
+                        if (!string.IsNullOrEmpty(ep.InputModel) && engine.GetModel(ep.InputModel) is { } inModel)
+                        {
+                            var errors = ModelValidation.Check(inModel, JsonSerializer.SerializeToElement(parsed), engine.JsonOptions, "body");
+                            if (errors.Count > 0)
+                            {
+                                return Results.Json(new Dictionary<string, object> { ["detail"] = errors }, statusCode: StatusCodes.Status422UnprocessableEntity);
+                            }
+                        }
                         foreach (var kvp in parsed!)
                         {
                             payload[kvp.Key] = UnwrapJsonElement(kvp.Value)!;
@@ -1637,6 +1648,28 @@ public static class LiveEndpointRouteExtensions
                     // The code the core answered with: a settle step's own (D29), else the route's.
                     var answerCode = state.StatusCode is int answered and > 0 ? answered : epStatus;
 
+                    // An answer that doesn't fit the route's output_model fails the job, and
+                    // the client gets a plain 500 with its ID: never the data, nor the errors,
+                    // which quote it (the tutorial's D4), as in Python.
+                    var raw = ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1";
+                    if (!raw && answerCode != StatusCodes.Status204NoContent
+                        && !string.IsNullOrEmpty(ep.OutputModel) && engine.GetModel(ep.OutputModel) is { } outModel
+                        && ModelValidation.Check(outModel, JsonSerializer.SerializeToElement(outData, engine.JsonOptions), engine.JsonOptions, "response").Count > 0)
+                    {
+                        state.Status = ExecutionStatus.FAILED;
+                        state.Error = $"The answer doesn't fit the route's output_model ({ep.OutputModel})";
+                        state.ErrorType = "OutputModelError";
+                        state.ErrorCode = StatusCodes.Status500InternalServerError;
+                        state.StatusCode = StatusCodes.Status500InternalServerError;
+                        if (engine.StateStore != null) await engine.StateStore.SaveStateAsync(state);
+                        ctx.Response.Headers["X-Execution-Status"] = state.Status.ToString();
+                        if (pipeline != null)
+                        {
+                            await pipeline.ProcessPostAsync(ctx, "", StatusCodes.Status500InternalServerError, sw.Elapsed.TotalMilliseconds, state);
+                        }
+                        return Results.Json(new Dictionary<string, object> { ["detail"] = "Internal Server Error" }, statusCode: StatusCodes.Status500InternalServerError);
+                    }
+
                     if (pipeline != null)
                     {
                         await pipeline.ProcessPostAsync(ctx, outData, answerCode, sw.Elapsed.TotalMilliseconds, state);
@@ -1648,7 +1681,7 @@ public static class LiveEndpointRouteExtensions
                         return Results.StatusCode(StatusCodes.Status204NoContent);
                     }
 
-                    if (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
+                    if (raw)
                     {
                         return Results.Json(new
                         {

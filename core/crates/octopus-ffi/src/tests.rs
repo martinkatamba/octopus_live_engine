@@ -1282,3 +1282,46 @@ fn a_value_set_in_code_is_read_as_the_environment_variable() {
         );
     }
 }
+
+#[test]
+fn outside_a_timed_call_there_is_no_time_left() {
+    assert!(octopus_activity_time_left() < 0.0);
+}
+
+unsafe extern "C" fn time_left(
+    user_data: *mut c_void,
+    _input: *const u8,
+    _input_len: usize,
+    out: *mut OctopusOut,
+) -> i32 {
+    // Milliseconds left, as the host reads them from inside its call.
+    let left = octopus_activity_time_left();
+    (*(user_data as *const AtomicUsize)).store((left * 1000.0).max(0.0) as usize + 1, Ordering::SeqCst);
+    let text = "{}";
+    octopus_out_write(out, text.as_ptr(), text.len());
+    OCTOPUS_OK
+}
+
+#[test]
+fn a_timed_call_can_read_the_time_it_has_left() {
+    let left = AtomicUsize::new(0);
+    unsafe {
+        let engine = octopus_engine_new(std::ptr::null());
+        let bp = "workflow_name: timed\nversion: \"1.0.0\"\nsteps:\n  - id: slow\n    activity: Slow\n    timeout_seconds: 5\n";
+        assert_eq!(octopus_register_blueprint(engine, c(bp).as_ptr()), OCTOPUS_OK);
+        let ud = &left as *const AtomicUsize as *mut c_void;
+        assert_eq!(
+            octopus_register_activity(engine, c("Slow").as_ptr(), Some(time_left), ud),
+            OCTOPUS_OK
+        );
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_execute(engine, c("timed").as_ptr(), c("{}").as_ptr(), 0, &mut out),
+            OCTOPUS_OK
+        );
+        take_json(out);
+        octopus_engine_free(engine);
+    }
+    let ms = left.load(Ordering::SeqCst) - 1;
+    assert!(ms > 4000 && ms <= 5000, "{} ms left", ms);
+}

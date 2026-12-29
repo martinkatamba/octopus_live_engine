@@ -836,8 +836,14 @@ internal sealed unsafe class CoreEngine : IDisposable
             var input = CoreJson.ParseObject(inputJson);
             try
             {
+                // A step with timeout_seconds: the token is cancelled when its time is up,
+                // as the core stops waiting for the call (the tutorial's D10). Up to
+                // 11.0.0 every activity got CancellationToken.None, so an abandoned
+                // attempt ran on (a 504 order whose card was charged anyway).
+                var left = NativeMethods.octopus_activity_time_left();
+                using var timeout = left >= 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(left)) : null;
                 // The core's threads have no synchronization context, so blocking is safe here.
-                var result = _executor.ExecuteActivityAsync(name, input).GetAwaiter().GetResult();
+                var result = _executor.ExecuteActivityAsync(name, input, timeout?.Token ?? CancellationToken.None).GetAwaiter().GetResult();
                 return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>(), ValueOptions?.Invoke()));
             }
             catch (Exception ex)

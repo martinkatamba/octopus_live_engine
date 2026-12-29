@@ -3180,7 +3180,7 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.11.0 origin/main && git push origin go/v1.11.0`.
-- [ ] The .NET tutorial's open issues (its `OPEN_DOTNET_ISSUES.md`, 20 open
+- [x] The .NET tutorial's open issues (its `OPEN_DOTNET_ISSUES.md`, 20 open
       on `OctopusLiveWire` 11.0.0, 2026-12-29). They ship in the next .NET
       major; each fix has a test in `Octopus.LiveEngine.Tests`.
       - [x] D1: YamlDotNet 18.1.2 (GHSA-r5w3-c3gf-w53h is fixed there). The
@@ -3234,7 +3234,13 @@ through the Python SDK.
         (`octopus_set_state_store`).
       - [x] D18: `StorePath`'s docs and the README say not to open the store
         in the app's process (the reference already did).
-      - [ ] D4 (models checked), D10 (a timed-out attempt cancelled).
+      - [x] D4: a body that doesn't fit the `input_model` (its DataAnnotations
+        and its nested models' too) answers `422 {"detail": [{type, loc,
+        msg, input}]}` before any job, and an answer that doesn't fit the
+        `output_model` fails the job with a plain 500 (`OutputModelError`),
+        as in Python.
+      - [x] D10: an activity's `CancellationToken` is cancelled when its
+        step's `timeout_seconds` runs out (`octopus_activity_time_left`).
 - [ ] Java takes a body that isn't JSON as no fields unless it starts with
       `{` or `[` (`readJsonBody`); the other SDKs answer `400
       MalformedJsonException` for any body that isn't a JSON object.
@@ -3253,8 +3259,6 @@ through the Python SDK.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
-- [ ] .NET's timed-out async activities (D39): a C ABI function for the
-      time a call has left, and a `CancellationToken` in the SDK.
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.
