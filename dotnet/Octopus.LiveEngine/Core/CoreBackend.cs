@@ -79,6 +79,14 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
                 ["tooling"] = options.ToolingName,
             },
         });
+        // Secrets and settings set in code (the tutorial's D13): the core reads them as
+        // its environment variables, which .NET's own environment doesn't reach.
+        foreach (var (name, value) in options.CoreEnvironment()) CoreEngine.SetEnvironmentVariable(name, value);
+        // The job store's file set in code (the tutorial's D17), over the blueprints'.
+        if (!string.IsNullOrEmpty(options.StorePath))
+        {
+            Core.SetStateStore("sqlite", new Dictionary<string, object> { ["sqlite_path"] = options.StorePath });
+        }
     }
 
     // --- Requests (D11, D12) ---

@@ -36,9 +36,7 @@ impl StoreFactory {
                 .filter(|s| !s.is_empty())
             {
                 st = s.trim().to_lowercase();
-            } else if let Some(s) = std::env::var("OCTOPUS_STATE_STORE")
-                .ok()
-                .filter(|s| !s.is_empty())
+            } else if let Some(s) = crate::env::var("OCTOPUS_STATE_STORE").filter(|s| !s.is_empty())
             {
                 st = s.trim().to_lowercase();
             } else {
@@ -212,7 +210,7 @@ fn get_dsn(cfg: &ValueMap, env_keys: &[&str]) -> Option<String> {
         .or_else(|| {
             env_keys
                 .iter()
-                .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+                .find_map(|k| crate::env::var(k).filter(|v| !v.is_empty()))
         })
 }
 

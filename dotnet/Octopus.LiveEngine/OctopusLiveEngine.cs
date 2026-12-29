@@ -109,6 +109,18 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     /// </summary>
     public JsonSerializerOptions JsonOptions => Options.JsonSerializerOptions ?? _appJsonOptions ?? WebJson;
 
+    /// <summary>
+    /// Sets a value the core reads as the environment variable <paramref name="name"/>
+    /// (<c>OCTOPUS_JWT_SECRET</c>, <c>OCTOPUS_API_KEYS</c>, a webhook wait's
+    /// <c>secret_env</c>, ...), over the process's own; null forgets it (the tutorial's
+    /// D13). On Linux and macOS <c>Environment.SetEnvironmentVariable</c> changes only
+    /// .NET's copy, which the core never sees. The value is the process's, as an
+    /// environment variable is; <see cref="EngineOptions.Environment"/> sets them when an
+    /// engine is made.
+    /// </summary>
+    public static void SetCoreEnvironmentVariable(string name, string? value) =>
+        CoreEngine.SetEnvironmentVariable(name, value);
+
     /// <summary>The app's JSON options, taken when the routes are mounted.</summary>
     internal void UseAppJsonOptions(JsonSerializerOptions? options) => _appJsonOptions = options;
 

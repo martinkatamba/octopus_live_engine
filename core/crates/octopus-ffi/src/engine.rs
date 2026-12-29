@@ -517,6 +517,55 @@ impl IStateStore for HostStateStore {
     }
 }
 
+/// Keeps the engine's jobs in one of the core's stores, set in code:
+/// `store_type` as a blueprint's `persistence: store` names it (`sqlite`,
+/// `duckdb`, `redis`, `postgres`, ...), with `config` its settings as JSON
+/// (`{"sqlite_path": "..."}`, `{"redis_url": "..."}`; null for none). A
+/// blueprint's `persistence:` store then doesn't replace it, and it keeps
+/// waits as the core's stores do (D38). For a host's options, such as .NET's
+/// `EngineOptions.StorePath` (the .NET tutorial's D17).
+///
+/// # Safety
+/// `engine` is a live engine; `store_type` a NUL-terminated string and
+/// `config` one or null.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_set_state_store(
+    engine: *const OctopusEngine,
+    store_type: *const c_char,
+    config: *const c_char,
+) -> i32 {
+    guard(|| {
+        let e = engine_ref(engine)?;
+        let store_type = text(store_type, "store_type")?;
+        let config = object(json_arg(config, "config")?, "config")?;
+        let store = octopus_core::adapters::outbound::StoreFactory::new().create(store_type, Some(&config));
+        e.engine.write().unwrap().set_state_store(store);
+        Ok(OCTOPUS_OK)
+    })
+}
+
+/// Sets a value the core reads as the environment variable `name`
+/// (`OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS`, a webhook's `secret_env`,
+/// `SQLITE_PATH`, ...), over the process's own; a null `value` forgets it.
+/// The values are the process's, as environment variables are. A host whose
+/// own environment native code can't see sets them here: .NET's
+/// `Environment.SetEnvironmentVariable` changes only .NET's copy on Linux and
+/// macOS (the .NET tutorial's D13).
+///
+/// # Safety
+/// `name` is a NUL-terminated string and `value` one or null.
+#[no_mangle]
+pub unsafe extern "C" fn octopus_set_env(name: *const c_char, value: *const c_char) -> i32 {
+    guard(|| {
+        let name = text(name, "name")?;
+        if name.is_empty() || name.contains('=') {
+            return Err(Error::argument("name: not an environment variable's name"));
+        }
+        octopus_core::env::set_var(name, opt_text(value, "value")?);
+        Ok(OCTOPUS_OK)
+    })
+}
+
 /// Keeps the engine's jobs in a store the host implements, such as an SDK's
 /// own, instead of the core's. A blueprint's `persistence:` store then doesn't
 /// replace it (its Temporal settings still apply). `save`, `get` and `list`

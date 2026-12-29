@@ -170,6 +170,14 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
         byte* body, nuint bodyLen, out OctopusBuf output);
 
+    /// <summary>Keeps the jobs in one of the core's stores (<c>sqlite</c>, <c>redis</c>, ...) with its settings as JSON; it keeps waits. From core 0.18.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_set_state_store(IntPtr engine, string storeType, string? configJson);
+
+    /// <summary>Sets a value the core reads as an environment variable, over the process's; null forgets it. From core 0.18.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_set_env(string name, string? value);
+
     /// <summary>The declared routes: <c>[{workflow_name, method, route, status_code, has_body, can_wait, ...}]</c>, in blueprint order; <c>can_wait</c> from core 0.18.0.</summary>
     [LibraryImport(Library)]
     internal static partial int octopus_declared_routes(IntPtr engine, out OctopusBuf output);

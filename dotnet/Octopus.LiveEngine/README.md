@@ -141,6 +141,29 @@ the timeline's steps were camelCase (`stepId`, `inputPayload`, ...), an activity
 records kept their C# names while the docs used camelCase, and the docs always named
 the engine.
 
+### Secrets and the job store
+
+The core reads `OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS` and each webhook's `secret_env`
+from its environment, which .NET's `Environment.SetEnvironmentVariable` doesn't reach on
+Linux and macOS. Give them to the engine instead, from your configuration:
+
+```csharp
+var engine = new OctopusLiveEngine(options: new EngineOptions
+{
+    JwtSecret = builder.Configuration["Auth:JwtSecret"],
+    ApiKeys = new Dictionary<string, string> { ["partner-acme"] = builder.Configuration["Partners:Acme"]! },
+    Environment = { ["PAYMENT_WEBHOOK_SECRET"] = builder.Configuration["Payments:WebhookSecret"]! },
+    StorePath = builder.Configuration["Jobs:Store"],   // a SQLite file, over the blueprints' persistence:
+});
+// Later (a rotated secret): OctopusLiveEngine.SetCoreEnvironmentVariable("PAYMENT_WEBHOOK_SECRET", newSecret);
+```
+
+These are the process's values, as environment variables are. `StorePath` keeps the jobs
+and their waits, so a waiting job can be decided after a restart (a store set with
+`SetStateStore` keeps jobs, not waits). Don't open that file in the app's process with
+`Microsoft.Data.Sqlite`: two SQLite libraries in one process don't see each other's locks,
+which can corrupt it. Read it from another process, or through the engine.
+
 ### The visualizer
 
 Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route

@@ -1085,7 +1085,7 @@ pub fn webhook_verified(
     headers: &BTreeMap<String, String>,
     raw_body: &[u8],
 ) -> bool {
-    let secret = std::env::var(verify.secret_env()).unwrap_or_default();
+    let secret = crate::env::var(verify.secret_env()).unwrap_or_default();
     if secret.is_empty() {
         eprintln!(
             "octopus: webhook verify: {} is not set, so every request is refused",

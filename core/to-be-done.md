@@ -3225,8 +3225,16 @@ through the Python SDK.
         the workflow's `result`, `signal` and `webhook` routes are in the
         docs (the core's route list says which routes can wait,
         `can_wait`).
-      - [ ] D13, D17, D18 (secrets and the store), D4 (models checked), D10
-        (a timed-out attempt cancelled).
+      - [x] D13: `EngineOptions.JwtSecret`, `ApiKeys` and `Environment`, and
+        `OctopusLiveEngine.SetCoreEnvironmentVariable`, set what the core
+        reads as its environment variables (`octopus_set_env`; the core's
+        `env::var` checks them before the process's).
+      - [x] D17: `EngineOptions.StorePath`, a SQLite file over every
+        blueprint's `persistence:`, which keeps waits
+        (`octopus_set_state_store`).
+      - [x] D18: `StorePath`'s docs and the README say not to open the store
+        in the app's process (the reference already did).
+      - [ ] D4 (models checked), D10 (a timed-out attempt cancelled).
 - [ ] Java takes a body that isn't JSON as no fields unless it starts with
       `{` or `[` (`readJsonBody`); the other SDKs answer `400
       MalformedJsonException` for any body that isn't a JSON object.
