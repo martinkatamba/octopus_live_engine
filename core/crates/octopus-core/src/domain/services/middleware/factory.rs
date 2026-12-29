@@ -262,6 +262,7 @@ fn build_audit(
         executor,
         dispatcher,
     );
+    mw.includes = cfg.includes.clone();
     // A blueprint's `fields` were checked when it loaded.
     if let Ok(fields) = parse_audit_fields(cfg.config.get("fields"), &[]) {
         mw.fields = fields;

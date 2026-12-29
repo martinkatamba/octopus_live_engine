@@ -1199,6 +1199,17 @@ func lookupCustomMiddleware(name string, customRegistry map[string]CustomMiddlew
 // MiddlewareNameKey gives it, or for a post-request activity without a
 // built-in name, that activity too. Two entries naming one middleware
 // differently (`AuditLogMiddleware`, `ResponseAudit`) have one identity.
+// MiddlewareDeclaration tells declarations apart (D46): what the entry runs
+// (MiddlewareIdentity) and how it is set up (its settings, paths and
+// exceptions, and the blueprint's `auth`), so an exact repeat mounts once and
+// two declarations that differ both apply.
+func MiddlewareDeclaration(cfg models.MiddlewareConfig, customRegistry map[string]CustomMiddlewareFactory) string {
+	settings := cfg
+	settings.Name = ""
+	b, _ := json.Marshal(settings)
+	return MiddlewareIdentity(cfg, customRegistry) + "|" + cfg.AuthMode + "|" + string(b)
+}
+
 func MiddlewareIdentity(cfg models.MiddlewareConfig, customRegistry map[string]CustomMiddlewareFactory) string {
 	if lookupCustomMiddleware(cfg.Name, customRegistry) != nil {
 		return "custom:" + MiddlewareNameKey(cfg.Name)
@@ -1326,9 +1337,11 @@ func BuildMiddlewareFromConfig(
 // ============================================================================
 
 type ResponseAuditMiddleware struct {
-	Activity   string
-	IsAsync    bool
-	Excludes   []string
+	Activity string
+	IsAsync  bool
+	Excludes []string
+	// Includes, if set, are the only paths it records.
+	Includes   []string
 	Executor   ports.IActivityExecutor
 	Dispatcher ports.IAsyncActivityDispatcher
 	// Fields is what the activity gets (D30); the default set unless set.
@@ -1353,7 +1366,7 @@ func NewResponseAuditMiddleware(activity string, isAsync bool, excludes []string
 func (m *ResponseAuditMiddleware) Handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
-		if DefaultRouteMatcher.ShouldSkip(path, m.Excludes, nil) {
+		if DefaultRouteMatcher.ShouldSkip(path, m.Excludes, m.Includes) {
 			c.Next()
 			return
 		}

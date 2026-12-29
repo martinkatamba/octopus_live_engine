@@ -102,6 +102,48 @@ D42 is decided (#204) and in the core, the Python binding and Python, with core 
 D43 is decided (#206) and in Python, with Python tests (both engines; the core ignores `files`); it ships in Python 13.0.0.
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
 D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and each SDK's own tests); it ships in core 0.17.0, Python 14.1.0, Rust 10.0.0, .NET 11.0.0, Java 11.0.0 and Go v1.11.0.
+D46 is proposed (2026-12-29) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; Java still builds a pipeline per blueprint.
+
+## D46: middlewares are the app's
+
+**Proposed** (2026-12-29), from the .NET tutorial's open issues 14, 15 and
+16 (found on OctopusLiveWire 11.0.0). Merging its PR decides it.
+
+**Why.** Each engine scoped a blueprint's `middlewares` its own way. The
+core's chain and Go's router took every blueprint's entries, but kept only
+the first of a name, so a second blueprint's `ApiKeyAuthMiddleware` (its
+keys and paths) was dropped. Python merged the second entry's paths into
+the first one's, which could narrow a middleware that had no `includes` or
+open one blueprint's paths to the other's keys. .NET and Java ran a
+blueprint's middlewares only on its own routes, so a guard written for
+`/api/orders*` in one blueprint didn't cover a route another blueprint
+declared there. The same YAML answered differently by SDK, and by the
+order the files loaded.
+
+**Rule.** Middlewares are the app's, as routes are.
+
+- Every declaration applies where its `includes` and `excludes` say, on any
+  workflow's route, whichever blueprint declared it.
+- Two declarations of one middleware set up differently (settings, paths,
+  exceptions, or the blueprint's `auth`) are two middlewares, each guarding
+  its own paths, in the order the blueprints loaded.
+- An exact repeat runs once; Go logs it as "declared again". This holds
+  within one blueprint too.
+- A post-request entry (`ResponseAuditMiddleware`, `type: post-request`)
+  honours `includes` as well as `excludes`. The core and Go ignored
+  `includes`; Python and Java honoured them.
+- A refusal is seen by the `after` step of the middlewares before the one
+  that refused (D15's onion order), so an audit listed first records the
+  `401` of the guard after it. .NET ran no `after` step on a refusal.
+
+**Not covered.** Java still builds a pipeline per blueprint; it follows as
+its own item. Recording a refusal as a job (`job-mw-...`) stays Python's
+own.
+
+**Versions.** A route can now be refused by another blueprint's middleware,
+and a second declaration that was dropped now runs: a minor for the core, a
+major for Rust, .NET and Python, and a minor for Go (which stays v1). The
+FFI's `octopus_middleware_chain` gains `workflow` and `entry` on each link.
 
 ## D45: files on every SDK
 

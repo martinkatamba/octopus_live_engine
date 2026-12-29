@@ -50,6 +50,7 @@ func firstClaim(claims map[string]interface{}, names ...string) interface{} {
 // were checked when the blueprint loaded.
 func buildAudit(cfg models.MiddlewareConfig, executor ports.IActivityExecutor, dispatcher ports.IAsyncActivityDispatcher) *ResponseAuditMiddleware {
 	mw := NewResponseAuditMiddleware(cfg.Activity, cfg.IsAsync, cfg.Excludes, executor, dispatcher)
+	mw.Includes = cfg.Includes
 	if fields, err := models.ParseAuditFields(cfg.Config["fields"], nil); err == nil {
 		mw.Fields = fields
 	}

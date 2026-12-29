@@ -225,6 +225,15 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library)]
     internal static partial void octopus_middleware_free(IntPtr middleware);
 
+    [LibraryImport(Library)]
+    internal static partial int octopus_middleware_chain(IntPtr engine, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_middleware_before(IntPtr engine, nuint index, string requestJson, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_middleware_after(IntPtr engine, nuint index, string requestJson, string responseJson);
+
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_middleware_run_before(IntPtr middleware, string requestJson, out OctopusBuf output);
 

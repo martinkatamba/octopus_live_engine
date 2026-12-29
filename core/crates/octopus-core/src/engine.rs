@@ -39,6 +39,9 @@ pub struct ChainLink {
     /// The built-in middleware `config` names; `None` when the core does not
     /// know the name, so the host may supply its own.
     pub middleware: Option<Arc<dyn Middleware>>,
+    /// The blueprint and the index of its `middlewares:` entry the link was
+    /// made from; `None` for the engine's own check (D30).
+    pub source: Option<(String, usize)>,
 }
 
 pub struct Engine {
@@ -675,8 +678,11 @@ impl Engine {
         self.auth_middleware.lock().unwrap().clone()
     }
 
-    /// The middleware the registered blueprints declare, in order, one link per
-    /// middleware name (the first blueprint to declare a name configures it).
+    /// The middleware the registered blueprints declare, in order (D46): every
+    /// declaration is a link of its own, so two blueprints that declare the same
+    /// middleware with different settings both apply, each to its own paths; a
+    /// declaration repeated exactly (name, settings, paths and the blueprint's
+    /// `auth`) is one link.
     /// Under `auth: any` (D30), the engine's check that someone authenticated
     /// follows the last auth middleware, as a built-in named
     /// [`AUTH_CHECK_NAME`](crate::domain::services::AUTH_CHECK_NAME).
@@ -688,13 +694,13 @@ impl Engine {
         let executor: Arc<dyn IActivityExecutor> = self.activity_executor.clone();
         let mut links: Vec<ChainLink> = Vec::new();
         for bp in self.list_blueprints() {
-            for cfg in &bp.middlewares {
-                if links.iter().any(|l| l.config.name == cfg.name) {
-                    continue;
-                }
+            for (index, cfg) in bp.middlewares.iter().enumerate() {
                 let mut cfg = cfg.clone();
                 // A blueprint built in code sets `auth` on itself only.
                 cfg.auth_mode = bp.auth.clone();
+                if links.iter().any(|l| same_declaration(&l.config, &cfg)) {
+                    continue;
+                }
                 links.push(ChainLink {
                     middleware: build_middleware(
                         &cfg,
@@ -702,6 +708,7 @@ impl Engine {
                         Some(self.async_dispatcher.clone()),
                     ),
                     config: cfg,
+                    source: Some((bp.workflow_name.clone(), index)),
                 });
             }
         }
@@ -722,6 +729,7 @@ impl Engine {
                         ..Default::default()
                     },
                     middleware: Some(check),
+                    source: None,
                 },
             );
         }
@@ -758,6 +766,12 @@ impl Engine {
     fn reset_middleware_chain(&self) {
         *self.middleware_chain.lock().unwrap() = None;
     }
+}
+
+/// Whether two `middlewares:` entries are the same declaration (D46): the same
+/// name, settings and paths, under the same `auth`.
+fn same_declaration(a: &MiddlewareConfig, b: &MiddlewareConfig) -> bool {
+    a.name == b.name && a.auth_mode == b.auth_mode && a.to_value() == b.to_value()
 }
 
 /// Every activity `steps` names, branches included: steps' own and their compensations.
@@ -1370,12 +1384,20 @@ steps:
     }
 
     #[test]
-    fn middleware_chain_is_built_once_per_name_and_kept() {
+    fn middleware_chain_is_built_once_per_declaration_and_kept() {
         let mut engine = Engine::new("");
         engine.register_blueprint_yaml(BLUEPRINT).unwrap();
         let chain = engine.middleware_chain();
         let names: Vec<_> = chain.iter().map(|l| l.config.name.as_str()).collect();
-        assert_eq!(names, ["ApiKeyAuthMiddleware", "SomethingCustom"]);
+        // The second ApiKeyAuthMiddleware is declared differently (D46).
+        assert_eq!(
+            names,
+            [
+                "ApiKeyAuthMiddleware",
+                "SomethingCustom",
+                "ApiKeyAuthMiddleware"
+            ]
+        );
         assert!(chain[0].middleware.is_some());
         assert!(chain[1].middleware.is_none());
         assert!(Arc::ptr_eq(&chain, &engine.middleware_chain()));
@@ -1392,6 +1414,61 @@ steps:
         };
         let decision = chain[0].middleware.as_ref().unwrap().before(&req);
         assert_eq!(decision.respond.map(|r| r.status), Some(401));
+    }
+
+    #[test]
+    fn each_blueprints_declaration_is_a_link_and_an_exact_repeat_is_one() {
+        // D46: two blueprints guarding their own paths with the same middleware
+        // both apply; the same entry declared twice runs once.
+        let shop = "workflow_name: shop\nmiddlewares:\n  - name: ApiKeyAuthMiddleware\n    includes: [/api/orders*]\n    config:\n      api_keys: [k1]\n  - CorrelationIdMiddleware\nsteps:\n  - id: a\n    activity: A\n";
+        let reports = "workflow_name: reports\nmiddlewares:\n  - name: ApiKeyAuthMiddleware\n    includes: [/api/reports*]\n    config:\n      api_keys: [k2]\n  - CorrelationIdMiddleware\nsteps:\n  - id: a\n    activity: A\n";
+        let mut engine = Engine::new("");
+        engine.register_blueprint_yaml(shop).unwrap();
+        engine.register_blueprint_yaml(reports).unwrap();
+        let chain = engine.middleware_chain();
+        let links: Vec<_> = chain
+            .iter()
+            .map(|l| (l.config.name.as_str(), l.config.includes.join(",")))
+            .collect();
+        assert_eq!(links.len(), 3, "{links:?}");
+        assert_eq!(
+            links
+                .iter()
+                .filter(|(n, _)| *n == "CorrelationIdMiddleware")
+                .count(),
+            1
+        );
+        let keys: Vec<_> = links
+            .iter()
+            .filter(|(n, _)| *n == "ApiKeyAuthMiddleware")
+            .map(|(_, inc)| inc.as_str())
+            .collect();
+        assert!(keys.contains(&"/api/orders*") && keys.contains(&"/api/reports*"));
+
+        // Each guards its own paths: k1 opens the orders, not the reports.
+        let ctx = ValueMap::new();
+        let query = BTreeMap::new();
+        let ask = |path: &str, key: &str| -> Vec<Option<u16>> {
+            let mut headers = BTreeMap::new();
+            headers.insert("X-API-Key".to_string(), key.to_string());
+            let req = RequestMeta {
+                method: "GET",
+                path,
+                headers: &headers,
+                query: &query,
+                client_ip: "127.0.0.1",
+                body: b"",
+                context: &ctx,
+            };
+            chain
+                .iter()
+                .filter_map(|l| l.middleware.as_ref())
+                .map(|m| m.before(&req).respond.map(|r| r.status))
+                .collect()
+        };
+        assert!(ask("/api/orders", "k1").iter().all(|s| s.is_none()));
+        assert!(ask("/api/reports", "k1").contains(&Some(401)));
+        assert!(ask("/api/reports", "k2").iter().all(|s| s.is_none()));
     }
 
     #[test]

@@ -739,7 +739,8 @@ public static class LiveEndpointRouteExtensions
         {
             var wfName = bp.WorkflowName;
             var prefix = $"/api/v{bp.Version}/{wfName}";
-            var pipeline = engine.BuildMiddlewarePipeline(bp);
+            // Every blueprint's middleware, on every route (D46).
+            var pipeline = new EngineMiddlewareRunner(engine);
 
             // Standard Execute POST
             endpoints.MapPost($"{prefix}/execute", async (HttpContext ctx, Dictionary<string, object> payload) =>

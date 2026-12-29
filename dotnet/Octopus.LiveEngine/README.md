@@ -98,6 +98,18 @@ another route (`- *step_price`), and so do merge keys (`<<: *defaults`).
 Mounting the routes (`MapLiveEndpoints`) throws when a route's `input_model` or
 `output_model` names a model nobody registered with `RegisterModel<T>(name)`.
 
+### Middlewares
+
+A blueprint's `middlewares` are the app's (D46): every declaration applies where its
+`includes` and `excludes` say, on any workflow's route, in the order the blueprints
+loaded. An `ApiKeyAuthMiddleware` in `shop.yaml` that includes `/api/orders*` guards
+that path even when `orders.yaml` declares the route. Two declarations set up
+differently each guard their own paths; an exact repeat runs once. When a middleware
+refuses a request, the ones listed before it still run their after-response part, so
+an audit listed first records the `401`. A post-request entry runs only on the paths
+its `includes` lists. Up to 11.0.0 a blueprint's middlewares ran only on its own
+routes, a refusal skipped the after-response part, and the audit ignored `includes`.
+
 ### The visualizer
 
 Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route

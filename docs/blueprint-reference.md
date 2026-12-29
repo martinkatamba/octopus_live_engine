@@ -1179,6 +1179,28 @@ Middlewares check each request before its steps run: authentication, rate
 limits, validation and so on. They run in the order listed. A middleware that
 refuses a request answers it with an error, and no steps run.
 
+**Middlewares are the app's** (D46), as routes are. Every blueprint's
+entries apply where their `includes` and `excludes` say, on any workflow's
+route, in the order the blueprints loaded. A guard for `/api/v1/orders*` in
+one blueprint covers that path whichever blueprint declares the route; use
+`includes` to keep a middleware to your own paths.
+
+- One middleware declared in two blueprints with different settings, paths
+  or `auth` is two middlewares, each guarding its own paths: the shop's
+  `ApiKeyAuthMiddleware` with key `k1` on `/api/orders*` and the reports'
+  with `k2` on `/api/reports*` each take only their own key.
+- An exact repeat (same name, settings, paths and `auth`) runs once.
+- On a refusal, the middlewares listed before the one that refused still run
+  their after-response part, so an audit listed first records the `401`.
+- Only the Python SDK records a refusal as a job (`job-mw-...`); on the other
+  SDKs a refused request leaves no job.
+
+Up to the D46 release, the core (so Rust, .NET's routes and Python on the
+core) and Go kept only the first declaration of a name, and Python merged a
+repeat's paths into the first one. .NET up to 11.0.0 ran a blueprint's
+middlewares only on its own routes, and Java still does. A post-request
+entry ignored `includes` on the core and Go.
+
 ```yaml
 middlewares:
   - name: BearerAuthAndClaimsMiddleware
@@ -1205,7 +1227,7 @@ middlewares:
 | `activity` | — | For `post-request` and `ResponseAuditMiddleware`: the function to run. |
 | `async` | false | Run that function in the background. Alias: `is_async`. |
 | `excludes` | — | Paths this middleware skips. Alias: `exclude`. |
-| `includes` | — | If set, the only paths this middleware checks. Alias: `include`. |
+| `includes` | — | If set, the only paths this middleware checks (for a post-request entry, the only paths it runs after). Alias: `include`. |
 | `exceptions` | — | [Error mapping](#error-mapping-exceptions) for the errors this middleware raises, and for step errors (see "Which entry wins"). |
 | `config` | — | The middleware's settings. Any other key on the entry is a setting too, so `limit: 100` beside `name` works like `config: {limit: 100}`. |
 

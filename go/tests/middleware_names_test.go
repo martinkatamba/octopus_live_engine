@@ -168,3 +168,42 @@ func TestCoreAliasesWithTheirSettings(t *testing.T) {
 		t.Fatalf("second keyed request: got %d, want 429", w.Code)
 	}
 }
+
+// D46: two blueprints that declare one middleware differently each guard
+// their own paths; neither declaration is dropped.
+func TestTwoBlueprintsDeclaringOneMiddlewareEachGuardTheirOwnPaths(t *testing.T) {
+	app := newNamesApp(t, nil, map[string]string{
+		"shop":    "  - name: ApiKeyAuthMiddleware\n    includes: [/api/v1/shop/*]\n    config:\n      api_keys: [k1]\n",
+		"reports": "  - name: ApiKeyAuthMiddleware\n    includes: [/api/v1/reports/*]\n    config:\n      api_keys: [k2]\n",
+	})
+	for _, c := range []struct {
+		path, key string
+		want      int
+	}{
+		{"/api/v1/shop/hello", "k1", 200},
+		{"/api/v1/shop/hello", "k2", 401},
+		{"/api/v1/reports/hello", "k2", 200},
+		{"/api/v1/reports/hello", "k1", 401},
+	} {
+		if w := do(app.router, "GET", c.path, "", "", map[string]string{"X-API-Key": c.key}); w.Code != c.want {
+			t.Errorf("%s with %s: got %d, want %d: %s", c.path, c.key, w.Code, c.want, w.Body.String())
+		}
+	}
+}
+
+// The .NET tutorial's D16, in Go too: a post-request entry keeps to its
+// includes.
+func TestAPostRequestEntryKeepsToItsIncludes(t *testing.T) {
+	app := newNamesApp(t, nil, map[string]string{
+		"shop":    "  - name: MeterUsage\n    type: post-request\n    activity: WriteAuditLog\n    includes: [/api/v1/shop/*]\n",
+		"reports": "",
+	})
+	for _, path := range []string{"/api/v1/reports/hello", "/api/v1/shop/hello"} {
+		if w := do(app.router, "GET", path, "", "", nil); w.Code != 200 {
+			t.Fatalf("%s: got %d: %s", path, w.Code, w.Body.String())
+		}
+	}
+	if got := app.audits(); len(got) != 1 || got[0] != "/api/v1/shop/hello" {
+		t.Fatalf("recorded %v, want only /api/v1/shop/hello", got)
+	}
+}

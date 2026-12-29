@@ -25,9 +25,14 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
     private static readonly string[] ContextKeys =
         { "auth_claims", "workflow_injections", "correlation_id", "job_id", "auth", "client_id", "user_id", "roles" };
 
-    private readonly CoreMiddlewareHandle _handle;
+    // The middleware's own handle, or else its link in the engine's chain.
+    private readonly CoreMiddlewareHandle? _handle;
+    private readonly int _link = -1;
     private readonly CorePipelineManager _pipeline;
     private const string RequestKey = "octopus_core_middleware_request";
+
+    /// <summary>What a middleware that refused a request answered, for the ones before it (D15).</summary>
+    internal const string RefusalBodyKey = "octopus_refusal_body";
 
     public string Name { get; }
 
@@ -38,15 +43,40 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
         _pipeline = pipeline;
     }
 
-    public async Task<bool> InvokeAsync(HttpContext context)
+    /// <summary>The <paramref name="link"/>-th middleware of the engine's chain (every blueprint's).</summary>
+    internal CoreMiddleware(string name, int link, CorePipelineManager pipeline)
     {
-        var request = await RequestAsync(context);
-        var status = NativeMethods.octopus_middleware_run_before(Ptr, CoreJson.Write(request), out var buf);
+        Name = name;
+        _link = link;
+        _pipeline = pipeline;
+    }
+
+    private string Before(string requestJson)
+    {
+        if (_handle == null) return _pipeline.Core.MiddlewareBefore(_link, requestJson);
+        var status = NativeMethods.octopus_middleware_run_before(Ptr, requestJson, out var buf);
         var text = NativeMethods.Take(buf);
         GC.KeepAlive(_handle);
         if (status != NativeMethods.OK) throw CoreEngine.LastError(status);
+        return text;
+    }
 
-        var decision = CoreJson.ParseObject(text);
+    private void After(string requestJson, string responseJson)
+    {
+        if (_handle == null)
+        {
+            _pipeline.Core.MiddlewareAfter(_link, requestJson, responseJson);
+            return;
+        }
+        var status = NativeMethods.octopus_middleware_run_after(Ptr, requestJson, responseJson);
+        GC.KeepAlive(_handle);
+        if (status != NativeMethods.OK) throw CoreEngine.LastError(status);
+    }
+
+    public async Task<bool> InvokeAsync(HttpContext context)
+    {
+        var request = await RequestAsync(context);
+        var decision = CoreJson.ParseObject(Before(CoreJson.Write(request)));
         if (decision.TryGetValue("headers", out var h) && h is Dictionary<string, object> headers)
         {
             foreach (var (k, v) in headers) context.Response.Headers[k] = v?.ToString() ?? "";
@@ -55,20 +85,22 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
         {
             context.Response.StatusCode = respond.TryGetValue("status", out var s) ? Convert.ToInt32(s) : 500;
             context.Response.ContentType = respond.TryGetValue("content_type", out var ct) ? ct?.ToString() : "application/json";
-            await context.Response.WriteAsync(respond.TryGetValue("body", out var b) ? b?.ToString() ?? "" : "");
+            var body = respond.TryGetValue("body", out var b) ? b?.ToString() ?? "" : "";
+            context.Items[RefusalBodyKey] = body;
+            await context.Response.WriteAsync(body);
             return false;
         }
         if (decision.TryGetValue("context", out var c) && c is Dictionary<string, object> values)
         {
             foreach (var (k, v) in values) context.Items[k] = v;
         }
-        context.Items[RequestKey + ":" + Name] = request;
+        context.Items[RequestKey + ":" + Name + ":" + _link] = request;
         return true;
     }
 
     public Task ProcessPostAsync(HttpContext context, object? responseData, int statusCode, double durationMs, ExecutionState state)
     {
-        if (context.Items[RequestKey + ":" + Name] is not Dictionary<string, object> request) return Task.CompletedTask;
+        if (context.Items[RequestKey + ":" + Name + ":" + _link] is not Dictionary<string, object> request) return Task.CompletedTask;
         // What the handler left on the request, as the core's `after` reads it.
         // The caller (D30) is what the auth middleware recorded.
         var ctx = Context(context);
@@ -80,9 +112,7 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
             ["body"] = responseData is string s ? s : CoreJson.Write(responseData),
             ["duration_ms"] = durationMs,
         };
-        var status = NativeMethods.octopus_middleware_run_after(Ptr, CoreJson.Write(request), CoreJson.Write(response));
-        GC.KeepAlive(_handle);
-        if (status != NativeMethods.OK) throw CoreEngine.LastError(status);
+        After(CoreJson.Write(request), CoreJson.Write(response));
         return Task.CompletedTask;
     }
 
@@ -90,7 +120,7 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
     {
         get
         {
-            ObjectDisposedException.ThrowIf(_handle.IsClosed, this);
+            ObjectDisposedException.ThrowIf(_handle!.IsClosed, this);
             return _handle.DangerousGetHandle();
         }
     }

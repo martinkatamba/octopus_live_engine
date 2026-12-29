@@ -3198,9 +3198,23 @@ through the Python SDK.
         adds none of its blueprints.
       - [x] D5: mounting the routes throws when a route's `input_model` or
         `output_model` names no registered model, as Python's app does.
-      - [ ] D14, D15, D16 (middlewares), D12 (refusals as jobs), D6, D7, D3,
-        D2, D19, D20 (answers and docs), D13, D17, D18 (secrets and the
-        store), D4 (models checked), D10 (a timed-out attempt cancelled).
+      - [x] D14: a blueprint's middlewares guard every workflow's routes
+        (proposed D46). The routes run the core's one chain, every
+        blueprint's declarations in load order, through
+        `BuildEngineMiddlewarePipeline`; the core, Go and Python keep each
+        declaration, and run an exact repeat once.
+      - [x] D15: on a refusal, the middlewares before the one that refused run
+        their `after` step (D15's onion order), so an audit listed first
+        records the `401`.
+      - [x] D16: a post-request entry honours `includes` on the core and Go,
+        as on Python and Java.
+      - [x] D12: the reference says only Python records a refusal as a job.
+      - [ ] D6, D7, D3, D2, D19, D20 (answers and docs), D13, D17, D18
+        (secrets and the store), D4 (models checked), D10 (a timed-out
+        attempt cancelled).
+- [ ] Java's middlewares are the app's (D46): Java still builds a pipeline
+      per blueprint, so a blueprint's middleware doesn't guard another
+      workflow's route, as .NET's didn't up to 11.0.0.
 - [ ] The core's YAML reader has no anchors or aliases, so a Rust app's
       blueprint can't use them (.NET expands them before the core sees
       them). Python, Go and Java read them.

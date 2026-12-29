@@ -1540,10 +1540,13 @@ pub unsafe extern "C" fn octopus_api_key_allows(
 
 // --- Middleware ---
 
-/// Writes the blueprints' middleware chain as `[{name, built_in}]`, in order.
-/// The host runs each link: a built-in one through
-/// [`octopus_middleware_before`] and [`octopus_middleware_after`] with its
-/// index, any other with its own implementation of that name.
+/// Writes the blueprints' middleware chain as `[{name, built_in, workflow,
+/// entry}]`, in order: every declaration is a link (D46), and `workflow` and
+/// `entry` name the blueprint and the index of its `middlewares:` entry it was
+/// made from (null for the engine's own check). The host runs each link: a
+/// built-in one through [`octopus_middleware_before`] and
+/// [`octopus_middleware_after`] with its index, any other with its own
+/// implementation of that entry.
 ///
 /// # Safety
 /// `engine` is a live engine and `out` writable.
@@ -1561,9 +1564,15 @@ pub unsafe extern "C" fn octopus_middleware_chain(
             .middleware_chain()
             .iter()
             .map(|l| {
+                let (workflow, entry) = match &l.source {
+                    Some((w, i)) => (Value::String(w.clone()), Value::Int(*i as i64)),
+                    None => (Value::Null, Value::Null),
+                };
                 Value::Object(vmap! {
                     "name" => l.config.name.clone(),
                     "built_in" => l.middleware.is_some(),
+                    "workflow" => workflow,
+                    "entry" => entry,
                 })
             })
             .collect();
