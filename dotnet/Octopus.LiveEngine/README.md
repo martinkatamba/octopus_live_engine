@@ -255,6 +255,56 @@ than loaded from YAML carries no `files`. The
 [blueprint reference](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#files)
 lists every key.
 
+## Upgrading to 12.0.0
+
+12.0.0 carries core 0.18.0's library, with decision D46 (middlewares are the app's) and the
+fixes for the .NET tutorial's open issues. It's a major because a blueprint or a request that
+worked before can now fail to load, or get a different answer:
+
+- **Loading throws (D8).** `LoadBlueprintFile` and `LoadBlueprintsFromDirectory` throw on a
+  missing file or folder, a YAML mistake, a file without `workflow_name` or a blueprint the core
+  refuses, where 11.0.0 skipped it without a word. A folder with one bad file adds none of its
+  blueprints. See [Loading blueprints](#loading-blueprints).
+- **Mounting throws on an unknown model (D5).** `MapLiveEndpoints` throws when a route's
+  `input_model` or `output_model` names no model registered with `RegisterModel<T>(name)`.
+- **The models check the body and the answer (D4).** A body that doesn't fit the `input_model`
+  (its DataAnnotations, and its nested models') answers `422 {"detail": [...]}` before any job;
+  an answer that doesn't fit the `output_model` fails the job with a plain `500`. Up to 11.0.0
+  the models only described the routes. See [Models and time limits](#models-and-time-limits).
+- **A body that isn't a JSON object is `400` (D6)** `MalformedJsonException`, before any job,
+  unless its `Content-Type` names something other than JSON. 11.0.0 ran the job with no fields.
+- **Middlewares guard every workflow's routes (D46, issues 14–16).** A blueprint's middleware
+  applies where its `includes` and `excludes` say, whichever blueprint declares the route; two
+  declarations set up differently are two middlewares; on a refusal, the middlewares listed
+  before the one that refused run their after-response part; a post-request entry keeps to its
+  `includes`. See [Middlewares](#middlewares).
+- **JSON follows the app's options (D2).** The records your activities return, and the models'
+  fields in `/openapi.json`, are written with the app's JSON options (by default camelCase) or
+  `EngineOptions.JsonSerializerOptions`. 11.0.0 wrote an activity's records with their C# names.
+- **The timeline uses Python's names (D3)**: `step_id`, `duration_ms`, `input`, `output`, ...,
+  where 11.0.0 had `stepId`, `inputPayload`, ...
+- **The global handler sends empty `details` (D7)** for an error no `exceptions` entry matched.
+- **An activity's `CancellationToken` fires at its step's `timeout_seconds` (D10).** An activity
+  that passes it on (`HttpClient`, `Task.Delay`) now stops with an `OperationCanceledException`
+  where it ran on before.
+- **YamlDotNet 18.1.2 (D1)**, up from 15.1.2, which fixes GHSA-r5w3-c3gf-w53h. An app that
+  references YamlDotNet itself needs 18.1.2 or later.
+
+What's new:
+
+- Anchors, aliases and merge keys work across a blueprint file (D9), and engines loading at the
+  same moment no longer share a YAML reader (D11).
+- `EngineOptions.JwtSecret`, `ApiKeys`, `Environment` and
+  `OctopusLiveEngine.SetCoreEnvironmentVariable` set what the core reads as its environment
+  variables, which `Environment.SetEnvironmentVariable` doesn't reach on Linux and macOS (D13).
+- `EngineOptions.StorePath`, a SQLite job store over the blueprints' `persistence:`, which keeps
+  waits too (D17, D18). See [Secrets and the job store](#secrets-and-the-job-store).
+- `EngineOptions.ApiDocs` sets the docs' title, version, description and contact (D19), and the
+  docs list `202` for a route that can wait and the workflow's `result`, `signal` and `webhook`
+  routes (D20). See [Answers and API docs](#answers-and-api-docs).
+
+See [Middlewares are the app's](../../core/conformance/decisions.md#d46-middlewares-are-the-apps).
+
 ## Upgrading to 11.0.0
 
 11.0.0 carries core 0.17.0's library, with decision D45: files on every SDK. It's a major because

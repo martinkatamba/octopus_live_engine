@@ -16,6 +16,29 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 15.0.0
+
+15.0.0 runs on `octopus-core` 0.18.0, and carries 14.1.0 (below), which
+didn't reach PyPI. It carries decision D46: middlewares are the app's. It's
+a major because a request can now get a different answer:
+
+- **Every declaration of a middleware applies (D46).** Python's own engine
+  merged a second declaration's paths into the first one's, which could
+  narrow a middleware that had no `includes`, or open one blueprint's paths
+  to the other's keys; the core kept only the first declaration. Now, on
+  both engines, two declarations set up differently (settings, paths,
+  exceptions, the blueprint's `auth`) are two middlewares, each guarding
+  its own paths on any workflow's route, and an exact repeat runs once.
+- **A body that isn't a JSON object is `400`.** On a route without
+  `input_model`, a body that isn't a JSON object (`[1, 2]`, `"text"`, or
+  JSON that doesn't parse) answers `400 MalformedJsonException` before any
+  job, unless its `Content-Type` names something other than JSON. 14.x ran
+  the job with no fields. A route with an `input_model` already refused it.
+- **On the core, a post-request entry keeps to its `includes`**, as on
+  Python's own engine.
+
+See [Middlewares are the app's](../core/conformance/decisions.md#d46-middlewares-are-the-apps).
+
 ### Upgrading to 14.1.0
 
 14.1.0 runs on `octopus-core` 0.17.0. Nothing changes for Python: 0.17.0

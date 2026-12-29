@@ -48,6 +48,32 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 11.0.0
+
+11.0.0 runs on `octopus-live-core` 0.18.0. It carries decision D46:
+middlewares are the app's. It's a major because a request can now be
+refused, or recorded, where it wasn't before:
+
+- **Every declaration of a middleware applies (D46).** The core kept only
+  the first declaration of a name, so a second blueprint's
+  `ApiKeyAuthMiddleware` (its keys and its paths) was dropped. Now each
+  declaration guards the paths its `includes` and `excludes` say, on any
+  workflow's route, in the order the blueprints were registered; two set up
+  differently are two middlewares, and an exact repeat runs once.
+- **A post-request entry keeps to its `includes`.** `ResponseAuditMiddleware`
+  (or `type: post-request`) ran on every path but its `excludes`; now an
+  `includes` limits it, as on Python and Java.
+- For the core crate's own users, `ResponseAuditMiddleware` gains
+  `includes` and `ChainLink` gains `source`, so a struct literal of either
+  needs the new field.
+
+What's new in the core crate: `env::var` and `env::set_var`, values the
+core reads before the process's environment variables (`OCTOPUS_JWT_SECRET`,
+`OCTOPUS_API_KEYS`, a webhook's `secret_env`, ...), and
+`routes::route_can_wait`, whether a route can pause for a signal.
+
+See [Middlewares are the app's](../core/conformance/decisions.md#d46-middlewares-are-the-apps).
+
 ## Upgrading to 10.0.0
 
 10.0.0 runs on `octopus-live-core` 0.17.0. It carries decision D45: files
