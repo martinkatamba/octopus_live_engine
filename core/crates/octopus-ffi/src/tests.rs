@@ -1302,7 +1302,8 @@ unsafe extern "C" fn time_left(
 ) -> i32 {
     // Milliseconds left, as the host reads them from inside its call.
     let left = octopus_activity_time_left();
-    (*(user_data as *const AtomicUsize)).store((left * 1000.0).max(0.0) as usize + 1, Ordering::SeqCst);
+    (*(user_data as *const AtomicUsize))
+        .store((left * 1000.0).max(0.0) as usize + 1, Ordering::SeqCst);
     let text = "{}";
     octopus_out_write(out, text.as_ptr(), text.len());
     OCTOPUS_OK
@@ -1314,7 +1315,10 @@ fn a_timed_call_can_read_the_time_it_has_left() {
     unsafe {
         let engine = octopus_engine_new(std::ptr::null());
         let bp = "workflow_name: timed\nversion: \"1.0.0\"\nsteps:\n  - id: slow\n    activity: Slow\n    timeout_seconds: 5\n";
-        assert_eq!(octopus_register_blueprint(engine, c(bp).as_ptr()), OCTOPUS_OK);
+        assert_eq!(
+            octopus_register_blueprint(engine, c(bp).as_ptr()),
+            OCTOPUS_OK
+        );
         let ud = &left as *const AtomicUsize as *mut c_void;
         assert_eq!(
             octopus_register_activity(engine, c("Slow").as_ptr(), Some(time_left), ud),
