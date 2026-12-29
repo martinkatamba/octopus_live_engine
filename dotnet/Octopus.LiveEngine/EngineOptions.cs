@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 
 namespace Octopus.LiveEngine;
@@ -42,6 +43,22 @@ public sealed class EngineOptions
     /// </summary>
     public bool AllowApiKeyInQuery { get; set; }
 
+    /// <summary>
+    /// How the engine writes your objects (the tutorial's D2): the records and other
+    /// objects an activity returns, and the field names of the models registered with
+    /// <c>RegisterModel&lt;T&gt;</c> in the API docs. Null (the default): the app's own
+    /// JSON options (<c>ConfigureHttpJsonOptions</c>) once the routes are mounted, else
+    /// <see cref="JsonSerializerDefaults.Web"/> (camelCase). Up to 11.0.0 activity
+    /// results kept their C# names and the docs used camelCase whatever the app set.
+    /// </summary>
+    public JsonSerializerOptions? JsonSerializerOptions { get; set; }
+
+    /// <summary>
+    /// What <c>/openapi.json</c> says about your API (the tutorial's D19): its title,
+    /// version, description and contact. Up to 11.0.0 it always named the engine.
+    /// </summary>
+    public ApiDocsInfo ApiDocs { get; set; } = new();
+
     internal string ToolingName => Tooling switch
     {
         ToolingAccess.ApiKey => "api_key",
@@ -49,6 +66,28 @@ public sealed class EngineOptions
         ToolingAccess.Disabled => "disabled",
         _ => "local",
     };
+}
+
+/// <summary>The API docs' <c>info</c>: <see cref="EngineOptions.ApiDocs"/>.</summary>
+public sealed class ApiDocsInfo
+{
+    /// <summary>The docs' title, also the <c>/docs</c> page's.</summary>
+    public string Title { get; set; } = "OCTOPUS Live Engine API";
+
+    /// <summary>Your API's version.</summary>
+    public string Version { get; set; } = "1.0.0";
+
+    /// <summary>What the API is for; markdown. None by default.</summary>
+    public string? Description { get; set; }
+
+    /// <summary>Who to contact about the API, all optional.</summary>
+    public string? ContactName { get; set; }
+
+    /// <inheritdoc cref="ContactName"/>
+    public string? ContactEmail { get; set; }
+
+    /// <inheritdoc cref="ContactName"/>
+    public string? ContactUrl { get; set; }
 }
 
 /// <summary>Whether a client IP is this machine's, for the core's tooling access rule.</summary>

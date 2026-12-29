@@ -312,8 +312,9 @@ int32_t octopus_list_jobs(const struct OctopusEngine *engine,
                           struct OctopusBuf *out);
 
 // The declared `api:` routes as a JSON array of
-// `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+// `{workflow_name, method, route, status_code, has_body, can_wait}`; `route`
+// uses the OpenAPI path form (`/orders/{id}`), and `can_wait` says a step it
+// runs may pause for a signal, so it may answer `202` (D24). A route that takes files (D45) adds
 // `files` (each `{name, max_size, types, required, multiple, max_count,
 // keep, description}`), `body_cap`, the most its body may hold, and
 // `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`

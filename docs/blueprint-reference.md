@@ -248,6 +248,20 @@ api:
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
 
+**The body** of a `POST`, `PUT` or `PATCH` route is a JSON object; its fields
+join the job's data, under the query's and the path's values. An empty body
+or `null` is no fields. A body that isn't a JSON object answers `400`
+`MalformedJsonException` ("Malformed JSON syntax in request body.") before
+any job starts, unless its `Content-Type` names something other than JSON:
+then the body is left to the middlewares. Go and Rust always did this;
+.NET and Python (on a route without `input_model`) took such a body as no
+fields up to their releases after D45, and ran the job.
+
+**In the API docs**, a route that can pause for a signal (D24) lists `202`
+with the paused body, and the workflow's job routes (`result`, `signal`,
+`webhook`) are listed under its prefix, on .NET from its release after
+11.0.0.
+
 ### Files
 
 A `POST`, `PUT` or `PATCH` route with `files` takes `multipart/form-data`

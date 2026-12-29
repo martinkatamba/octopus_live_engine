@@ -118,6 +118,19 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             : null;
     }
 
+    /// <summary>
+    /// Whether each of a blueprint's declared routes can pause for a signal, so answer
+    /// 202 (D24), in the order of <c>bp.Api</c>; for the API docs (the tutorial's D20).
+    /// </summary>
+    internal List<bool> RoutesThatWait(WorkflowBlueprint bp)
+    {
+        SyncBlueprint(bp);
+        return Core.DeclaredRoutes()
+            .Where(r => r?["workflow_name"]?.GetValue<string>() == bp.WorkflowName)
+            .Select(r => r?["can_wait"]?.GetValue<bool>() ?? false)
+            .ToList();
+    }
+
     /// <summary>What a declared route takes as files (D45): null for a route without files,
     /// else <c>{files, body_cap, request_body}</c>.</summary>
     internal System.Text.Json.Nodes.JsonNode? RouteFiles(WorkflowBlueprint bp, string method, string route)

@@ -381,6 +381,11 @@ fn declared_routes_answer_with_the_route_output() {
             field(&routes.as_array().unwrap()[0], "route").as_str(),
             Some("/api/greet/{name}")
         );
+        // A route without a wait never answers 202 (D24).
+        assert_eq!(
+            field(&routes.as_array().unwrap()[0], "can_wait"),
+            &Value::Bool(false)
+        );
 
         let req = r#"{"payload": {"name": "Bo"}, "job_id_candidates": ["job-7"], "client_ip": "10.1.1.1"}"#;
         let mut out = OctopusBuf::from_vec(Vec::new());

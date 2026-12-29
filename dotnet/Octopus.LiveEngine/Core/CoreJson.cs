@@ -16,17 +16,22 @@ internal static class CoreJson
 {
     // --- Writing ---
 
-    public static string Write(object? value)
+    /// <summary>
+    /// A value as JSON. Records and other objects are written with
+    /// <paramref name="options"/> (the app's JSON names, D2), else with
+    /// System.Text.Json's defaults.
+    /// </summary>
+    public static string Write(object? value, JsonSerializerOptions? options = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
-            WriteValue(writer, value, 0);
+            WriteValue(writer, value, 0, options);
         }
         return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length);
     }
 
-    private static void WriteValue(Utf8JsonWriter w, object? value, int depth)
+    private static void WriteValue(Utf8JsonWriter w, object? value, int depth, JsonSerializerOptions? options)
     {
         if (depth > 128) throw new InvalidOperationException("the value nests too deeply to write as JSON");
         switch (value)
@@ -74,18 +79,18 @@ internal static class CoreJson
                 foreach (DictionaryEntry e in dict)
                 {
                     w.WritePropertyName(Convert.ToString(e.Key, CultureInfo.InvariantCulture) ?? "");
-                    WriteValue(w, e.Value, depth + 1);
+                    WriteValue(w, e.Value, depth + 1, options);
                 }
                 w.WriteEndObject();
                 return;
             case IEnumerable seq:
                 w.WriteStartArray();
-                foreach (var item in seq) WriteValue(w, item, depth + 1);
+                foreach (var item in seq) WriteValue(w, item, depth + 1, options);
                 w.WriteEndArray();
                 return;
             default:
                 // Records, anonymous objects and other POCOs, as the routes answer with them.
-                JsonSerializer.Serialize(w, value, value.GetType());
+                JsonSerializer.Serialize(w, value, value.GetType(), options);
                 return;
         }
     }

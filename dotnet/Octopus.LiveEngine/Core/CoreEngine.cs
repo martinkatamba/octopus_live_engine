@@ -137,6 +137,13 @@ internal sealed unsafe class CoreEngine : IDisposable
 
     public void Dispose() => _handle.Dispose();
 
+    /// <summary>How the records activities return are written for the core (D2).</summary>
+    public Func<JsonSerializerOptions?>? ValueOptions
+    {
+        get => _bridge.ValueOptions;
+        set => _bridge.ValueOptions = value;
+    }
+
     private IntPtr Ptr
     {
         get
@@ -239,6 +246,16 @@ internal sealed unsafe class CoreEngine : IDisposable
             status = NativeMethods.octopus_call_webhook(Ptr, workflow, name, jobId, headersJson, p, (nuint)body.Length, out buf);
         }
         return Answer(status, buf) ?? throw LastError(status);
+    }
+
+    /// <summary>The declared routes as the core lists them, in blueprint order.</summary>
+    public JsonArray DeclaredRoutes()
+    {
+        var status = NativeMethods.octopus_declared_routes(Ptr, out var buf);
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        Check(status);
+        return JsonNode.Parse(text)!.AsArray();
     }
 
     // --- Uploaded files (D45) ---
@@ -742,6 +759,9 @@ internal sealed unsafe class CoreEngine : IDisposable
 
         public ActivityBridge(IActivityExecutor executor) => _executor = executor;
 
+        /// <summary>How the records an activity returns are written (D2).</summary>
+        public Func<JsonSerializerOptions?>? ValueOptions { get; set; }
+
         /// <summary>The exception an activity of the job threw last, if any; forgets it.</summary>
         public ExceptionDispatchInfo? TakeFailure(string jobId) =>
             _failures.TryRemove(jobId, out var f) ? f : null;
@@ -799,7 +819,7 @@ internal sealed unsafe class CoreEngine : IDisposable
             {
                 // The core's threads have no synchronization context, so blocking is safe here.
                 var result = _executor.ExecuteActivityAsync(name, input).GetAwaiter().GetResult();
-                return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>()));
+                return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>(), ValueOptions?.Invoke()));
             }
             catch (Exception ex)
             {
