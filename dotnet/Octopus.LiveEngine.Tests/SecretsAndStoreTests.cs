@@ -131,7 +131,10 @@ public class SecretsAndStoreTests
         {
             Assert.Equal(HttpStatusCode.Unauthorized,
                 (await Get(api.Client, "/api/account", "Authorization", "Bearer " + Token("only-in-dotnet"))).StatusCode);
+            await Stop(api);
+            // The middleware reads its secret when the blueprint loads.
             OctopusLiveEngine.SetCoreEnvironmentVariable("OCTOPUS_JWT_SECRET", "only-in-dotnet");
+            api = await Start(new EngineOptions());
             Assert.Equal(HttpStatusCode.OK,
                 (await Get(api.Client, "/api/account", "Authorization", "Bearer " + Token("only-in-dotnet"))).StatusCode);
         }

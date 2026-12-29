@@ -116,7 +116,9 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     /// D13). On Linux and macOS <c>Environment.SetEnvironmentVariable</c> changes only
     /// .NET's copy, which the core never sees. The value is the process's, as an
     /// environment variable is; <see cref="EngineOptions.Environment"/> sets them when an
-    /// engine is made.
+    /// engine is made. The auth middlewares read <c>OCTOPUS_JWT_SECRET</c> and
+    /// <c>OCTOPUS_API_KEYS</c> when a blueprint loads; a webhook's secret is read on each
+    /// request, so a rotated one applies at once.
     /// </summary>
     public static void SetCoreEnvironmentVariable(string name, string? value) =>
         CoreEngine.SetEnvironmentVariable(name, value);

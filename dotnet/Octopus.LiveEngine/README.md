@@ -155,10 +155,13 @@ var engine = new OctopusLiveEngine(options: new EngineOptions
     Environment = { ["PAYMENT_WEBHOOK_SECRET"] = builder.Configuration["Payments:WebhookSecret"]! },
     StorePath = builder.Configuration["Jobs:Store"],   // a SQLite file, over the blueprints' persistence:
 });
-// Later (a rotated secret): OctopusLiveEngine.SetCoreEnvironmentVariable("PAYMENT_WEBHOOK_SECRET", newSecret);
+// A rotated webhook secret, at once (it's read on each request):
+// OctopusLiveEngine.SetCoreEnvironmentVariable("PAYMENT_WEBHOOK_SECRET", newSecret);
 ```
 
-These are the process's values, as environment variables are. `StorePath` keeps the jobs
+These are the process's values, as environment variables are. The auth middlewares read
+`OCTOPUS_JWT_SECRET` and `OCTOPUS_API_KEYS` when a blueprint loads, so set them before
+loading it. `StorePath` keeps the jobs
 and their waits, so a waiting job can be decided after a restart (a store set with
 `SetStateStore` keeps jobs, not waits). Don't open that file in the app's process with
 `Microsoft.Data.Sqlite`: two SQLite libraries in one process don't see each other's locks,
