@@ -1235,3 +1235,60 @@ fn the_hosts_state_store_keeps_the_jobs() {
         octopus_engine_free(engine);
     }
 }
+
+#[test]
+fn a_store_set_in_code_keeps_the_jobs_in_its_file() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    let dir = std::env::temp_dir().join(format!("octopus_ffi_store_{}", std::process::id()));
+    let path = dir.join("jobs.sqlite");
+    // As JSON: a Windows path's backslashes are escaped.
+    let config = format!(
+        r#"{{"sqlite_path": "{}"}}"#,
+        path.display().to_string().replace('\\', "\\\\")
+    );
+    unsafe {
+        assert_eq!(
+            octopus_set_state_store(engine, c("sqlite").as_ptr(), c(&config).as_ptr()),
+            OCTOPUS_OK
+        );
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        let status = octopus_execute(
+            engine,
+            c("greet").as_ptr(),
+            c(r#"{"name": "Ada", "job_id": "job-in-file"}"#).as_ptr(),
+            0,
+            &mut out,
+        );
+        assert_eq!(status, OCTOPUS_OK);
+        take_json(out);
+        assert!(path.exists(), "no store file at {}", path.display());
+        assert_eq!(
+            octopus_set_state_store(engine, c("sqlite").as_ptr(), c("[1]").as_ptr()),
+            OCTOPUS_ERR_ARGUMENT
+        );
+        octopus_engine_free(engine);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_value_set_in_code_is_read_as_the_environment_variable() {
+    let name = "OCTOPUS_FFI_TEST_SECRET_D13";
+    unsafe {
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), c("s3cret").as_ptr()),
+            OCTOPUS_OK
+        );
+        assert_eq!(octopus_core::env::var(name).as_deref(), Some("s3cret"));
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), std::ptr::null()),
+            OCTOPUS_OK
+        );
+        assert_eq!(octopus_core::env::var(name), None);
+        assert_eq!(
+            octopus_set_env(c("A=B").as_ptr(), c("x").as_ptr()),
+            OCTOPUS_ERR_ARGUMENT
+        );
+    }
+}

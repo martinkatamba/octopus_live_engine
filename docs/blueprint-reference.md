@@ -1325,6 +1325,17 @@ blueprint loads, as `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`:
 export OCTOPUS_API_KEYS="checkout-web=k-7f3a9c, partner-acme=k-91be42"
 ```
 
+**From code**, such as an app's configuration or a secrets store: Python's
+`os.environ[...]` and Rust's `std::env::set_var` change the process's
+environment, which the core reads. .NET's `Environment.SetEnvironmentVariable`
+changes only .NET's copy on Linux and macOS, so .NET sets them through the
+engine: `EngineOptions.JwtSecret`, `EngineOptions.ApiKeys` (name to key),
+`EngineOptions.Environment` for any other variable the core reads (a
+webhook's `secret_env`, `REDIS_URL`, ...), or
+`OctopusLiveEngine.SetCoreEnvironmentVariable(name, value)` later. They are
+the process's, as environment variables are. Up to .NET 11.0.0 only a
+variable set before the process started reached the core.
+
 Each entry is `name=key`, or `name=key:role1|role2` to give the caller
 [roles](#roles), and the name is the caller's `client_id`, as in the map
 above. Spaces around a name, key or role don't count, and a key may hold
@@ -1645,7 +1656,9 @@ persistence:
 
 If the store can't be reached, or a SQL store has no DSN, the engine logs a
 warning and keeps jobs in memory. A store the host sets in code wins over the
-blueprint's. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
+blueprint's: Python's `sqlite_path=` (and `redis_url=`, `duckdb_path=`), and
+.NET's `EngineOptions.StorePath` (a SQLite file, which keeps waits too) from
+its release after 11.0.0. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
 it replaced it on the core, so jobs went to the blueprint's file; .NET was
 already right. Python's own engine also ignored `sqlite_path=` (and
 `redis_url=`, `duckdb_path=`) given without `store`, and kept jobs in memory.

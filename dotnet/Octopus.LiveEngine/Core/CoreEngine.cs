@@ -248,6 +248,25 @@ internal sealed unsafe class CoreEngine : IDisposable
         return Answer(status, buf) ?? throw LastError(status);
     }
 
+    /// <summary>
+    /// Keeps the jobs in one of the core's stores, as a blueprint's <c>persistence: store</c>
+    /// names it, with its settings (<c>sqlite_path</c>, ...). A blueprint's
+    /// <c>persistence:</c> store then doesn't replace it; it keeps waits (D38).
+    /// </summary>
+    public void SetStateStore(string storeType, Dictionary<string, object>? config)
+    {
+        Check(NativeMethods.octopus_set_state_store(Ptr, storeType, config == null ? null : CoreJson.Write(config)));
+        GC.KeepAlive(this);
+    }
+
+    /// <summary>
+    /// Sets a value the core reads as the environment variable <paramref name="name"/>,
+    /// over the process's (the tutorial's D13); null forgets it. The process's, as
+    /// environment variables are.
+    /// </summary>
+    public static void SetEnvironmentVariable(string name, string? value) =>
+        Check(NativeMethods.octopus_set_env(name, value));
+
     /// <summary>The declared routes as the core lists them, in blueprint order.</summary>
     public JsonArray DeclaredRoutes()
     {
