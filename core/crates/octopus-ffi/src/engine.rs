@@ -967,7 +967,9 @@ pub unsafe extern "C" fn octopus_declared_routes(
                 let can_wait = blueprints
                     .iter()
                     .find(|bp| bp.workflow_name == r.workflow_name)
-                    .is_some_and(|bp| octopus_core::domain::services::routes::route_can_wait(bp, &r.endpoint));
+                    .is_some_and(|bp| {
+                        octopus_core::domain::services::routes::route_can_wait(bp, &r.endpoint)
+                    });
                 let mut v = vmap! {
                     "workflow_name" => r.workflow_name.clone(),
                     "method" => r.method.clone(),

@@ -358,7 +358,11 @@ pub fn route_can_wait(bp: &WorkflowBlueprint, ep: &APIEndpointConfig) -> bool {
                     .is_some_and(|c| walk(&c.then_steps) || walk(&c.else_steps))
         })
     }
-    walk(if ep.steps.is_empty() { &bp.steps } else { &ep.steps })
+    walk(if ep.steps.is_empty() {
+        &bp.steps
+    } else {
+        &ep.steps
+    })
 }
 
 /// The declared routes of every blueprint, in blueprint order.
