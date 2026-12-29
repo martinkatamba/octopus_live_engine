@@ -192,6 +192,14 @@ int32_t octopus_set_state_store(const struct OctopusEngine *engine,
                                 const char *store_type,
                                 const char *config);
 
+// The seconds the activity call running on this thread has left, for a
+// host that can stop the call when its step's `timeout_seconds` runs out
+// (D39): .NET cancels the `CancellationToken` it gives the activity (the
+// .NET tutorial's D10). Negative when the step has no time limit, or no call
+// is running on this thread. Call it from inside the activity callback, on
+// the thread the core called it on.
+double octopus_activity_time_left(void);
+
 // Sets a value the core reads as the environment variable `name`
 // (`OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS`, a webhook's `secret_env`,
 // `SQLITE_PATH`, ...), over the process's own; a null `value` forgets it.

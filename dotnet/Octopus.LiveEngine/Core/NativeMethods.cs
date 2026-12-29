@@ -170,6 +170,10 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
         byte* body, nuint bodyLen, out OctopusBuf output);
 
+    /// <summary>The seconds the activity call on this thread has left (its step's <c>timeout_seconds</c>), negative for no limit. From core 0.18.0.</summary>
+    [LibraryImport(Library)]
+    internal static partial double octopus_activity_time_left();
+
     /// <summary>Keeps the jobs in one of the core's stores (<c>sqlite</c>, <c>redis</c>, ...) with its settings as JSON; it keeps waits. From core 0.18.0.</summary>
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_set_state_store(IntPtr engine, string storeType, string? configJson);
