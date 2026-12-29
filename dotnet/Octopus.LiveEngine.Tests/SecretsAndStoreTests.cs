@@ -152,7 +152,7 @@ public class SecretsAndStoreTests
         var dir = Directory.CreateTempSubdirectory("octopus_store_").FullName;
         var mine = Path.Combine(dir, "staging-jobs.sqlite");
         var blueprints = Path.Combine(dir, "blueprint-jobs.sqlite");
-        var blueprint = Shop.Replace("api:\n", $"persistence:\n  store: sqlite\n  path: \"{blueprints}\"\napi:\n");
+        var blueprint = Shop.Replace("api:\n", $"persistence:\n  store: sqlite\n  path: '{blueprints}'\napi:\n");
         var api = await Start(new EngineOptions { StorePath = mine }, blueprint);
         try
         {

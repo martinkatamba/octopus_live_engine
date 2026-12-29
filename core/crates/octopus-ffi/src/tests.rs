@@ -1242,7 +1242,11 @@ fn a_store_set_in_code_keeps_the_jobs_in_its_file() {
     let engine = new_engine(&calls);
     let dir = std::env::temp_dir().join(format!("octopus_ffi_store_{}", std::process::id()));
     let path = dir.join("jobs.sqlite");
-    let config = format!(r#"{{"sqlite_path": "{}"}}"#, path.display());
+    // As JSON: a Windows path's backslashes are escaped.
+    let config = format!(
+        r#"{{"sqlite_path": "{}"}}"#,
+        path.display().to_string().replace('\\', "\\\\")
+    );
     unsafe {
         assert_eq!(
             octopus_set_state_store(engine, c("sqlite").as_ptr(), c(&config).as_ptr()),
