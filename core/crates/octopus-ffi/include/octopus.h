@@ -177,6 +177,33 @@ int32_t octopus_set_activity_resolver(const struct OctopusEngine *engine,
                                       OctopusHasFn has,
                                       void *user_data);
 
+// Keeps the engine's jobs in one of the core's stores, set in code:
+// `store_type` as a blueprint's `persistence: store` names it (`sqlite`,
+// `duckdb`, `redis`, `postgres`, ...), with `config` its settings as JSON
+// (`{"sqlite_path": "..."}`, `{"redis_url": "..."}`; null for none). A
+// blueprint's `persistence:` store then doesn't replace it, and it keeps
+// waits as the core's stores do (D38). For a host's options, such as .NET's
+// `EngineOptions.StorePath` (the .NET tutorial's D17).
+//
+// # Safety
+// `engine` is a live engine; `store_type` a NUL-terminated string and
+// `config` one or null.
+int32_t octopus_set_state_store(const struct OctopusEngine *engine,
+                                const char *store_type,
+                                const char *config);
+
+// Sets a value the core reads as the environment variable `name`
+// (`OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS`, a webhook's `secret_env`,
+// `SQLITE_PATH`, ...), over the process's own; a null `value` forgets it.
+// The values are the process's, as environment variables are. A host whose
+// own environment native code can't see sets them here: .NET's
+// `Environment.SetEnvironmentVariable` changes only .NET's copy on Linux and
+// macOS (the .NET tutorial's D13).
+//
+// # Safety
+// `name` is a NUL-terminated string and `value` one or null.
+int32_t octopus_set_env(const char *name, const char *value);
+
 // Keeps the engine's jobs in a store the host implements, such as an SDK's
 // own, instead of the core's. A blueprint's `persistence:` store then doesn't
 // replace it (its Temporal settings still apply). `save`, `get` and `list`
