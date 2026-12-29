@@ -9,23 +9,19 @@ namespace Octopus.LiveEngine.Adapters.Outbound;
 
 public class ApiEndpointsYamlConverter : IYamlTypeConverter
 {
-    private static readonly Lazy<IDeserializer> InnerDeserializer = new(() =>
-        new DeserializerBuilder()
-            .WithNamingConvention(UnderscoredNamingConvention.Instance)
-            .IgnoreUnmatchedProperties()
-            .Build());
-
+    // Each route is read by the deserializer reading the file (rootDeserializer), not
+    // by one of our own: a deserializer kept in a static field was shared by every
+    // engine in the process, and YamlDotNet's caches aren't safe to share.
     public bool Accepts(Type type) => type == typeof(List<ApiEndpointConfig>);
 
-    public object? ReadYaml(IParser parser, Type type)
+    public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
     {
         if (parser.TryConsume<YamlDotNet.Core.Events.SequenceStart>(out _))
         {
             var list = new List<ApiEndpointConfig>();
             while (!parser.TryConsume<YamlDotNet.Core.Events.SequenceEnd>(out _))
             {
-                var item = InnerDeserializer.Value.Deserialize<ApiEndpointConfig>(parser);
-                if (item != null) list.Add(item);
+                if (rootDeserializer(typeof(ApiEndpointConfig)) is ApiEndpointConfig item) list.Add(item);
             }
             return list;
         }
@@ -42,8 +38,7 @@ public class ApiEndpointsYamlConverter : IYamlTypeConverter
                     {
                         while (!parser.TryConsume<YamlDotNet.Core.Events.SequenceEnd>(out _))
                         {
-                            var item = InnerDeserializer.Value.Deserialize<ApiEndpointConfig>(parser);
-                            if (item != null) list.Add(item);
+                            if (rootDeserializer(typeof(ApiEndpointConfig)) is ApiEndpointConfig item) list.Add(item);
                         }
                     }
                 }
@@ -55,10 +50,12 @@ public class ApiEndpointsYamlConverter : IYamlTypeConverter
             return list;
         }
 
+        parser.SkipThisAndNestedEvents();
         return new List<ApiEndpointConfig>();
     }
 
-    public void WriteYaml(IEmitter emitter, object? value, Type type)
+    // Only reads: the engine writes blueprints out without these converters.
+    public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
     {
     }
 }
@@ -70,15 +67,9 @@ public class ApiEndpointsYamlConverter : IYamlTypeConverter
 /// </summary>
 public class MiddlewaresYamlConverter : IYamlTypeConverter
 {
-    private static readonly Lazy<IDeserializer> InnerDeserializer = new(() =>
-        new DeserializerBuilder()
-            .WithNamingConvention(UnderscoredNamingConvention.Instance)
-            .IgnoreUnmatchedProperties()
-            .Build());
-
     public bool Accepts(Type type) => type == typeof(List<MiddlewareConfig>);
 
-    public object? ReadYaml(IParser parser, Type type)
+    public object? ReadYaml(IParser parser, Type type, ObjectDeserializer rootDeserializer)
     {
         var list = new List<MiddlewareConfig>();
         if (!parser.TryConsume<YamlDotNet.Core.Events.SequenceStart>(out _))
@@ -93,13 +84,13 @@ public class MiddlewaresYamlConverter : IYamlTypeConverter
                 list.Add(new MiddlewareConfig { Name = name.Value.Trim() });
                 continue;
             }
-            var item = InnerDeserializer.Value.Deserialize<MiddlewareConfig>(parser);
-            if (item != null) list.Add(item);
+            if (rootDeserializer(typeof(MiddlewareConfig)) is MiddlewareConfig item) list.Add(item);
         }
         return list;
     }
 
-    public void WriteYaml(IEmitter emitter, object? value, Type type)
+    // Only reads: the engine writes blueprints out without these converters.
+    public void WriteYaml(IEmitter emitter, object? value, Type type, ObjectSerializer serializer)
     {
     }
 }
@@ -151,85 +142,112 @@ public class YamlBlueprintRepository : IBlueprintRepository
         return Task.FromResult(list);
     }
 
+    // One load at a time per repository: a deserializer isn't safe to share between threads.
+    private readonly object _loadLock = new();
+
+    /// <summary>
+    /// Loads every <c>*.yaml</c> and <c>*.yml</c> blueprint in <paramref name="directoryPath"/>.
+    /// Throws when the folder doesn't exist, or when a file can't be read as a blueprint,
+    /// naming the file (and the line, for a YAML mistake); then none of the folder's
+    /// blueprints is added.
+    /// </summary>
     public void LoadFromDirectory(string directoryPath)
     {
-        if (!Directory.Exists(directoryPath)) return;
+        if (!Directory.Exists(directoryPath))
+        {
+            throw new DirectoryNotFoundException(
+                $"There is no blueprint folder at '{Path.GetFullPath(directoryPath)}'.");
+        }
 
         var files = Directory.GetFiles(directoryPath, "*.yaml")
-            .Concat(Directory.GetFiles(directoryPath, "*.yml"));
+            .Concat(Directory.GetFiles(directoryPath, "*.yml"))
+            .OrderBy(f => f, StringComparer.Ordinal)
+            .ToList();
 
-        foreach (var file in files)
+        lock (_loadLock)
         {
-            try
-            {
-                var yaml = File.ReadAllText(file);
-                var bp = _deserializer.Deserialize<WorkflowBlueprint>(yaml);
-                if (bp != null && !string.IsNullOrWhiteSpace(bp.WorkflowName))
-                {
-                    if ((bp.Steps == null || bp.Steps.Count == 0) && bp.Api != null && bp.Api.Count > 0 && bp.Api[0].Steps != null && bp.Api[0].Steps.Count > 0)
-                    {
-                        bp.Steps = bp.Api[0].Steps;
-                    }
-                    _blueprints[bp.WorkflowName] = bp;
-                    _sources.AddOrUpdate(bp, yaml);
-                }
-            }
-            catch { /* Ignore unparseable files */ }
+            // All or nothing: a folder with one bad file adds none of its blueprints.
+            var loaded = files.Select(f => Parse(f, File.ReadAllText(f))).ToList();
+            foreach (var (bp, text) in loaded) Add(bp, text);
         }
     }
 
+    /// <summary>
+    /// Loads the blueprint in <paramref name="filePath"/>: the path as given, else under the
+    /// app's folder or the working directory, or one of their parents. Throws when there is
+    /// no such file, or when it can't be read as a blueprint, naming the file (and the line,
+    /// for a YAML mistake).
+    /// </summary>
     public void LoadFromFile(string filePath)
     {
-        var resolvedPath = filePath;
-        if (!File.Exists(resolvedPath))
-        {
-            var baseCombined = Path.Combine(AppContext.BaseDirectory, filePath);
-            if (File.Exists(baseCombined)) resolvedPath = baseCombined;
-        }
+        var resolvedPath = Resolve(filePath)
+            ?? throw new FileNotFoundException(
+                $"There is no blueprint file '{filePath}': not at that path, nor under the app's folder " +
+                $"({AppContext.BaseDirectory}), the working directory ({Directory.GetCurrentDirectory()}) or their parents.",
+                filePath);
 
-        if (!File.Exists(resolvedPath))
+        lock (_loadLock)
         {
-            var cur = new DirectoryInfo(AppContext.BaseDirectory);
-            while (cur != null)
+            var (bp, text) = Parse(resolvedPath, File.ReadAllText(resolvedPath));
+            Add(bp, text);
+        }
+    }
+
+    private static string? Resolve(string filePath)
+    {
+        if (File.Exists(filePath)) return filePath;
+        var baseCombined = Path.Combine(AppContext.BaseDirectory, filePath);
+        if (File.Exists(baseCombined)) return baseCombined;
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory() })
+        {
+            for (var cur = new DirectoryInfo(start); cur != null; cur = cur.Parent)
             {
                 var candidate = Path.Combine(cur.FullName, filePath);
-                if (File.Exists(candidate))
-                {
-                    resolvedPath = candidate;
-                    break;
-                }
-                cur = cur.Parent;
+                if (File.Exists(candidate)) return candidate;
             }
         }
+        return null;
+    }
 
-        if (!File.Exists(resolvedPath))
+    /// <summary>
+    /// The blueprint in <paramref name="yaml"/>, read from <paramref name="file"/>, and the YAML
+    /// the core is given for it: the file's own, or with its anchors expanded when it uses
+    /// any (the core's reader has none).
+    /// </summary>
+    private (WorkflowBlueprint Blueprint, string Text) Parse(string file, string yaml)
+    {
+        string text;
+        WorkflowBlueprint? bp;
+        try
         {
-            var cur = new DirectoryInfo(Directory.GetCurrentDirectory());
-            while (cur != null)
-            {
-                var candidate = Path.Combine(cur.FullName, filePath);
-                if (File.Exists(candidate))
-                {
-                    resolvedPath = candidate;
-                    break;
-                }
-                cur = cur.Parent;
-            }
+            text = BlueprintYaml.ExpandAliases(yaml);
+            bp = _deserializer.Deserialize<WorkflowBlueprint>(text);
         }
-
-        if (!File.Exists(resolvedPath)) return;
-
-        var yaml = File.ReadAllText(resolvedPath);
-        var bp = _deserializer.Deserialize<WorkflowBlueprint>(yaml);
-        if (bp != null && !string.IsNullOrWhiteSpace(bp.WorkflowName))
+        catch (YamlException ex)
         {
-            if ((bp.Steps == null || bp.Steps.Count == 0) && bp.Api != null && bp.Api.Count > 0 && bp.Api[0].Steps != null && bp.Api[0].Steps.Count > 0)
-            {
-                bp.Steps = bp.Api[0].Steps;
-            }
-            _blueprints[bp.WorkflowName] = bp;
-            _sources.AddOrUpdate(bp, yaml);
+            // The line is the file's: aliases are found, and expanded, on the file's own text.
+            var where = ex.Start.Line > 0 ? $", line {ex.Start.Line}" : "";
+            var reason = ex.InnerException is { } inner && ex.Message.StartsWith("(Line", StringComparison.Ordinal)
+                ? inner.Message
+                : ex.Message;
+            throw new InvalidOperationException($"Blueprint file '{file}'{where}: {reason}", ex);
         }
+        if (bp == null || string.IsNullOrWhiteSpace(bp.WorkflowName))
+        {
+            throw new InvalidOperationException(
+                $"Blueprint file '{file}' has no workflow_name, so it isn't a blueprint the engine can run.");
+        }
+        return (bp, text);
+    }
+
+    private void Add(WorkflowBlueprint bp, string text)
+    {
+        if ((bp.Steps == null || bp.Steps.Count == 0) && bp.Api != null && bp.Api.Count > 0 && bp.Api[0].Steps != null && bp.Api[0].Steps.Count > 0)
+        {
+            bp.Steps = bp.Api[0].Steps;
+        }
+        _blueprints[bp.WorkflowName] = bp;
+        _sources.AddOrUpdate(bp, text);
     }
 }
 

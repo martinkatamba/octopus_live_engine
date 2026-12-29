@@ -1518,6 +1518,7 @@ public static class LiveEndpointRouteExtensions
         OctopusLiveEngine engine
     )
     {
+        engine.CheckRouteModels();
         engine.StartEmbeddedCoreWorker();
         return MapOctopusLiveEndpoints(endpoints, engine);
     }

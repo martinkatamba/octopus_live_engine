@@ -3180,6 +3180,33 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.11.0 origin/main && git push origin go/v1.11.0`.
+- [ ] The .NET tutorial's open issues (its `OPEN_DOTNET_ISSUES.md`, 20 open
+      on `OctopusLiveWire` 11.0.0, 2026-12-29). They ship in the next .NET
+      major; each fix has a test in `Octopus.LiveEngine.Tests`.
+      - [x] D1: YamlDotNet 18.1.2 (GHSA-r5w3-c3gf-w53h is fixed there). The
+        converters take the deserializer reading the file
+        (`ReadYaml(parser, type, rootDeserializer)`).
+      - [x] D11: engines loading at the same moment no longer share a
+        deserializer (the converters kept one in a `static` field).
+      - [x] D9: an alias can name an anchor in another route, and merge keys
+        (`<<`) work. A file that uses either is expanded once
+        (`BlueprintYaml.ExpandAliases`), and the core is given the expanded
+        YAML: its reader has no anchors.
+      - [x] D8: `LoadBlueprintsFromDirectory` and `LoadBlueprintFile` throw on
+        a missing folder or file, a YAML mistake (naming the file and the
+        line) and a file without `workflow_name`; a folder with a bad file
+        adds none of its blueprints.
+      - [x] D5: mounting the routes throws when a route's `input_model` or
+        `output_model` names no registered model, as Python's app does.
+      - [ ] D14, D15, D16 (middlewares), D12 (refusals as jobs), D6, D7, D3,
+        D2, D19, D20 (answers and docs), D13, D17, D18 (secrets and the
+        store), D4 (models checked), D10 (a timed-out attempt cancelled).
+- [ ] The core's YAML reader has no anchors or aliases, so a Rust app's
+      blueprint can't use them (.NET expands them before the core sees
+      them). Python, Go and Java read them.
+- [ ] Python's `load_blueprints_from_directory` prints a file it can't read
+      and goes on, and returns quietly for a folder that isn't there, as .NET
+      did before its D8 fix.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.

@@ -86,6 +86,18 @@ curl -X POST localhost:8001/api/v1/hello -H 'Content-Type: application/json' -d 
 # {"message":"Welcome back, Ada! Your usual table is ready."}
 ```
 
+### Loading blueprints
+
+`LoadBlueprintFile(path)` and `LoadBlueprintsFromDirectory(folder)` throw when they
+can't load: a file or folder that isn't there, a YAML mistake (naming the file and
+the line), a file without a `workflow_name`, or a blueprint the core refuses. A
+folder with one bad file adds none of its blueprints. Anchors and aliases work
+across the whole file, so a step defined once (`- &step_price`) can be reused in
+another route (`- *step_price`), and so do merge keys (`<<: *defaults`).
+
+Mounting the routes (`MapLiveEndpoints`) throws when a route's `input_model` or
+`output_model` names a model nobody registered with `RegisterModel<T>(name)`.
+
 ### The visualizer
 
 Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route
