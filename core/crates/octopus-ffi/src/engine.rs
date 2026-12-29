@@ -538,7 +538,8 @@ pub unsafe extern "C" fn octopus_set_state_store(
         let e = engine_ref(engine)?;
         let store_type = text(store_type, "store_type")?;
         let config = object(json_arg(config, "config")?, "config")?;
-        let store = octopus_core::adapters::outbound::StoreFactory::new().create(store_type, Some(&config));
+        let store =
+            octopus_core::adapters::outbound::StoreFactory::new().create(store_type, Some(&config));
         e.engine.write().unwrap().set_state_store(store);
         Ok(OCTOPUS_OK)
     })
@@ -980,7 +981,9 @@ pub unsafe extern "C" fn octopus_declared_routes(
                 let can_wait = blueprints
                     .iter()
                     .find(|bp| bp.workflow_name == r.workflow_name)
-                    .is_some_and(|bp| octopus_core::domain::services::routes::route_can_wait(bp, &r.endpoint));
+                    .is_some_and(|bp| {
+                        octopus_core::domain::services::routes::route_can_wait(bp, &r.endpoint)
+                    });
                 let mut v = vmap! {
                     "workflow_name" => r.workflow_name.clone(),
                     "method" => r.method.clone(),

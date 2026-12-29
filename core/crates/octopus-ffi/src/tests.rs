@@ -1272,9 +1272,15 @@ fn a_store_set_in_code_keeps_the_jobs_in_its_file() {
 fn a_value_set_in_code_is_read_as_the_environment_variable() {
     let name = "OCTOPUS_FFI_TEST_SECRET_D13";
     unsafe {
-        assert_eq!(octopus_set_env(c(name).as_ptr(), c("s3cret").as_ptr()), OCTOPUS_OK);
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), c("s3cret").as_ptr()),
+            OCTOPUS_OK
+        );
         assert_eq!(octopus_core::env::var(name).as_deref(), Some("s3cret"));
-        assert_eq!(octopus_set_env(c(name).as_ptr(), std::ptr::null()), OCTOPUS_OK);
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), std::ptr::null()),
+            OCTOPUS_OK
+        );
         assert_eq!(octopus_core::env::var(name), None);
         assert_eq!(
             octopus_set_env(c("A=B").as_ptr(), c("x").as_ptr()),
