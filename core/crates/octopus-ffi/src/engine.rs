@@ -538,7 +538,8 @@ pub unsafe extern "C" fn octopus_set_state_store(
         let e = engine_ref(engine)?;
         let store_type = text(store_type, "store_type")?;
         let config = object(json_arg(config, "config")?, "config")?;
-        let store = octopus_core::adapters::outbound::StoreFactory::new().create(store_type, Some(&config));
+        let store =
+            octopus_core::adapters::outbound::StoreFactory::new().create(store_type, Some(&config));
         e.engine.write().unwrap().set_state_store(store);
         Ok(OCTOPUS_OK)
     })
