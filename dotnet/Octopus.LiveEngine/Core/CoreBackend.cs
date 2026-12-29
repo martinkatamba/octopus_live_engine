@@ -57,6 +57,9 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
 
     internal CoreEngine Core { get; }
 
+    /// <summary>Changes whenever a blueprint is registered with the core, which rebuilds its middleware chain.</summary>
+    internal int ChainVersion { get; private set; }
+
     internal string? ApiKey { get; }
 
     internal CorePipelineManager(YamlBlueprintRepository blueprints, IActivityExecutor activities, string? apiKey, EngineOptions options)
@@ -144,6 +147,8 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             var text = _blueprints.GetSource(bp) ?? ToYaml(bp);
             Core.RegisterBlueprint(text);
             _registered[bp.WorkflowName] = bp;
+            // The core's middleware chain is rebuilt from the blueprints.
+            ChainVersion++;
         }
     }
 

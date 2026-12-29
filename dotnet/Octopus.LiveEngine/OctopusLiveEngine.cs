@@ -132,6 +132,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory)
     {
         CustomMiddlewares[name] = factory;
+        Interlocked.Increment(ref _customRevision);
     }
 
     // Middleware registered as auth (D30), kept to tell a new core.
@@ -150,6 +151,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory, bool auth, string? credential = null)
     {
         CustomMiddlewares[name] = factory;
+        Interlocked.Increment(ref _customRevision);
         if (auth)
         {
             _authMiddlewares[name.Trim()] = credential;
@@ -157,6 +159,64 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
+    // The engine's middleware: every blueprint's, for every route (D46). Rebuilt when the
+    // core's chain changes (a blueprint registered) or middleware is registered in code.
+    private readonly object _pipelineLock = new();
+    private MiddlewarePipeline? _enginePipeline;
+    private (CorePipelineManager Core, int Chain, int Custom) _enginePipelineFor;
+    private int _customRevision;
+
+    /// <summary>
+    /// The middleware every blueprint declares, in one chain for every route the engine
+    /// serves (D46): each runs where its <c>includes</c> and <c>excludes</c> say, whichever
+    /// workflow the route belongs to. Two blueprints that declare the same middleware with
+    /// different settings both apply, each to its own paths; an exact repeat runs once.
+    /// </summary>
+    public MiddlewarePipeline BuildEngineMiddlewarePipeline()
+    {
+        lock (_pipelineLock)
+        {
+            _core.SyncAll();
+            var key = (_core, _core.ChainVersion, _customRevision);
+            if (_enginePipeline != null && _enginePipelineFor == key) return _enginePipeline;
+
+            var pipeline = new MiddlewarePipeline();
+            var blueprints = BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult()
+                .ToDictionary(b => b.WorkflowName);
+            var links = _core.Core.MiddlewareChain();
+            for (var i = 0; i < links.Count; i++)
+            {
+                var (name, builtIn, workflow, entry) = links[i];
+                MiddlewareConfig? cfg = workflow != null && blueprints.TryGetValue(workflow, out var bp)
+                    && bp.Middlewares != null && entry >= 0 && entry < bp.Middlewares.Count
+                        ? bp.Middlewares[entry]
+                        : null;
+                IOctopusMiddleware? mw = null;
+                // A name registered in code wins over a built-in's; a built-in is the core's (D11).
+                if (cfg != null && CustomMiddlewares.ContainsKey(name.Trim()))
+                {
+                    mw = MiddlewareFactory.BuildMiddlewareFromConfig(cfg, ActivityExecutor, CustomMiddlewares, AsyncDispatcher);
+                }
+                else if (builtIn)
+                {
+                    mw = new CoreMiddleware(name, i, _core);
+                }
+                else if (cfg != null)
+                {
+                    mw = MiddlewareFactory.BuildMiddlewareFromConfig(cfg, ActivityExecutor, CustomMiddlewares, AsyncDispatcher);
+                }
+                if (mw != null) pipeline.AddMiddleware(mw);
+            }
+            _enginePipeline = pipeline;
+            _enginePipelineFor = key;
+            return pipeline;
+        }
+    }
+
+    /// <summary>
+    /// The middleware <paramref name="blueprint"/> declares, on its own. The routes run
+    /// <see cref="BuildEngineMiddlewarePipeline"/>, every blueprint's (D46).
+    /// </summary>
     public MiddlewarePipeline BuildMiddlewarePipeline(WorkflowBlueprint blueprint)
     {
         var pipeline = new MiddlewarePipeline();

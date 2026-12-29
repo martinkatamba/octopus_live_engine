@@ -107,8 +107,63 @@ def test_a_name_registered_in_code_wins_over_a_builtin_alias(tmp_path):
 def test_two_blueprints_naming_one_middleware_differently_get_one(tmp_path):
     e, _ = _engine("python", tmp_path,
                    _blueprint("  - name: AuditLogMiddleware\n    activity: WriteAuditLog\n", "one"),
-                   _blueprint("  - name: ResponseAudit\n", "two"))
+                   _blueprint("  - name: ResponseAudit\n    activity: WriteAuditLog\n", "two"))
     assert [type(m) for m in _declared(e)] == [ResponseAuditMiddleware]
+
+
+def test_a_middleware_set_up_differently_in_two_blueprints_is_two(tmp_path):
+    # Middlewares are the app's (D46): each declaration keeps its own settings.
+    e, _ = _engine("python", tmp_path,
+                   _blueprint("  - name: AuditLogMiddleware\n    activity: WriteAuditLog\n", "one"),
+                   _blueprint("  - name: ResponseAudit\n", "two"))
+    assert sorted(m.activity_name for m in _declared(e)) == ["RecordResponseAuditLog", "WriteAuditLog"]
+
+
+def _guarded(name, key, paths):
+    return (
+        f"workflow_name: {name}\nversion: \"1.0.0\"\nmiddlewares:\n"
+        f"  - name: ApiKeyAuthMiddleware\n    valid_keys: [{key}]\n    includes: [\"{paths}\"]\n"
+        f"api:\n  - route: /api/{name}\n    method: GET\n    steps:\n"
+        "      - id: greet\n        activity: Greet\n"
+    )
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_two_blueprints_declaring_one_middleware_each_guard_their_own_paths(engine, tmp_path):
+    # Up to 14.1.0 the second entry's paths were merged into the first one's
+    # on the Python engine, so `k1` opened the reports too.
+    e, _ = _engine(engine, tmp_path, _guarded("orders", "k1", "/api/orders*"),
+                   _guarded("reports", "k2", "/api/reports*"))
+    with TestClient(e.create_api_app()) as client:
+        def get(path, key=None):
+            return client.get(path, headers={"X-API-Key": key} if key else {}).status_code
+        assert (get("/api/orders"), get("/api/orders", "k1")) == (401, 200)
+        assert (get("/api/reports"), get("/api/reports", "k2")) == (401, 200)
+        assert get("/api/reports", "k1") == 401
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_blueprints_middleware_guards_another_workflows_route(engine, tmp_path):
+    shop = _guarded("shop", "k1", "/api/orders*")
+    orders = ("workflow_name: orders\nversion: \"1.0.0\"\napi:\n  - route: /api/orders\n    method: GET\n"
+              "    steps:\n      - id: greet\n        activity: Greet\n")
+    e, _ = _engine(engine, tmp_path, shop, orders)
+    with TestClient(e.create_api_app()) as client:
+        assert client.get("/api/orders").status_code == 401
+        assert client.get("/api/orders", headers={"X-API-Key": "k1"}).status_code == 200
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_a_post_request_entry_keeps_to_its_includes(engine, tmp_path):
+    bp = ("workflow_name: shop\nversion: \"1.0.0\"\nmiddlewares:\n"
+          "  - type: post-request\n    activity: WriteAuditLog\n    async: false\n    includes: [\"/api/orders*\"]\n"
+          "api:\n  - route: /api/orders\n    method: GET\n    steps:\n      - id: greet\n        activity: Greet\n"
+          "  - route: /api/catalog\n    method: GET\n    steps:\n      - id: greet\n        activity: Greet\n")
+    e, calls = _engine(engine, tmp_path, bp)
+    with TestClient(e.create_api_app()) as client:
+        assert client.get("/api/orders").status_code == 200
+        assert client.get("/api/catalog").status_code == 200
+    assert calls == [("WriteAuditLog", "/api/orders")]
 
 
 @pytest.mark.parametrize("entry,is_async", [

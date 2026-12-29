@@ -430,6 +430,14 @@ fn middleware_and_access_decisions() {
             field(&chain.as_array().unwrap()[0], "built_in"),
             &Value::Bool(true)
         );
+        // Where the link came from (D46): the blueprint and its entry.
+        assert!(field(&chain.as_array().unwrap()[0], "workflow")
+            .as_str()
+            .is_some());
+        assert_eq!(
+            field(&chain.as_array().unwrap()[0], "entry"),
+            &Value::Int(0)
+        );
 
         let denied =
             r#"{"method": "GET", "path": "/api/greet/x", "headers": {"X-API-Key": "bad"}}"#;

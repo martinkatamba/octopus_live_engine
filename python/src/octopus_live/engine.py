@@ -1,4 +1,5 @@
 import asyncio
+import json
 import inspect
 import re
 import logging
@@ -59,6 +60,25 @@ from .domain.services.replication_manager import DurableReplicationManager
 # FastAPI's docs pages (create_api_app serves /docs and /openapi.json; /redoc is
 # FastAPI's default).
 _API_DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"})
+
+
+def _middleware_declaration(cfg: Any, auth: Any) -> str:
+    """How a blueprint's middleware entry is set up (D46), to tell an exact
+    repeat from a declaration of its own: its type, activity, paths,
+    exceptions and settings, and the blueprint's `auth`."""
+    def plain(v: Any) -> Any:
+        dump = getattr(v, "model_dump", None) or getattr(v, "dict", None)
+        return dump() if callable(dump) else v
+    return json.dumps({
+        "type": getattr(cfg, "type", None),
+        "activity": getattr(cfg, "activity", None),
+        "is_async": getattr(cfg, "is_async", None),
+        "excludes": list(getattr(cfg, "excludes", None) or []),
+        "includes": list(getattr(cfg, "includes", None) or []),
+        "exceptions": [plain(e) for e in (getattr(cfg, "exceptions", None) or [])],
+        "config": getattr(cfg, "config", None) or {},
+        "auth": auth,
+    }, sort_keys=True, default=str)
 
 
 def _middleware_key(name: str) -> str:
@@ -878,14 +898,18 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             return builtin, self._middleware_registry.get(builtin)
         return name, None
 
-    def _resolve_middlewares(self) -> List[Any]:
+    def _resolve_middlewares(self) -> List[Any]:  # noqa: C901
         """Collects explicitly added middlewares and resolves declared middlewares from blueprints."""
         resolved: List[Any] = list(self._middlewares)
         temporal_rep = self.replication_manager.temporal_replicator if self.replication_manager else None
+        # The declarations already built, by registry name (D46): an exact repeat
+        # is built once, and one set up differently gets an instance of its own.
+        declared: Dict[str, List[str]] = {}
 
         for bp in self.blueprint_repo.list_all():
             for mw_cfg in bp.middlewares:
                 mw_name, factory_or_cls = self._lookup_middleware(mw_cfg.name)
+                declaration = _middleware_declaration(mw_cfg, getattr(bp, "auth", None))
                 # A `post-request` entry with an `activity` and no built-in or
                 # registered name runs that function after each response, as
                 # on the core.
@@ -900,6 +924,22 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                     return own == mw_name if own else m.__class__.__name__ == mw_name
 
                 already_present = bool(mw_name) and any(same_entry(m) for m in resolved)
+                # Middlewares are the app's (D46): a blueprint's declaration that
+                # differs from one already built is a middleware of its own, each
+                # guarding its own paths. Merging their paths into one could
+                # narrow it (an entry without `includes` covers every path) or
+                # drop a blueprint's guard. One added in code, or registered as
+                # an instance, still takes the blueprints' settings, as before.
+                builds_instances = ad_hoc or isinstance(factory_or_cls, type) or (
+                    callable(factory_or_cls)
+                    and not isinstance(factory_or_cls, LiveMiddleware)
+                    and not hasattr(factory_or_cls, "excludes")
+                )
+                if (already_present and builds_instances and mw_name in declared
+                        and not any(same_entry(m) for m in self._middlewares)):
+                    if declaration in declared[mw_name]:
+                        continue
+                    already_present = False
                 if already_present:
                     # Update excludes/includes/exceptions on existing instance if provided in YAML
                     for m in resolved:
@@ -920,6 +960,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                                 m.durable_store = self.durable_store
                     continue
 
+                declared.setdefault(mw_name, []).append(declaration)
                 if ad_hoc:
                     factory_or_cls = ResponseAuditMiddleware
                 if not factory_or_cls:
