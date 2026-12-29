@@ -3209,9 +3209,27 @@ through the Python SDK.
       - [x] D16: a post-request entry honours `includes` on the core and Go,
         as on Python and Java.
       - [x] D12: the reference says only Python records a refusal as a job.
-      - [ ] D6, D7, D3, D2, D19, D20 (answers and docs), D13, D17, D18
-        (secrets and the store), D4 (models checked), D10 (a timed-out
-        attempt cancelled).
+      - [x] D6: a declared route's body that isn't a JSON object is `400
+        MalformedJsonException` before any job, as on Go and Rust (Python's
+        routes without `input_model` too).
+      - [x] D7: the global handler answers an error no entry matched with
+        empty `details`.
+      - [x] D3: the timeline's steps use Python's names (`step_id`,
+        `activity`, `duration_ms`, `input`, `output`, `error`, ...).
+      - [x] D2: `EngineOptions.JsonSerializerOptions`, by default the app's
+        JSON options, writes the records activities return and names the
+        registered models' fields in the API docs.
+      - [x] D19: `EngineOptions.ApiDocs` sets the docs' title, version,
+        description and contact.
+      - [x] D20: a route that can wait lists `202` and the paused body, and
+        the workflow's `result`, `signal` and `webhook` routes are in the
+        docs (the core's route list says which routes can wait,
+        `can_wait`).
+      - [ ] D13, D17, D18 (secrets and the store), D4 (models checked), D10
+        (a timed-out attempt cancelled).
+- [ ] Java takes a body that isn't JSON as no fields unless it starts with
+      `{` or `[` (`readJsonBody`); the other SDKs answer `400
+      MalformedJsonException` for any body that isn't a JSON object.
 - [ ] Java's middlewares are the app's (D46): Java still builds a pipeline
       per blueprint, so a blueprint's middleware doesn't guard another
       workflow's route, as .NET's didn't up to 11.0.0.

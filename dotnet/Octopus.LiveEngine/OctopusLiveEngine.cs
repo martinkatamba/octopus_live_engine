@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Routing;
 using Octopus.LiveEngine.Adapters.Inbound;
 using Octopus.LiveEngine.Adapters.Outbound;
@@ -95,8 +96,21 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         if (_hostStore != null) _core.Core.SetHostStateStore(_hostStore);
         // A new core (the API key changed) learns the middleware registered as auth.
         foreach (var (name, credential) in _authMiddlewares) _core.Core.RegisterAuthMiddleware(name, credential);
+        _core.Core.ValueOptions = () => JsonOptions;
         StateStore = new CoreStateStore(_core);
     }
+
+    private JsonSerializerOptions? _appJsonOptions;
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// How the engine writes the app's objects (D2): <see cref="EngineOptions.JsonSerializerOptions"/>,
+    /// else the app's JSON options, else the web defaults (camelCase).
+    /// </summary>
+    public JsonSerializerOptions JsonOptions => Options.JsonSerializerOptions ?? _appJsonOptions ?? WebJson;
+
+    /// <summary>The app's JSON options, taken when the routes are mounted.</summary>
+    internal void UseAppJsonOptions(JsonSerializerOptions? options) => _appJsonOptions = options;
 
     /// <summary>What runs the workflows: the core's pipeline.</summary>
     public IEndpointWorkflowUseCase Workflows

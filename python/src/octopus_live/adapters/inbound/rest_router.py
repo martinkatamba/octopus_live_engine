@@ -932,12 +932,21 @@ def create_live_router(
                         # Parse input payload
                         payload: Dict[str, Any] = {}
                         if ep_method in ("POST", "PUT", "PATCH"):
-                            try:
-                                body_json = await request.json()
+                            # A body that isn't a JSON object is a 400 before any job,
+                            # as on Go, Rust and .NET; one another content type
+                            # declares is left to the middlewares.
+                            text = (await request.body()).decode("utf-8", errors="replace")
+                            if text.strip():
+                                try:
+                                    body_json = json.loads(text)
+                                except ValueError:
+                                    body_json = ...
                                 if isinstance(body_json, dict):
                                     payload.update(body_json)
-                            except Exception:
-                                pass
+                                elif body_json is not None:
+                                    content_type = request.headers.get("content-type", "")
+                                    if not content_type or "json" in content_type.lower():
+                                        return malformed_json()
                         # The body's own job_id, before the query can set one (D32).
                         job_id = extract_or_create_job_id(request, payload)
 

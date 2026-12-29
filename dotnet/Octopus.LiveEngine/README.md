@@ -110,6 +110,37 @@ an audit listed first records the `401`. A post-request entry runs only on the p
 its `includes` lists. Up to 11.0.0 a blueprint's middlewares ran only on its own
 routes, a refusal skipped the after-response part, and the audit ignored `includes`.
 
+### Answers and API docs
+
+- A declared route's body that isn't a JSON object answers `400 MalformedJsonException`
+  before any job starts, unless its `Content-Type` names something other than JSON.
+- When the global handler answers an error no `exceptions` entry matched, it sends empty
+  `details`, so what the handler hides stays hidden.
+- The timeline (`/timeline/{job_id}`) names each step's fields as Python does: `step_id`,
+  `activity`, `status`, `duration_ms`, `attempts`, `input`, `output`, `error`,
+  `started_at`, `finished_at`.
+- The records your activities return, and the models' fields in `/openapi.json`, use the
+  app's JSON options (`builder.Services.ConfigureHttpJsonOptions(...)`), or
+  `EngineOptions.JsonSerializerOptions` when you set it:
+
+```csharp
+var engine = new OctopusLiveEngine(options: new EngineOptions
+{
+    JsonSerializerOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower },
+    ApiDocs = new ApiDocsInfo { Title = "Mugs & Co. shop", Version = "2.3.0", ContactEmail = "shop@example.com" },
+});
+```
+
+- `EngineOptions.ApiDocs` is what `/openapi.json` says about your API: title, version,
+  description and contact.
+- A route with an `await_signal` or `human_step` lists `202` and the paused body in the
+  docs, and the workflow's `result`, `signal` and `webhook` routes are listed too.
+
+Up to 11.0.0 such a body ran the job with no fields, the global handler kept `details`,
+the timeline's steps were camelCase (`stepId`, `inputPayload`, ...), an activity's
+records kept their C# names while the docs used camelCase, and the docs always named
+the engine.
+
 ### The visualizer
 
 Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route

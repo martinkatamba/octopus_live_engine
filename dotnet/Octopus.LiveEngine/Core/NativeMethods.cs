@@ -170,6 +170,10 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
         byte* body, nuint bodyLen, out OctopusBuf output);
 
+    /// <summary>The declared routes: <c>[{workflow_name, method, route, status_code, has_body, can_wait, ...}]</c>, in blueprint order; <c>can_wait</c> from core 0.18.0.</summary>
+    [LibraryImport(Library)]
+    internal static partial int octopus_declared_routes(IntPtr engine, out OctopusBuf output);
+
     /// <summary>What a declared route takes as files (D45): JSON null, or <c>{files, body_cap, request_body}</c>. Not in libraries before core 0.17.0.</summary>
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_route_files(

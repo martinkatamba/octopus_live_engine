@@ -892,8 +892,9 @@ pub unsafe extern "C" fn octopus_list_jobs(
 // --- Declared routes ---
 
 /// The declared `api:` routes as a JSON array of
-/// `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-/// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+/// `{workflow_name, method, route, status_code, has_body, can_wait}`; `route`
+/// uses the OpenAPI path form (`/orders/{id}`), and `can_wait` says a step it
+/// runs may pause for a signal, so it may answer `202` (D24). A route that takes files (D45) adds
 /// `files` (each `{name, max_size, types, required, multiple, max_count,
 /// keep, description}`), `body_cap`, the most its body may hold, and
 /// `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`
@@ -908,19 +909,23 @@ pub unsafe extern "C" fn octopus_declared_routes(
 ) -> i32 {
     guard(|| {
         let e = engine_ref(engine)?;
-        let routes: Vec<Value> = e
-            .engine
-            .read()
-            .unwrap()
+        let eng = e.engine.read().unwrap();
+        let blueprints = eng.list_blueprints();
+        let routes: Vec<Value> = eng
             .declared_routes()
             .iter()
             .map(|r| {
+                let can_wait = blueprints
+                    .iter()
+                    .find(|bp| bp.workflow_name == r.workflow_name)
+                    .is_some_and(|bp| octopus_core::domain::services::routes::route_can_wait(bp, &r.endpoint));
                 let mut v = vmap! {
                     "workflow_name" => r.workflow_name.clone(),
                     "method" => r.method.clone(),
                     "route" => r.route.clone(),
                     "status_code" => r.status_code as i64,
                     "has_body" => r.has_body(),
+                    "can_wait" => can_wait,
                 };
                 // D45: a route with files takes multipart/form-data, and its
                 // body may be up to `body_cap` bytes.
