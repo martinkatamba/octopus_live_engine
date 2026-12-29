@@ -312,8 +312,9 @@ int32_t octopus_list_jobs(const struct OctopusEngine *engine,
                           struct OctopusBuf *out);
 
 // The declared `api:` routes as a JSON array of
-// `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+// `{workflow_name, method, route, status_code, has_body, can_wait}`; `route`
+// uses the OpenAPI path form (`/orders/{id}`), and `can_wait` says a step it
+// runs may pause for a signal, so it may answer `202` (D24). A route that takes files (D45) adds
 // `files` (each `{name, max_size, types, required, multiple, max_count,
 // keep, description}`), `body_cap`, the most its body may hold, and
 // `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`
@@ -524,10 +525,13 @@ bool octopus_api_key_allows(const struct OctopusEngine *engine,
                             const char *header,
                             const char *query);
 
-// Writes the blueprints' middleware chain as `[{name, built_in}]`, in order.
-// The host runs each link: a built-in one through
-// [`octopus_middleware_before`] and [`octopus_middleware_after`] with its
-// index, any other with its own implementation of that name.
+// Writes the blueprints' middleware chain as `[{name, built_in, workflow,
+// entry}]`, in order: every declaration is a link (D46), and `workflow` and
+// `entry` name the blueprint and the index of its `middlewares:` entry it was
+// made from (null for the engine's own check). The host runs each link: a
+// built-in one through [`octopus_middleware_before`] and
+// [`octopus_middleware_after`] with its index, any other with its own
+// implementation of that entry.
 //
 // # Safety
 // `engine` is a live engine and `out` writable.
