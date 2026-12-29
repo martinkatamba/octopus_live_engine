@@ -3140,7 +3140,14 @@ through the Python SDK.
       pending for them. Java's route matching took a named regex group for
       each path parameter, which can't hold `_`, so a `{order_id}` route
       never matched; it uses positional groups now.
-- [ ] Publish the D45 release (prepared 2026-12-28). Majors for Rust, .NET
+- [x] Publish the D45 release (prepared 2026-12-28): partly published.
+      crates.io has `octopus-live-core` 0.17.0 and `octopus_live_engine`
+      10.0.0, and NuGet has `OctopusLiveWire` 11.0.0. PyPI's `octopus-core`
+      0.17.0 and `octopus-live-wire` 14.1.0, and the tag `go/v1.11.0`,
+      weren't published (checked 2026-12-29): they're folded into the D46
+      release (Python 15.0.0 on `octopus-core` 0.18.0, and `go/v1.12.0`).
+      Java 11.0.0 is still to publish; it's in "Publish the D46 release".
+      Was: Majors for Rust, .NET
       and Java, a minor for the core and Go: a route with `files:` takes
       `multipart/form-data` and refuses a JSON body (415), and a mistake in
       `files` fails the load, on every SDK (D45).
@@ -3241,6 +3248,47 @@ through the Python SDK.
         as in Python.
       - [x] D10: an activity's `CancellationToken` is cancelled when its
         step's `timeout_seconds` runs out (`octopus_activity_time_left`).
+- [x] Decide D46 (decided: #216 merged, and #220 to `main`), middlewares
+      are the app's: every declaration applies where its paths say, on any
+      workflow's route; two set up differently are two middlewares; an
+      exact repeat runs once; a post-request entry keeps to its `includes`.
+      In the core, Go and Python's own engine; it ships in the D46 release.
+- [ ] Publish the D46 release (prepared 2026-12-29). Majors for Python,
+      Rust and .NET, a minor for the core and Go: a request can be refused
+      or recorded by a middleware another blueprint declared, or by a
+      second declaration that was dropped (D46), and .NET fixes the
+      tutorial's 20 open issues (a load that throws, models that check the
+      body, a non-object body answering `400`, ...).
+      - `octopus-live-core` and `octopus-live-ffi` 0.18.0, and the Python
+        binding `octopus-core` 0.18.0. The C contract stays version 1: the
+        FFI adds `octopus_set_state_store`, `octopus_set_env` and
+        `octopus_activity_time_left`, adds `workflow` and `entry` to each
+        link of `octopus_middleware_chain` and `can_wait` to each route of
+        `octopus_declared_routes`, and changes none. The core crate adds
+        the `env` module, `routes::route_can_wait`,
+        `ChainLink::source` and `ResponseAuditMiddleware::includes`.
+      - Rust SDK `octopus_live_engine` 11.0.0, on core 0.18.0; its API
+        doesn't change.
+      - Python `octopus-live-wire` 15.0.0, pinning `octopus-core==0.18.0`;
+        it carries 14.1.0, which didn't reach PyPI.
+      - .NET `OctopusLiveWire` 12.0.0, carrying core 0.18.0's library.
+      - Go `go/v1.12.0`, carrying `go/v1.11.0` (D45), which wasn't tagged.
+      - Java: nothing new; 11.0.0 (D36, D45) is still to publish.
+      Each README's "Upgrading to" section says what can break and what's
+      new; the reference's "from its release after 11.0.0" now says
+      12.0.0. Lockfiles change only in their version lines;
+      `python/uv.lock` is relocked on `octopus-core` 0.18.0 once it's on
+      PyPI.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.18.0, then `octopus-live-wire` 15.0.0).
+      3. NuGet: run `ffi` on `main` with `publish`, approve `nuget`.
+      4. Maven (Java 11.0.0): run `java` on `main` with `publish`, approve
+         `maven`, then *Publish* at central.sonatype.com.
+      5. Go: `git tag go/v1.12.0 origin/main && git push origin go/v1.12.0`.
 - [ ] Java takes a body that isn't JSON as no fields unless it starts with
       `{` or `[` (`readJsonBody`); the other SDKs answer `400
       MalformedJsonException` for any body that isn't a JSON object.

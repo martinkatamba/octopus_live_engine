@@ -15,6 +15,28 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.12.0
+
+v1.12.0 carries decision D46: middlewares are the app's, and everything in
+v1.11.0 (D45, below). The module stays v1, so this behaviour change comes
+in a minor. What can break:
+
+- **Every declaration of a middleware applies (D46).** Go mounted only the
+  first declaration of a middleware and logged the rest as ignored, so a
+  second blueprint's `ApiKeyAuthMiddleware` (its keys and its paths) was
+  dropped. Now each declaration guards the paths its `includes` and
+  `excludes` say, in the order the blueprints were registered; two set up
+  differently (settings, paths, exceptions, the blueprint's `auth`) both
+  mount, and an exact repeat mounts once, logged as "declared again".
+- **A post-request entry keeps to its `includes`.** `ResponseAuditMiddleware`
+  ran on every path but its `excludes`; now an `includes` limits it, as on
+  Python and Java. The struct gains `Includes`.
+
+What's new: `services.MiddlewareDeclaration`, the key that tells two
+declarations apart.
+
+See [Middlewares are the app's](../core/conformance/decisions.md#d46-middlewares-are-the-apps).
+
 ### Upgrading to v1.11.0
 
 v1.11.0 carries decision D45: files on every SDK. The module stays v1, so

@@ -241,7 +241,7 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from its release after 11.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from its release after 11.0.0 (before, its routes took any body). Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust, .NET, Go and Java from their D45 releases. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
@@ -255,12 +255,11 @@ or `null` is no fields. A body that isn't a JSON object answers `400`
 any job starts, unless its `Content-Type` names something other than JSON:
 then the body is left to the middlewares. Go and Rust always did this;
 .NET and Python (on a route without `input_model`) took such a body as no
-fields up to their releases after D45, and ran the job.
+fields up to .NET 11.0.0 and Python 14.1.0, and ran the job.
 
 **In the API docs**, a route that can pause for a signal (D24) lists `202`
 with the paused body, and the workflow's job routes (`result`, `signal`,
-`webhook`) are listed under its prefix, on .NET from its release after
-11.0.0.
+`webhook`) are listed under its prefix, on .NET from 12.0.0.
 
 ### Files
 
@@ -630,7 +629,7 @@ engine:
 | Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From its release after 11.0.0; up to 11.0.0 every activity got `CancellationToken.None`. |
+| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. |
 | Rust (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
@@ -1211,11 +1210,11 @@ one blueprint covers that path whichever blueprint declares the route; use
 - Only the Python SDK records a refusal as a job (`job-mw-...`); on the other
   SDKs a refused request leaves no job.
 
-Up to the D46 release, the core (so Rust, .NET's routes and Python on the
-core) and Go kept only the first declaration of a name, and Python merged a
-repeat's paths into the first one. .NET up to 11.0.0 ran a blueprint's
-middlewares only on its own routes, and Java still does. A post-request
-entry ignored `includes` on the core and Go.
+Up to core 0.17.0 (so Rust 10, .NET 11's routes and Python 14 on the core)
+and Go v1.11, the core and Go kept only the first declaration of a name,
+and Python's own engine merged a repeat's paths into the first one. .NET up
+to 11.0.0 ran a blueprint's middlewares only on its own routes, and Java
+still does. A post-request entry ignored `includes` on the core and Go.
 
 ```yaml
 middlewares:
@@ -1660,7 +1659,7 @@ If the store can't be reached, or a SQL store has no DSN, the engine logs a
 warning and keeps jobs in memory. A store the host sets in code wins over the
 blueprint's: Python's `sqlite_path=` (and `redis_url=`, `duckdb_path=`), and
 .NET's `EngineOptions.StorePath` (a SQLite file, which keeps waits too) from
-its release after 11.0.0. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
+12.0.0. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
 it replaced it on the core, so jobs went to the blueprint's file; .NET was
 already right. Python's own engine also ignored `sqlite_path=` (and
 `redis_url=`, `duckdb_path=`) given without `store`, and kept jobs in memory.
