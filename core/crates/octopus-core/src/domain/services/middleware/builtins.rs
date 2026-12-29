@@ -1326,6 +1326,8 @@ pub struct ResponseAuditMiddleware {
     pub activity: String,
     pub is_async: bool,
     pub excludes: Vec<String>,
+    /// If set, the only paths it records (empty: every path but `excludes`).
+    pub includes: Vec<String>,
     pub executor: Option<Arc<dyn IActivityExecutor>>,
     pub dispatcher: Option<Arc<dyn IAsyncActivityDispatcher>>,
     /// What the activity gets (D30); [`default_audit_fields`] unless set.
@@ -1344,6 +1346,7 @@ impl ResponseAuditMiddleware {
             activity: activity.to_string(),
             is_async,
             excludes,
+            includes: Vec::new(),
             executor,
             dispatcher,
             fields: default_audit_fields(),
@@ -1393,7 +1396,7 @@ impl Middleware for ResponseAuditMiddleware {
     }
 
     fn after(&self, req: &RequestMeta, resp: &ResponseMeta) {
-        if self.activity.is_empty() || skipped(req, &self.excludes, &[]) {
+        if self.activity.is_empty() || skipped(req, &self.excludes, &self.includes) {
             return;
         }
         let Some(exec) = &self.executor else {

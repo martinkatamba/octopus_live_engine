@@ -8,7 +8,7 @@ use std::time::Instant;
 use crate::crypto::{constant_time_eq, hmac_sha256, new_job_id};
 use crate::domain::models::{
     APIEndpointConfig, EngineOptions, ExecutionState, ExecutionStatus, SignalVerify, SignalWait,
-    StepExecutionTrace, WebhookDelivery, WebhookOutcome, WorkflowBlueprint,
+    StepExecutionTrace, WebhookDelivery, WebhookOutcome, WorkflowBlueprint, WorkflowStep,
 };
 use crate::domain::ports::IWorkflowEngine;
 use crate::domain::services::mask_payload;
@@ -339,6 +339,30 @@ impl DeclaredRoute {
     pub fn has_body(&self) -> bool {
         matches!(self.method.as_str(), "POST" | "PUT" | "PATCH")
     }
+}
+
+/// Whether a declared route can pause for a signal (D24), so it may answer
+/// `202`: a step it runs (its own, else the blueprint's), or one in their
+/// branches, has `await_signal` or `human_step`. For a host's API docs.
+pub fn route_can_wait(bp: &WorkflowBlueprint, ep: &APIEndpointConfig) -> bool {
+    fn walk(steps: &[WorkflowStep]) -> bool {
+        steps.iter().any(|st| {
+            st.signal_wait().is_some()
+                || walk(&st.then_steps)
+                || walk(&st.else_steps)
+                || walk(&st.then)
+                || walk(&st.r#else)
+                || st
+                    .condition
+                    .as_ref()
+                    .is_some_and(|c| walk(&c.then_steps) || walk(&c.else_steps))
+        })
+    }
+    walk(if ep.steps.is_empty() {
+        &bp.steps
+    } else {
+        &ep.steps
+    })
 }
 
 /// The declared routes of every blueprint, in blueprint order.
@@ -1065,7 +1089,7 @@ pub fn webhook_verified(
     headers: &BTreeMap<String, String>,
     raw_body: &[u8],
 ) -> bool {
-    let secret = std::env::var(verify.secret_env()).unwrap_or_default();
+    let secret = crate::env::var(verify.secret_env()).unwrap_or_default();
     if secret.is_empty() {
         eprintln!(
             "octopus: webhook verify: {} is not set, so every request is refused",
@@ -1219,6 +1243,17 @@ mod tests {
             expose_error_details: expose,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_route_that_runs_a_wait_can_answer_202() {
+        let bp = WorkflowBlueprint::from_yaml_str(
+            "workflow_name: refunds\nsteps:\n  - id: top\n    await_signal: approve\napi:\n  - route: /refund\n    steps:\n      - id: check\n        activity: Check\n        condition:\n          rule: \"amount > 10\"\n          then_steps:\n            - id: ask\n              human_step: approve\n  - route: /quote\n    steps:\n      - id: price\n        activity: Price\n  - route: /legacy\n",
+        )
+        .unwrap();
+        let waits: Vec<bool> = bp.api.iter().map(|ep| route_can_wait(&bp, ep)).collect();
+        // A wait in a branch counts; a route without steps runs the blueprint's.
+        assert_eq!(waits, vec![true, false, true]);
     }
 
     #[test]

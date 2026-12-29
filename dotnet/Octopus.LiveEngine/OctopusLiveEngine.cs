@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Routing;
 using Octopus.LiveEngine.Adapters.Inbound;
 using Octopus.LiveEngine.Adapters.Outbound;
@@ -95,8 +96,35 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         if (_hostStore != null) _core.Core.SetHostStateStore(_hostStore);
         // A new core (the API key changed) learns the middleware registered as auth.
         foreach (var (name, credential) in _authMiddlewares) _core.Core.RegisterAuthMiddleware(name, credential);
+        _core.Core.ValueOptions = () => JsonOptions;
         StateStore = new CoreStateStore(_core);
     }
+
+    private JsonSerializerOptions? _appJsonOptions;
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// How the engine writes the app's objects (D2): <see cref="EngineOptions.JsonSerializerOptions"/>,
+    /// else the app's JSON options, else the web defaults (camelCase).
+    /// </summary>
+    public JsonSerializerOptions JsonOptions => Options.JsonSerializerOptions ?? _appJsonOptions ?? WebJson;
+
+    /// <summary>
+    /// Sets a value the core reads as the environment variable <paramref name="name"/>
+    /// (<c>OCTOPUS_JWT_SECRET</c>, <c>OCTOPUS_API_KEYS</c>, a webhook wait's
+    /// <c>secret_env</c>, ...), over the process's own; null forgets it (the tutorial's
+    /// D13). On Linux and macOS <c>Environment.SetEnvironmentVariable</c> changes only
+    /// .NET's copy, which the core never sees. The value is the process's, as an
+    /// environment variable is; <see cref="EngineOptions.Environment"/> sets them when an
+    /// engine is made. The auth middlewares read <c>OCTOPUS_JWT_SECRET</c> and
+    /// <c>OCTOPUS_API_KEYS</c> when a blueprint loads; a webhook's secret is read on each
+    /// request, so a rotated one applies at once.
+    /// </summary>
+    public static void SetCoreEnvironmentVariable(string name, string? value) =>
+        CoreEngine.SetEnvironmentVariable(name, value);
+
+    /// <summary>The app's JSON options, taken when the routes are mounted.</summary>
+    internal void UseAppJsonOptions(JsonSerializerOptions? options) => _appJsonOptions = options;
 
     /// <summary>What runs the workflows: the core's pipeline.</summary>
     public IEndpointWorkflowUseCase Workflows
@@ -132,6 +160,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory)
     {
         CustomMiddlewares[name] = factory;
+        Interlocked.Increment(ref _customRevision);
     }
 
     // Middleware registered as auth (D30), kept to tell a new core.
@@ -150,6 +179,7 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
     public void RegisterCustomMiddleware(string name, CustomMiddlewareFactory factory, bool auth, string? credential = null)
     {
         CustomMiddlewares[name] = factory;
+        Interlocked.Increment(ref _customRevision);
         if (auth)
         {
             _authMiddlewares[name.Trim()] = credential;
@@ -157,6 +187,64 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
+    // The engine's middleware: every blueprint's, for every route (D46). Rebuilt when the
+    // core's chain changes (a blueprint registered) or middleware is registered in code.
+    private readonly object _pipelineLock = new();
+    private MiddlewarePipeline? _enginePipeline;
+    private (CorePipelineManager Core, int Chain, int Custom) _enginePipelineFor;
+    private int _customRevision;
+
+    /// <summary>
+    /// The middleware every blueprint declares, in one chain for every route the engine
+    /// serves (D46): each runs where its <c>includes</c> and <c>excludes</c> say, whichever
+    /// workflow the route belongs to. Two blueprints that declare the same middleware with
+    /// different settings both apply, each to its own paths; an exact repeat runs once.
+    /// </summary>
+    public MiddlewarePipeline BuildEngineMiddlewarePipeline()
+    {
+        lock (_pipelineLock)
+        {
+            _core.SyncAll();
+            var key = (_core, _core.ChainVersion, _customRevision);
+            if (_enginePipeline != null && _enginePipelineFor == key) return _enginePipeline;
+
+            var pipeline = new MiddlewarePipeline();
+            var blueprints = BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult()
+                .ToDictionary(b => b.WorkflowName);
+            var links = _core.Core.MiddlewareChain();
+            for (var i = 0; i < links.Count; i++)
+            {
+                var (name, builtIn, workflow, entry) = links[i];
+                MiddlewareConfig? cfg = workflow != null && blueprints.TryGetValue(workflow, out var bp)
+                    && bp.Middlewares != null && entry >= 0 && entry < bp.Middlewares.Count
+                        ? bp.Middlewares[entry]
+                        : null;
+                IOctopusMiddleware? mw = null;
+                // A name registered in code wins over a built-in's; a built-in is the core's (D11).
+                if (cfg != null && CustomMiddlewares.ContainsKey(name.Trim()))
+                {
+                    mw = MiddlewareFactory.BuildMiddlewareFromConfig(cfg, ActivityExecutor, CustomMiddlewares, AsyncDispatcher);
+                }
+                else if (builtIn)
+                {
+                    mw = new CoreMiddleware(name, i, _core);
+                }
+                else if (cfg != null)
+                {
+                    mw = MiddlewareFactory.BuildMiddlewareFromConfig(cfg, ActivityExecutor, CustomMiddlewares, AsyncDispatcher);
+                }
+                if (mw != null) pipeline.AddMiddleware(mw);
+            }
+            _enginePipeline = pipeline;
+            _enginePipelineFor = key;
+            return pipeline;
+        }
+    }
+
+    /// <summary>
+    /// The middleware <paramref name="blueprint"/> declares, on its own. The routes run
+    /// <see cref="BuildEngineMiddlewarePipeline"/>, every blueprint's (D46).
+    /// </summary>
     public MiddlewarePipeline BuildMiddlewarePipeline(WorkflowBlueprint blueprint)
     {
         var pipeline = new MiddlewarePipeline();

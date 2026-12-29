@@ -170,6 +170,22 @@ internal static unsafe partial class NativeMethods
         IntPtr engine, string workflow, string name, string? jobId, string? headersJson,
         byte* body, nuint bodyLen, out OctopusBuf output);
 
+    /// <summary>The seconds the activity call on this thread has left (its step's <c>timeout_seconds</c>), negative for no limit. From core 0.18.0.</summary>
+    [LibraryImport(Library)]
+    internal static partial double octopus_activity_time_left();
+
+    /// <summary>Keeps the jobs in one of the core's stores (<c>sqlite</c>, <c>redis</c>, ...) with its settings as JSON; it keeps waits. From core 0.18.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_set_state_store(IntPtr engine, string storeType, string? configJson);
+
+    /// <summary>Sets a value the core reads as an environment variable, over the process's; null forgets it. From core 0.18.0.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_set_env(string name, string? value);
+
+    /// <summary>The declared routes: <c>[{workflow_name, method, route, status_code, has_body, can_wait, ...}]</c>, in blueprint order; <c>can_wait</c> from core 0.18.0.</summary>
+    [LibraryImport(Library)]
+    internal static partial int octopus_declared_routes(IntPtr engine, out OctopusBuf output);
+
     /// <summary>What a declared route takes as files (D45): JSON null, or <c>{files, body_cap, request_body}</c>. Not in libraries before core 0.17.0.</summary>
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_route_files(
@@ -224,6 +240,15 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library)]
     internal static partial void octopus_middleware_free(IntPtr middleware);
+
+    [LibraryImport(Library)]
+    internal static partial int octopus_middleware_chain(IntPtr engine, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_middleware_before(IntPtr engine, nuint index, string requestJson, out OctopusBuf output);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int octopus_middleware_after(IntPtr engine, nuint index, string requestJson, string responseJson);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int octopus_middleware_run_before(IntPtr middleware, string requestJson, out OctopusBuf output);

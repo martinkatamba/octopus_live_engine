@@ -3180,7 +3180,7 @@ through the Python SDK.
       4. Maven: run `java` on `main` with `publish`, approve `maven`, then
          *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.11.0 origin/main && git push origin go/v1.11.0`.
-- [ ] The .NET tutorial's open issues (its `OPEN_DOTNET_ISSUES.md`, 20 open
+- [x] The .NET tutorial's open issues (its `OPEN_DOTNET_ISSUES.md`, 20 open
       on `OctopusLiveWire` 11.0.0, 2026-12-29). They ship in the next .NET
       major; each fix has a test in `Octopus.LiveEngine.Tests`.
       - [x] D1: YamlDotNet 18.1.2 (GHSA-r5w3-c3gf-w53h is fixed there). The
@@ -3198,9 +3198,55 @@ through the Python SDK.
         adds none of its blueprints.
       - [x] D5: mounting the routes throws when a route's `input_model` or
         `output_model` names no registered model, as Python's app does.
-      - [ ] D14, D15, D16 (middlewares), D12 (refusals as jobs), D6, D7, D3,
-        D2, D19, D20 (answers and docs), D13, D17, D18 (secrets and the
-        store), D4 (models checked), D10 (a timed-out attempt cancelled).
+      - [x] D14: a blueprint's middlewares guard every workflow's routes
+        (proposed D46). The routes run the core's one chain, every
+        blueprint's declarations in load order, through
+        `BuildEngineMiddlewarePipeline`; the core, Go and Python keep each
+        declaration, and run an exact repeat once.
+      - [x] D15: on a refusal, the middlewares before the one that refused run
+        their `after` step (D15's onion order), so an audit listed first
+        records the `401`.
+      - [x] D16: a post-request entry honours `includes` on the core and Go,
+        as on Python and Java.
+      - [x] D12: the reference says only Python records a refusal as a job.
+      - [x] D6: a declared route's body that isn't a JSON object is `400
+        MalformedJsonException` before any job, as on Go and Rust (Python's
+        routes without `input_model` too).
+      - [x] D7: the global handler answers an error no entry matched with
+        empty `details`.
+      - [x] D3: the timeline's steps use Python's names (`step_id`,
+        `activity`, `duration_ms`, `input`, `output`, `error`, ...).
+      - [x] D2: `EngineOptions.JsonSerializerOptions`, by default the app's
+        JSON options, writes the records activities return and names the
+        registered models' fields in the API docs.
+      - [x] D19: `EngineOptions.ApiDocs` sets the docs' title, version,
+        description and contact.
+      - [x] D20: a route that can wait lists `202` and the paused body, and
+        the workflow's `result`, `signal` and `webhook` routes are in the
+        docs (the core's route list says which routes can wait,
+        `can_wait`).
+      - [x] D13: `EngineOptions.JwtSecret`, `ApiKeys` and `Environment`, and
+        `OctopusLiveEngine.SetCoreEnvironmentVariable`, set what the core
+        reads as its environment variables (`octopus_set_env`; the core's
+        `env::var` checks them before the process's).
+      - [x] D17: `EngineOptions.StorePath`, a SQLite file over every
+        blueprint's `persistence:`, which keeps waits
+        (`octopus_set_state_store`).
+      - [x] D18: `StorePath`'s docs and the README say not to open the store
+        in the app's process (the reference already did).
+      - [x] D4: a body that doesn't fit the `input_model` (its DataAnnotations
+        and its nested models' too) answers `422 {"detail": [{type, loc,
+        msg, input}]}` before any job, and an answer that doesn't fit the
+        `output_model` fails the job with a plain 500 (`OutputModelError`),
+        as in Python.
+      - [x] D10: an activity's `CancellationToken` is cancelled when its
+        step's `timeout_seconds` runs out (`octopus_activity_time_left`).
+- [ ] Java takes a body that isn't JSON as no fields unless it starts with
+      `{` or `[` (`readJsonBody`); the other SDKs answer `400
+      MalformedJsonException` for any body that isn't a JSON object.
+- [ ] Java's middlewares are the app's (D46): Java still builds a pipeline
+      per blueprint, so a blueprint's middleware doesn't guard another
+      workflow's route, as .NET's didn't up to 11.0.0.
 - [ ] The core's YAML reader has no anchors or aliases, so a Rust app's
       blueprint can't use them (.NET expands them before the core sees
       them). Python, Go and Java read them.
@@ -3213,8 +3259,6 @@ through the Python SDK.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
-- [ ] .NET's timed-out async activities (D39): a C ABI function for the
-      time a call has left, and a `CancellationToken` in the SDK.
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.

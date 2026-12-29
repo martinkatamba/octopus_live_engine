@@ -137,6 +137,13 @@ internal sealed unsafe class CoreEngine : IDisposable
 
     public void Dispose() => _handle.Dispose();
 
+    /// <summary>How the records activities return are written for the core (D2).</summary>
+    public Func<JsonSerializerOptions?>? ValueOptions
+    {
+        get => _bridge.ValueOptions;
+        set => _bridge.ValueOptions = value;
+    }
+
     private IntPtr Ptr
     {
         get
@@ -239,6 +246,35 @@ internal sealed unsafe class CoreEngine : IDisposable
             status = NativeMethods.octopus_call_webhook(Ptr, workflow, name, jobId, headersJson, p, (nuint)body.Length, out buf);
         }
         return Answer(status, buf) ?? throw LastError(status);
+    }
+
+    /// <summary>
+    /// Keeps the jobs in one of the core's stores, as a blueprint's <c>persistence: store</c>
+    /// names it, with its settings (<c>sqlite_path</c>, ...). A blueprint's
+    /// <c>persistence:</c> store then doesn't replace it; it keeps waits (D38).
+    /// </summary>
+    public void SetStateStore(string storeType, Dictionary<string, object>? config)
+    {
+        Check(NativeMethods.octopus_set_state_store(Ptr, storeType, config == null ? null : CoreJson.Write(config)));
+        GC.KeepAlive(this);
+    }
+
+    /// <summary>
+    /// Sets a value the core reads as the environment variable <paramref name="name"/>,
+    /// over the process's (the tutorial's D13); null forgets it. The process's, as
+    /// environment variables are.
+    /// </summary>
+    public static void SetEnvironmentVariable(string name, string? value) =>
+        Check(NativeMethods.octopus_set_env(name, value));
+
+    /// <summary>The declared routes as the core lists them, in blueprint order.</summary>
+    public JsonArray DeclaredRoutes()
+    {
+        var status = NativeMethods.octopus_declared_routes(Ptr, out var buf);
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        Check(status);
+        return JsonNode.Parse(text)!.AsArray();
     }
 
     // --- Uploaded files (D45) ---
@@ -445,6 +481,46 @@ internal sealed unsafe class CoreEngine : IDisposable
         var handle = new CoreMiddlewareHandle();
         handle.Set(mw);
         return ((int)after, handle);
+    }
+
+    /// <summary>
+    /// The middleware every registered blueprint declares, as one chain in order: one link
+    /// per name (the first blueprint to declare a name configures it), and the check that
+    /// someone authenticated under <c>auth: any</c> (D30). A built-in link runs through
+    /// <see cref="MiddlewareBefore"/> and <see cref="MiddlewareAfter"/> by its index; any
+    /// other is the host's.
+    /// </summary>
+    public List<(string Name, bool BuiltIn, string? Workflow, int Entry)> MiddlewareChain()
+    {
+        Check(NativeMethods.octopus_middleware_chain(Ptr, out var buf));
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        var links = new List<(string, bool, string?, int)>();
+        foreach (var link in System.Text.Json.Nodes.JsonNode.Parse(text)!.AsArray())
+        {
+            links.Add((
+                (string?)link!["name"] ?? "",
+                (bool?)link["built_in"] ?? false,
+                (string?)link["workflow"],
+                (int?)link["entry"] ?? -1));
+        }
+        return links;
+    }
+
+    /// <summary>The chain's <paramref name="index"/>-th built-in on a request: its decision, as JSON.</summary>
+    public string MiddlewareBefore(int index, string requestJson)
+    {
+        Check(NativeMethods.octopus_middleware_before(Ptr, (nuint)index, requestJson, out var buf));
+        var text = NativeMethods.Take(buf);
+        GC.KeepAlive(this);
+        return text;
+    }
+
+    /// <summary>Tells the chain's <paramref name="index"/>-th built-in how the request was answered.</summary>
+    public void MiddlewareAfter(int index, string requestJson, string responseJson)
+    {
+        Check(NativeMethods.octopus_middleware_after(Ptr, (nuint)index, requestJson, responseJson));
+        GC.KeepAlive(this);
     }
 
     /// <summary>
@@ -702,6 +778,9 @@ internal sealed unsafe class CoreEngine : IDisposable
 
         public ActivityBridge(IActivityExecutor executor) => _executor = executor;
 
+        /// <summary>How the records an activity returns are written (D2).</summary>
+        public Func<JsonSerializerOptions?>? ValueOptions { get; set; }
+
         /// <summary>The exception an activity of the job threw last, if any; forgets it.</summary>
         public ExceptionDispatchInfo? TakeFailure(string jobId) =>
             _failures.TryRemove(jobId, out var f) ? f : null;
@@ -757,9 +836,15 @@ internal sealed unsafe class CoreEngine : IDisposable
             var input = CoreJson.ParseObject(inputJson);
             try
             {
+                // A step with timeout_seconds: the token is cancelled when its time is up,
+                // as the core stops waiting for the call (the tutorial's D10). Up to
+                // 11.0.0 every activity got CancellationToken.None, so an abandoned
+                // attempt ran on (a 504 order whose card was charged anyway).
+                var left = NativeMethods.octopus_activity_time_left();
+                using var timeout = left >= 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(left)) : null;
                 // The core's threads have no synchronization context, so blocking is safe here.
-                var result = _executor.ExecuteActivityAsync(name, input).GetAwaiter().GetResult();
-                return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>()));
+                var result = _executor.ExecuteActivityAsync(name, input, timeout?.Token ?? CancellationToken.None).GetAwaiter().GetResult();
+                return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>(), ValueOptions?.Invoke()));
             }
             catch (Exception ex)
             {

@@ -381,6 +381,11 @@ fn declared_routes_answer_with_the_route_output() {
             field(&routes.as_array().unwrap()[0], "route").as_str(),
             Some("/api/greet/{name}")
         );
+        // A route without a wait never answers 202 (D24).
+        assert_eq!(
+            field(&routes.as_array().unwrap()[0], "can_wait"),
+            &Value::Bool(false)
+        );
 
         let req = r#"{"payload": {"name": "Bo"}, "job_id_candidates": ["job-7"], "client_ip": "10.1.1.1"}"#;
         let mut out = OctopusBuf::from_vec(Vec::new());
@@ -429,6 +434,14 @@ fn middleware_and_access_decisions() {
         assert_eq!(
             field(&chain.as_array().unwrap()[0], "built_in"),
             &Value::Bool(true)
+        );
+        // Where the link came from (D46): the blueprint and its entry.
+        assert!(field(&chain.as_array().unwrap()[0], "workflow")
+            .as_str()
+            .is_some());
+        assert_eq!(
+            field(&chain.as_array().unwrap()[0], "entry"),
+            &Value::Int(0)
         );
 
         let denied =
@@ -1221,4 +1234,108 @@ fn the_hosts_state_store_keeps_the_jobs() {
         take(out);
         octopus_engine_free(engine);
     }
+}
+
+#[test]
+fn a_store_set_in_code_keeps_the_jobs_in_its_file() {
+    let calls = AtomicUsize::new(0);
+    let engine = new_engine(&calls);
+    let dir = std::env::temp_dir().join(format!("octopus_ffi_store_{}", std::process::id()));
+    let path = dir.join("jobs.sqlite");
+    // As JSON: a Windows path's backslashes are escaped.
+    let config = format!(
+        r#"{{"sqlite_path": "{}"}}"#,
+        path.display().to_string().replace('\\', "\\\\")
+    );
+    unsafe {
+        assert_eq!(
+            octopus_set_state_store(engine, c("sqlite").as_ptr(), c(&config).as_ptr()),
+            OCTOPUS_OK
+        );
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        let status = octopus_execute(
+            engine,
+            c("greet").as_ptr(),
+            c(r#"{"name": "Ada", "job_id": "job-in-file"}"#).as_ptr(),
+            0,
+            &mut out,
+        );
+        assert_eq!(status, OCTOPUS_OK);
+        take_json(out);
+        assert!(path.exists(), "no store file at {}", path.display());
+        assert_eq!(
+            octopus_set_state_store(engine, c("sqlite").as_ptr(), c("[1]").as_ptr()),
+            OCTOPUS_ERR_ARGUMENT
+        );
+        octopus_engine_free(engine);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_value_set_in_code_is_read_as_the_environment_variable() {
+    let name = "OCTOPUS_FFI_TEST_SECRET_D13";
+    unsafe {
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), c("s3cret").as_ptr()),
+            OCTOPUS_OK
+        );
+        assert_eq!(octopus_core::env::var(name).as_deref(), Some("s3cret"));
+        assert_eq!(
+            octopus_set_env(c(name).as_ptr(), std::ptr::null()),
+            OCTOPUS_OK
+        );
+        assert_eq!(octopus_core::env::var(name), None);
+        assert_eq!(
+            octopus_set_env(c("A=B").as_ptr(), c("x").as_ptr()),
+            OCTOPUS_ERR_ARGUMENT
+        );
+    }
+}
+
+#[test]
+fn outside_a_timed_call_there_is_no_time_left() {
+    assert!(octopus_activity_time_left() < 0.0);
+}
+
+unsafe extern "C" fn time_left(
+    user_data: *mut c_void,
+    _input: *const u8,
+    _input_len: usize,
+    out: *mut OctopusOut,
+) -> i32 {
+    // Milliseconds left, as the host reads them from inside its call.
+    let left = octopus_activity_time_left();
+    (*(user_data as *const AtomicUsize))
+        .store((left * 1000.0).max(0.0) as usize + 1, Ordering::SeqCst);
+    let text = "{}";
+    octopus_out_write(out, text.as_ptr(), text.len());
+    OCTOPUS_OK
+}
+
+#[test]
+fn a_timed_call_can_read_the_time_it_has_left() {
+    let left = AtomicUsize::new(0);
+    unsafe {
+        let engine = octopus_engine_new(std::ptr::null());
+        let bp = "workflow_name: timed\nversion: \"1.0.0\"\nsteps:\n  - id: slow\n    activity: Slow\n    timeout_seconds: 5\n";
+        assert_eq!(
+            octopus_register_blueprint(engine, c(bp).as_ptr()),
+            OCTOPUS_OK
+        );
+        let ud = &left as *const AtomicUsize as *mut c_void;
+        assert_eq!(
+            octopus_register_activity(engine, c("Slow").as_ptr(), Some(time_left), ud),
+            OCTOPUS_OK
+        );
+        let mut out = OctopusBuf::from_vec(Vec::new());
+        assert_eq!(
+            octopus_execute(engine, c("timed").as_ptr(), c("{}").as_ptr(), 0, &mut out),
+            OCTOPUS_OK
+        );
+        take_json(out);
+        octopus_engine_free(engine);
+    }
+    let ms = left.load(Ordering::SeqCst) - 1;
+    assert!(ms > 4000 && ms <= 5000, "{} ms left", ms);
 }

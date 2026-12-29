@@ -58,7 +58,7 @@ pub fn build_middleware_with_hooks(
         | "bearerauthandclaims"
         | "jwtauthmiddleware"
         | "jwtauth" => {
-            let env_secret = std::env::var("OCTOPUS_JWT_SECRET").unwrap_or_default();
+            let env_secret = crate::env::var("OCTOPUS_JWT_SECRET").unwrap_or_default();
             let secret = get_string_from_map(&cfg.config, "jwt_secret", &env_secret);
             let validator: Option<TokenValidatorFunc> = if let Some(v) = &hooks.token_validator {
                 Some(v.clone())
@@ -262,6 +262,7 @@ fn build_audit(
         executor,
         dispatcher,
     );
+    mw.includes = cfg.includes.clone();
     // A blueprint's `fields` were checked when it loaded.
     if let Ok(fields) = parse_audit_fields(cfg.config.get("fields"), &[]) {
         mw.fields = fields;
@@ -405,7 +406,7 @@ pub const API_KEYS_ENV: &str = "OCTOPUS_API_KEYS";
 /// empty name or key, a key that isn't a string, one key under two names,
 /// and roles that aren't a list of plain names.
 pub fn api_keys_from_config(config: &ValueMap) -> Result<ApiKeys, String> {
-    api_keys_from(config, std::env::var(API_KEYS_ENV).ok().as_deref())
+    api_keys_from(config, crate::env::var(API_KEYS_ENV).as_deref())
 }
 
 /// [`api_keys_from_config`], with `env` as the value of `OCTOPUS_API_KEYS`.

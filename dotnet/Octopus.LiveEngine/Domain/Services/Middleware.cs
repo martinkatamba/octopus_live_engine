@@ -1595,22 +1595,36 @@ public class MiddlewarePipeline
         _middlewares.Add(middleware);
     }
 
+    /// <summary>
+    /// Runs each middleware on the request, in order; false when one answered it and the
+    /// request stops. The middlewares before the one that answered then see that answer
+    /// (as each wraps the ones after it): an audit listed first records a refused request
+    /// too, with its status.
+    /// </summary>
     public async Task<bool> ExecutePipelineAsync(HttpContext context)
     {
-        foreach (var mw in _middlewares)
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < _middlewares.Count; i++)
         {
-            var canContinue = await mw.InvokeAsync(context);
+            var canContinue = await _middlewares[i].InvokeAsync(context);
             if (!canContinue)
             {
+                var body = context.Items.TryGetValue(Octopus.LiveEngine.Core.CoreMiddleware.RefusalBodyKey, out var b) ? b as string ?? "" : "";
+                await ProcessPostAsync(context, body, context.Response.StatusCode, started.Elapsed.TotalMilliseconds,
+                    new ExecutionState(), i);
                 return false;
             }
         }
         return true;
     }
 
-    public async Task ProcessPostAsync(HttpContext context, object? responseData, int statusCode, double durationMs, ExecutionState state)
+    public Task ProcessPostAsync(HttpContext context, object? responseData, int statusCode, double durationMs, ExecutionState state) =>
+        ProcessPostAsync(context, responseData, statusCode, durationMs, state, _middlewares.Count);
+
+    // The `after` of the first `count` middlewares.
+    private async Task ProcessPostAsync(HttpContext context, object? responseData, int statusCode, double durationMs, ExecutionState state, int count)
     {
-        foreach (var mw in _middlewares)
+        foreach (var mw in _middlewares.Take(count))
         {
             if (mw is ResponseAuditMiddleware ram)
             {
@@ -1625,6 +1639,32 @@ public class MiddlewarePipeline
                 await post.ProcessPostAsync(context, responseData, statusCode, durationMs, state);
             }
         }
+    }
+}
+
+/// <summary>
+/// The engine's middleware for one request: the pipeline current when the request
+/// arrives (it is rebuilt when a blueprint or middleware is registered), kept on the
+/// request so its <c>after</c> runs on the same middleware.
+/// </summary>
+internal sealed class EngineMiddlewareRunner
+{
+    private const string PipelineKey = "octopus_engine_pipeline";
+    private readonly OctopusLiveEngine _engine;
+
+    internal EngineMiddlewareRunner(OctopusLiveEngine engine) => _engine = engine;
+
+    public Task<bool> ExecutePipelineAsync(HttpContext context)
+    {
+        var pipeline = _engine.BuildEngineMiddlewarePipeline();
+        context.Items[PipelineKey] = pipeline;
+        return pipeline.ExecutePipelineAsync(context);
+    }
+
+    public Task ProcessPostAsync(HttpContext context, object? responseData, int statusCode, double durationMs, ExecutionState state)
+    {
+        var pipeline = context.Items[PipelineKey] as MiddlewarePipeline ?? _engine.BuildEngineMiddlewarePipeline();
+        return pipeline.ProcessPostAsync(context, responseData, statusCode, durationMs, state);
     }
 }
 

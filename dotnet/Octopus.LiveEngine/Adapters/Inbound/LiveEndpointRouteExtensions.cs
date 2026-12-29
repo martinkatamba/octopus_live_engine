@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Octopus.LiveEngine.Core;
 using Octopus.LiveEngine.Domain.Models;
 using Octopus.LiveEngine.Domain.Ports;
@@ -256,6 +257,155 @@ public static class LiveEndpointRouteExtensions
             }, statusCode: StatusCodes.Status400BadRequest));
         }
 
+        // The API docs' `info` (the tutorial's D19), from EngineOptions.ApiDocs.
+        static Dictionary<string, object> DocsInfo(ApiDocsInfo docs)
+        {
+            var info = new Dictionary<string, object>
+            {
+                ["title"] = docs.Title,
+                ["version"] = docs.Version,
+            };
+            if (!string.IsNullOrEmpty(docs.Description)) info["description"] = docs.Description;
+            var contact = new Dictionary<string, object>();
+            if (!string.IsNullOrEmpty(docs.ContactName)) contact["name"] = docs.ContactName;
+            if (!string.IsNullOrEmpty(docs.ContactEmail)) contact["email"] = docs.ContactEmail;
+            if (!string.IsNullOrEmpty(docs.ContactUrl)) contact["url"] = docs.ContactUrl;
+            if (contact.Count > 0) info["contact"] = contact;
+            return info;
+        }
+
+        // The job routes of a workflow whose routes can wait (the tutorial's D20): its
+        // result, its signal and its webhooks, under the workflow's prefix.
+        static void AddJobRoutes(Dictionary<string, Dictionary<string, object>> paths, WorkflowBlueprint bp)
+        {
+            var prefix = $"/api/v{bp.Version}/{bp.WorkflowName}";
+            var jobId = new Dictionary<string, object>
+            {
+                ["name"] = "job_id", ["in"] = "path", ["required"] = true,
+                ["schema"] = new Dictionary<string, object> { ["type"] = "string" },
+            };
+            var waitName = new Dictionary<string, object>
+            {
+                ["name"] = "name", ["in"] = "path", ["required"] = true,
+                ["description"] = "The wait's signal name",
+                ["schema"] = new Dictionary<string, object> { ["type"] = "string" },
+            };
+            Dictionary<string, object> Op(string summary, string description, List<object> parameters, Dictionary<string, object> responses, bool body)
+            {
+                var op = new Dictionary<string, object>
+                {
+                    ["summary"] = summary,
+                    ["description"] = description,
+                    ["tags"] = new List<string> { bp.WorkflowName },
+                    ["parameters"] = parameters,
+                    ["responses"] = responses,
+                };
+                if (body)
+                {
+                    op["requestBody"] = new Dictionary<string, object>
+                    {
+                        ["required"] = false,
+                        ["content"] = new Dictionary<string, object>
+                        {
+                            ["application/json"] = new Dictionary<string, object> { ["schema"] = new Dictionary<string, object> { ["type"] = "object" } }
+                        }
+                    };
+                }
+                return op;
+            }
+            Dictionary<string, object> Answer(string description) => new() { ["description"] = description };
+            paths[$"{prefix}/result/{{job_id}}"] = new Dictionary<string, object>
+            {
+                ["get"] = Op("A job's result", "The route's answer once the job has finished; 202 with the paused body while it waits.",
+                    new List<object> { jobId },
+                    new Dictionary<string, object>
+                    {
+                        ["200"] = Answer("The job finished: the route's answer"),
+                        ["202"] = new Dictionary<string, object>
+                        {
+                            ["description"] = "The job still waits",
+                            ["content"] = new Dictionary<string, object>
+                            {
+                                ["application/json"] = new Dictionary<string, object> { ["schema"] = new Dictionary<string, object> { ["$ref"] = "#/components/schemas/PausedJob" } }
+                            }
+                        },
+                        ["403"] = Answer("Only whoever started the job, a caller with the wait's roles, or the engine API key can look it up"),
+                        ["404"] = Answer("No such job"),
+                    }, false),
+            };
+            paths[$"{prefix}/signal/{{job_id}}"] = new Dictionary<string, object>
+            {
+                ["post"] = Op("Signal a waiting job", "Sends the job the signal it waits for (`?signal=` or the body's `signal`), with the body as its data, and resumes it.",
+                    new List<object> { jobId },
+                    new Dictionary<string, object>
+                    {
+                        ["200"] = Answer("The job resumed and finished: `{job_id, status, output}`"),
+                        ["202"] = Answer("The job resumed and waits again, or runs on in the background"),
+                        ["403"] = Answer("The caller may not send this signal"),
+                        ["404"] = Answer("No such job, or it isn't waiting"),
+                        ["409"] = Answer("The job waits for another signal"),
+                        ["422"] = Answer("The signal's data doesn't fit the wait's `fields`"),
+                    }, true),
+            };
+            var webhookResponses = new Dictionary<string, object>
+            {
+                ["200"] = Answer("Taken, or ignored as an event the wait doesn't accept"),
+                ["202"] = Answer("Taken: the job resumes in the background"),
+                ["400"] = Answer("The body isn't a JSON object, or has no value to find the job by"),
+                ["401"] = Answer("The webhook's signature or key is wrong"),
+                ["404"] = Answer("No wait by that name, or no job waiting for it"),
+            };
+            paths[$"{prefix}/webhook/{{name}}"] = new Dictionary<string, object>
+            {
+                ["post"] = Op("A webhook's signal", "Another system's signal; the wait's `correlate` finds the job, and its `verify` checks the body.",
+                    new List<object> { waitName }, webhookResponses, true),
+            };
+            paths[$"{prefix}/webhook/{{name}}/{{job_id}}"] = new Dictionary<string, object>
+            {
+                ["post"] = Op("A webhook's signal for one job", "Another system's signal for this job; the wait's `verify` checks the body.",
+                    new List<object> { waitName, jobId }, webhookResponses, true),
+            };
+        }
+
+        // Whether a blueprint has a global exception handler, under either key.
+        static bool HasGlobalHandler(WorkflowBlueprint bp) =>
+            bp.GlobalExceptionHandler != null || bp.ErrorHandling?.GlobalHandler != null;
+
+        // A declared route's body as fields: a JSON object, or none when the body is
+        // empty, `null`, or of a content type that isn't JSON; anything else is the
+        // 400 that refuses it.
+        static async Task<(Dictionary<string, object>? Fields, IResult? Refused)> ReadRouteBody(HttpContext ctx)
+        {
+            using var reader = new StreamReader(ctx.Request.Body);
+            var text = await reader.ReadToEndAsync();
+            var fields = new Dictionary<string, object>();
+            if (string.IsNullOrWhiteSpace(text)) return (fields, null);
+            var contentType = ctx.Request.ContentType ?? "";
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.ValueKind == JsonValueKind.Null) return (fields, null);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in doc.RootElement.EnumerateObject()) fields[p.Name] = p.Value.Clone();
+                    return (fields, null);
+                }
+            }
+            catch (JsonException)
+            {
+            }
+            if (contentType.Length > 0 && !contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
+            {
+                return (fields, null);
+            }
+            return (null, Results.Json(new
+            {
+                error = "MalformedJsonException",
+                detail = "Malformed JSON syntax in request body.",
+                status_code = 400,
+            }, statusCode: StatusCodes.Status400BadRequest));
+        }
+
         // The signal a request names: ?signal=, else the body's "signal".
         static string? SignalName(HttpContext ctx, string bodyJson)
         {
@@ -356,7 +506,7 @@ public static class LiveEndpointRouteExtensions
                 {
                     if (!schemas.ContainsKey(k))
                     {
-                        schemas[k] = GenerateOpenApiSchemaFromType(t, schemas, modelRegistry);
+                        schemas[k] = GenerateOpenApiSchemaFromType(t, schemas, modelRegistry, engine.JsonOptions.PropertyNamingPolicy);
                     }
                 }
             }
@@ -408,11 +558,17 @@ public static class LiveEndpointRouteExtensions
                 };
             }
 
+            var anyWait = false;
             foreach (var bp in blueprints)
             {
                 if (bp.Api == null) continue;
+                // Which routes can pause for a signal and answer 202 (the tutorial's D20).
+                var waits = corePipeline.RoutesThatWait(bp);
+                var epIndex = 0;
                 foreach (var ep in bp.Api)
                 {
+                    var canWait = epIndex < waits.Count && waits[epIndex];
+                    epIndex++;
                     var r = ep.Route;
                     var m = (ep.Method ?? "POST").ToLowerInvariant();
                     if (!paths.TryGetValue(r, out var methodsMap))
@@ -456,7 +612,7 @@ public static class LiveEndpointRouteExtensions
                             var modelCls = engine.GetModel(modelName);
                             if (modelCls != null)
                             {
-                                schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry);
+                                schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry, engine.JsonOptions.PropertyNamingPolicy);
                             }
                             else
                             {
@@ -498,7 +654,7 @@ public static class LiveEndpointRouteExtensions
                             var modelCls = engine.GetModel(modelName);
                             if (modelCls != null)
                             {
-                                schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry);
+                                schemas[modelName] = GenerateOpenApiSchemaFromType(modelCls, schemas, modelRegistry, engine.JsonOptions.PropertyNamingPolicy);
                             }
                             else
                             {
@@ -519,6 +675,21 @@ public static class LiveEndpointRouteExtensions
                         };
                     }
                     responses[statusCode.ToString()] = successResp;
+                    if (canWait)
+                    {
+                        anyWait = true;
+                        responses["202"] = new Dictionary<string, object>
+                        {
+                            ["description"] = "The job waits for a signal: look it up at `status_url` (also the `Location` header)",
+                            ["content"] = new Dictionary<string, object>
+                            {
+                                ["application/json"] = new Dictionary<string, object>
+                                {
+                                    ["schema"] = new Dictionary<string, object> { ["$ref"] = "#/components/schemas/PausedJob" }
+                                }
+                            }
+                        };
+                    }
 
                     var isExcluded = RouteMatcher.ShouldSkipStatic(r, bearerExcludes, bearerIncludes);
                     if (hasBearer && !isExcluded)
@@ -578,6 +749,23 @@ public static class LiveEndpointRouteExtensions
 
                     methodsMap[m] = op;
                 }
+                if (waits.Any(w => w)) AddJobRoutes(paths, bp);
+            }
+            if (anyWait)
+            {
+                schemas["PausedJob"] = new Dictionary<string, object>
+                {
+                    ["type"] = "object",
+                    ["properties"] = new Dictionary<string, object>
+                    {
+                        ["job_id"] = new Dictionary<string, object> { ["type"] = "string" },
+                        ["status"] = new Dictionary<string, object> { ["type"] = "string", ["example"] = "AWAITING_SIGNAL" },
+                        ["waiting_for"] = new Dictionary<string, object> { ["type"] = "string", ["description"] = "The signal the job waits for" },
+                        ["expires_at"] = new Dictionary<string, object> { ["type"] = "string", ["nullable"] = true, ["description"] = "When the wait times out" },
+                        ["status_url"] = new Dictionary<string, object> { ["type"] = "string", ["description"] = "Where to look the job up: its result route" },
+                        ["output"] = new Dictionary<string, object> { ["type"] = "object", ["description"] = "What the route returned before the wait, if anything" },
+                    }
+                };
             }
 
             var components = new Dictionary<string, object>
@@ -592,12 +780,7 @@ public static class LiveEndpointRouteExtensions
             var openApi = new Dictionary<string, object>
             {
                 ["openapi"] = "3.0.0",
-                ["info"] = new Dictionary<string, object>
-                {
-                    ["title"] = "OCTOPUS Live Engine API",
-                    ["version"] = "1.0.0",
-                    ["description"] = "Declarative Model-Driven In-Memory Synchronous API Framework (.NET)"
-                },
+                ["info"] = DocsInfo(engine.Options.ApiDocs),
                 ["paths"] = paths,
                 ["components"] = components
             };
@@ -611,7 +794,7 @@ public static class LiveEndpointRouteExtensions
             var html = @"<!DOCTYPE html>
 <html>
 <head>
-    <title>OCTOPUS Live Engine API Docs</title>
+    <title>" + System.Net.WebUtility.HtmlEncode(engine.Options.ApiDocs.Title) + @"</title>
     <link rel=""stylesheet"" type=""text/css"" href=""https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"">
 </head>
 <body>
@@ -739,7 +922,8 @@ public static class LiveEndpointRouteExtensions
         {
             var wfName = bp.WorkflowName;
             var prefix = $"/api/v{bp.Version}/{wfName}";
-            var pipeline = engine.BuildMiddlewarePipeline(bp);
+            // Every blueprint's middleware, on every route (D46).
+            var pipeline = new EngineMiddlewareRunner(engine);
 
             // Standard Execute POST
             endpoints.MapPost($"{prefix}/execute", async (HttpContext ctx, Dictionary<string, object> payload) =>
@@ -1012,7 +1196,21 @@ public static class LiveEndpointRouteExtensions
                     route = state.Route,
                     method = state.Method,
                     data = state.Data,
-                    steps = state.Traces
+                    // Each step under Python's names (the tutorial's D3), so timeline
+                    // code works on both SDKs.
+                    steps = (state.Traces ?? new()).Select(t => new
+                    {
+                        step_id = t.StepId,
+                        activity = t.ActivityName,
+                        status = t.Status,
+                        duration_ms = t.DurationMs,
+                        attempts = t.Attempts,
+                        input = t.InputPayload,
+                        output = t.OutputPayload,
+                        error = t.ErrorMessage,
+                        started_at = t.StartedAt,
+                        finished_at = t.FinishedAt,
+                    }).ToList()
                 });
             }).WithTags(wfName);
 
@@ -1112,23 +1310,26 @@ public static class LiveEndpointRouteExtensions
                     }
                     else if (epMethod is "POST" or "PUT" or "PATCH")
                     {
-                        try
+                        // A body that isn't a JSON object is a 400 before any job, as on
+                        // Go and Rust (the tutorial's D6); a body another content type
+                        // declares is left to the middlewares.
+                        var (parsed, malformed) = await ReadRouteBody(ctx);
+                        if (malformed != null) return malformed;
+                        // The body fits the route's input_model, its DataAnnotations too, or
+                        // the route answers 422 naming the fields, before any job (the
+                        // tutorial's D4), as Python does.
+                        if (!string.IsNullOrEmpty(ep.InputModel) && engine.GetModel(ep.InputModel) is { } inModel)
                         {
-                            using var reader = new StreamReader(ctx.Request.Body);
-                            var bodyStr = await reader.ReadToEndAsync();
-                            if (!string.IsNullOrWhiteSpace(bodyStr))
+                            var errors = ModelValidation.Check(inModel, JsonSerializer.SerializeToElement(parsed), engine.JsonOptions, "body");
+                            if (errors.Count > 0)
                             {
-                                var parsed = JsonSerializer.Deserialize<Dictionary<string, object>>(bodyStr);
-                                if (parsed != null)
-                                {
-                                    foreach (var kvp in parsed)
-                                    {
-                                        payload[kvp.Key] = UnwrapJsonElement(kvp.Value)!;
-                                    }
-                                }
+                                return Results.Json(new Dictionary<string, object> { ["detail"] = errors }, statusCode: StatusCodes.Status422UnprocessableEntity);
                             }
                         }
-                        catch { }
+                        foreach (var kvp in parsed!)
+                        {
+                            payload[kvp.Key] = UnwrapJsonElement(kvp.Value)!;
+                        }
                     }
                     // The body's own job_id, before the query can set one (D32): for a
                     // route with files, the form's.
@@ -1301,7 +1502,12 @@ public static class LiveEndpointRouteExtensions
                             ["error"] = errorName,
                             ["detail"] = errorDetail,
                             ["status_code"] = statusCode,
-                            ["details"] = omEx.Details,
+                            // The global handler hides what it answers (the tutorial's
+                            // D7): an error no step's or middleware's entry matched
+                            // answers no details when there is one.
+                            ["details"] = matchedCfg == null && HasGlobalHandler(bp)
+                                ? new Dictionary<string, object>()
+                                : omEx.Details,
                             ["job_id"] = jobId,
                             ["status"] = existingState?.Status == ExecutionStatus.ROLLED_BACK ? "ROLLED_BACK" : "FAILED",
                         };
@@ -1442,6 +1648,28 @@ public static class LiveEndpointRouteExtensions
                     // The code the core answered with: a settle step's own (D29), else the route's.
                     var answerCode = state.StatusCode is int answered and > 0 ? answered : epStatus;
 
+                    // An answer that doesn't fit the route's output_model fails the job, and
+                    // the client gets a plain 500 with its ID: never the data, nor the errors,
+                    // which quote it (the tutorial's D4), as in Python.
+                    var raw = ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1";
+                    if (!raw && answerCode != StatusCodes.Status204NoContent
+                        && !string.IsNullOrEmpty(ep.OutputModel) && engine.GetModel(ep.OutputModel) is { } outModel
+                        && ModelValidation.Check(outModel, JsonSerializer.SerializeToElement(outData, engine.JsonOptions), engine.JsonOptions, "response").Count > 0)
+                    {
+                        state.Status = ExecutionStatus.FAILED;
+                        state.Error = $"The answer doesn't fit the route's output_model ({ep.OutputModel})";
+                        state.ErrorType = "OutputModelError";
+                        state.ErrorCode = StatusCodes.Status500InternalServerError;
+                        state.StatusCode = StatusCodes.Status500InternalServerError;
+                        if (engine.StateStore != null) await engine.StateStore.SaveStateAsync(state);
+                        ctx.Response.Headers["X-Execution-Status"] = state.Status.ToString();
+                        if (pipeline != null)
+                        {
+                            await pipeline.ProcessPostAsync(ctx, "", StatusCodes.Status500InternalServerError, sw.Elapsed.TotalMilliseconds, state);
+                        }
+                        return Results.Json(new Dictionary<string, object> { ["detail"] = "Internal Server Error" }, statusCode: StatusCodes.Status500InternalServerError);
+                    }
+
                     if (pipeline != null)
                     {
                         await pipeline.ProcessPostAsync(ctx, outData, answerCode, sw.Elapsed.TotalMilliseconds, state);
@@ -1453,7 +1681,7 @@ public static class LiveEndpointRouteExtensions
                         return Results.StatusCode(StatusCodes.Status204NoContent);
                     }
 
-                    if (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
+                    if (raw)
                     {
                         return Results.Json(new
                         {
@@ -1519,6 +1747,10 @@ public static class LiveEndpointRouteExtensions
     )
     {
         engine.CheckRouteModels();
+        // The app's JSON options (ConfigureHttpJsonOptions), for the objects activities
+        // return and the models' names in the docs, unless the engine's options set them.
+        engine.UseAppJsonOptions(endpoints.ServiceProvider
+            .GetService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()?.Value.SerializerOptions);
         engine.StartEmbeddedCoreWorker();
         return MapOctopusLiveEndpoints(endpoints, engine);
     }
@@ -1565,7 +1797,8 @@ public static class LiveEndpointRouteExtensions
     private static Dictionary<string, object> GenerateOpenApiSchemaFromType(
         Type type,
         Dictionary<string, object> registeredSchemas,
-        IReadOnlyDictionary<string, Type>? modelRegistry
+        IReadOnlyDictionary<string, Type>? modelRegistry,
+        JsonNamingPolicy? naming
     )
     {
         if (type == typeof(string)) return new Dictionary<string, object> { ["type"] = "string" };
@@ -1591,7 +1824,7 @@ public static class LiveEndpointRouteExtensions
                 if (!registeredSchemas.ContainsKey(itemTypeName))
                 {
                     registeredSchemas[itemTypeName] = new Dictionary<string, object>();
-                    registeredSchemas[itemTypeName] = GenerateOpenApiSchemaFromType(itemType, registeredSchemas, modelRegistry);
+                    registeredSchemas[itemTypeName] = GenerateOpenApiSchemaFromType(itemType, registeredSchemas, modelRegistry, naming);
                 }
                 return new Dictionary<string, object>
                 {
@@ -1623,8 +1856,8 @@ public static class LiveEndpointRouteExtensions
             }
             else
             {
-                // camelCase default
-                pName = char.ToLowerInvariant(pName[0]) + pName.Substring(1);
+                // The app's JSON names (D2), as its answers spell them.
+                pName = naming?.ConvertName(pName) ?? pName;
             }
 
             var pType = p.PropertyType;
@@ -1646,7 +1879,7 @@ public static class LiveEndpointRouteExtensions
                     if (!registeredSchemas.ContainsKey(itemTypeName))
                     {
                         registeredSchemas[itemTypeName] = new Dictionary<string, object>();
-                        registeredSchemas[itemTypeName] = GenerateOpenApiSchemaFromType(itemType, registeredSchemas, modelRegistry);
+                        registeredSchemas[itemTypeName] = GenerateOpenApiSchemaFromType(itemType, registeredSchemas, modelRegistry, naming);
                     }
                     propSchema = new Dictionary<string, object>
                     {
@@ -1672,7 +1905,7 @@ public static class LiveEndpointRouteExtensions
                 if (!registeredSchemas.ContainsKey(complexTypeName))
                 {
                     registeredSchemas[complexTypeName] = new Dictionary<string, object>();
-                    registeredSchemas[complexTypeName] = GenerateOpenApiSchemaFromType(pType, registeredSchemas, modelRegistry);
+                    registeredSchemas[complexTypeName] = GenerateOpenApiSchemaFromType(pType, registeredSchemas, modelRegistry, naming);
                 }
                 propSchema = new Dictionary<string, object> { ["$ref"] = $"#/components/schemas/{complexTypeName}" };
             }
@@ -1710,7 +1943,7 @@ public static class LiveEndpointRouteExtensions
                 if (!registeredSchemas.ContainsKey(complexTypeName))
                 {
                     registeredSchemas[complexTypeName] = new Dictionary<string, object>();
-                    registeredSchemas[complexTypeName] = GenerateOpenApiSchemaFromType(fType, registeredSchemas, modelRegistry);
+                    registeredSchemas[complexTypeName] = GenerateOpenApiSchemaFromType(fType, registeredSchemas, modelRegistry, naming);
                 }
                 fieldSchema = new Dictionary<string, object> { ["$ref"] = $"#/components/schemas/{complexTypeName}" };
             }

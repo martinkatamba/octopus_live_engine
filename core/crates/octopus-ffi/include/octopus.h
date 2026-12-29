@@ -177,6 +177,41 @@ int32_t octopus_set_activity_resolver(const struct OctopusEngine *engine,
                                       OctopusHasFn has,
                                       void *user_data);
 
+// Keeps the engine's jobs in one of the core's stores, set in code:
+// `store_type` as a blueprint's `persistence: store` names it (`sqlite`,
+// `duckdb`, `redis`, `postgres`, ...), with `config` its settings as JSON
+// (`{"sqlite_path": "..."}`, `{"redis_url": "..."}`; null for none). A
+// blueprint's `persistence:` store then doesn't replace it, and it keeps
+// waits as the core's stores do (D38). For a host's options, such as .NET's
+// `EngineOptions.StorePath` (the .NET tutorial's D17).
+//
+// # Safety
+// `engine` is a live engine; `store_type` a NUL-terminated string and
+// `config` one or null.
+int32_t octopus_set_state_store(const struct OctopusEngine *engine,
+                                const char *store_type,
+                                const char *config);
+
+// The seconds the activity call running on this thread has left, for a
+// host that can stop the call when its step's `timeout_seconds` runs out
+// (D39): .NET cancels the `CancellationToken` it gives the activity (the
+// .NET tutorial's D10). Negative when the step has no time limit, or no call
+// is running on this thread. Call it from inside the activity callback, on
+// the thread the core called it on.
+double octopus_activity_time_left(void);
+
+// Sets a value the core reads as the environment variable `name`
+// (`OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS`, a webhook's `secret_env`,
+// `SQLITE_PATH`, ...), over the process's own; a null `value` forgets it.
+// The values are the process's, as environment variables are. A host whose
+// own environment native code can't see sets them here: .NET's
+// `Environment.SetEnvironmentVariable` changes only .NET's copy on Linux and
+// macOS (the .NET tutorial's D13).
+//
+// # Safety
+// `name` is a NUL-terminated string and `value` one or null.
+int32_t octopus_set_env(const char *name, const char *value);
+
 // Keeps the engine's jobs in a store the host implements, such as an SDK's
 // own, instead of the core's. A blueprint's `persistence:` store then doesn't
 // replace it (its Temporal settings still apply). `save`, `get` and `list`
@@ -312,8 +347,9 @@ int32_t octopus_list_jobs(const struct OctopusEngine *engine,
                           struct OctopusBuf *out);
 
 // The declared `api:` routes as a JSON array of
-// `{workflow_name, method, route, status_code, has_body}`; `route` uses the
-// OpenAPI path form (`/orders/{id}`). A route that takes files (D45) adds
+// `{workflow_name, method, route, status_code, has_body, can_wait}`; `route`
+// uses the OpenAPI path form (`/orders/{id}`), and `can_wait` says a step it
+// runs may pause for a signal, so it may answer `202` (D24). A route that takes files (D45) adds
 // `files` (each `{name, max_size, types, required, multiple, max_count,
 // keep, description}`), `body_cap`, the most its body may hold, and
 // `request_body`, its OpenAPI 3 `requestBody` (a `multipart/form-data`
@@ -524,10 +560,13 @@ bool octopus_api_key_allows(const struct OctopusEngine *engine,
                             const char *header,
                             const char *query);
 
-// Writes the blueprints' middleware chain as `[{name, built_in}]`, in order.
-// The host runs each link: a built-in one through
-// [`octopus_middleware_before`] and [`octopus_middleware_after`] with its
-// index, any other with its own implementation of that name.
+// Writes the blueprints' middleware chain as `[{name, built_in, workflow,
+// entry}]`, in order: every declaration is a link (D46), and `workflow` and
+// `entry` name the blueprint and the index of its `middlewares:` entry it was
+// made from (null for the engine's own check). The host runs each link: a
+// built-in one through [`octopus_middleware_before`] and
+// [`octopus_middleware_after`] with its index, any other with its own
+// implementation of that entry.
 //
 // # Safety
 // `engine` is a live engine and `out` writable.

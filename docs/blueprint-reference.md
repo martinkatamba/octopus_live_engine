@@ -241,12 +241,26 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body). Python also checks the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from its release after 11.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from its release after 11.0.0 (before, its routes took any body). Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust, .NET, Go and Java from their D45 releases. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
+
+**The body** of a `POST`, `PUT` or `PATCH` route is a JSON object; its fields
+join the job's data, under the query's and the path's values. An empty body
+or `null` is no fields. A body that isn't a JSON object answers `400`
+`MalformedJsonException` ("Malformed JSON syntax in request body.") before
+any job starts, unless its `Content-Type` names something other than JSON:
+then the body is left to the middlewares. Go and Rust always did this;
+.NET and Python (on a route without `input_model`) took such a body as no
+fields up to their releases after D45, and ran the job.
+
+**In the API docs**, a route that can pause for a signal (D24) lists `202`
+with the paused body, and the workflow's job routes (`result`, `signal`,
+`webhook`) are listed under its prefix, on .NET from its release after
+11.0.0.
 
 ### Files
 
@@ -616,7 +630,8 @@ engine:
 | Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| Rust and .NET (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
+| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From its release after 11.0.0; up to 11.0.0 every activity got `CancellationToken.None`. |
+| Rust (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
 next attempt can start while it still runs. Give an activity that can time
@@ -626,6 +641,7 @@ make it safe to run twice.
 On the core, an activity can read the time it has left:
 `octopus_core.activity_time_left()` in Python (seconds, or `None` without
 `timeout_seconds`), `octopus_core::deadline::activity_time_left()` in Rust,
+`octopus_activity_time_left()` in the C ABI (negative without a limit),
 from inside the call. Use it to give a client call its own timeout.
 
 *History:* up to core 0.11.0 (Python 10.0.0), Python's default engine
@@ -1179,6 +1195,28 @@ Middlewares check each request before its steps run: authentication, rate
 limits, validation and so on. They run in the order listed. A middleware that
 refuses a request answers it with an error, and no steps run.
 
+**Middlewares are the app's** (D46), as routes are. Every blueprint's
+entries apply where their `includes` and `excludes` say, on any workflow's
+route, in the order the blueprints loaded. A guard for `/api/v1/orders*` in
+one blueprint covers that path whichever blueprint declares the route; use
+`includes` to keep a middleware to your own paths.
+
+- One middleware declared in two blueprints with different settings, paths
+  or `auth` is two middlewares, each guarding its own paths: the shop's
+  `ApiKeyAuthMiddleware` with key `k1` on `/api/orders*` and the reports'
+  with `k2` on `/api/reports*` each take only their own key.
+- An exact repeat (same name, settings, paths and `auth`) runs once.
+- On a refusal, the middlewares listed before the one that refused still run
+  their after-response part, so an audit listed first records the `401`.
+- Only the Python SDK records a refusal as a job (`job-mw-...`); on the other
+  SDKs a refused request leaves no job.
+
+Up to the D46 release, the core (so Rust, .NET's routes and Python on the
+core) and Go kept only the first declaration of a name, and Python merged a
+repeat's paths into the first one. .NET up to 11.0.0 ran a blueprint's
+middlewares only on its own routes, and Java still does. A post-request
+entry ignored `includes` on the core and Go.
+
 ```yaml
 middlewares:
   - name: BearerAuthAndClaimsMiddleware
@@ -1205,7 +1243,7 @@ middlewares:
 | `activity` | — | For `post-request` and `ResponseAuditMiddleware`: the function to run. |
 | `async` | false | Run that function in the background. Alias: `is_async`. |
 | `excludes` | — | Paths this middleware skips. Alias: `exclude`. |
-| `includes` | — | If set, the only paths this middleware checks. Alias: `include`. |
+| `includes` | — | If set, the only paths this middleware checks (for a post-request entry, the only paths it runs after). Alias: `include`. |
 | `exceptions` | — | [Error mapping](#error-mapping-exceptions) for the errors this middleware raises, and for step errors (see "Which entry wins"). |
 | `config` | — | The middleware's settings. Any other key on the entry is a setting too, so `limit: 100` beside `name` works like `config: {limit: 100}`. |
 
@@ -1288,6 +1326,17 @@ blueprint loads, as `jwt_secret` falls back to `OCTOPUS_JWT_SECRET`:
 ```sh
 export OCTOPUS_API_KEYS="checkout-web=k-7f3a9c, partner-acme=k-91be42"
 ```
+
+**From code**, such as an app's configuration or a secrets store: Python's
+`os.environ[...]` and Rust's `std::env::set_var` change the process's
+environment, which the core reads. .NET's `Environment.SetEnvironmentVariable`
+changes only .NET's copy on Linux and macOS, so .NET sets them through the
+engine: `EngineOptions.JwtSecret`, `EngineOptions.ApiKeys` (name to key),
+`EngineOptions.Environment` for any other variable the core reads (a
+webhook's `secret_env`, `REDIS_URL`, ...), or
+`OctopusLiveEngine.SetCoreEnvironmentVariable(name, value)` later. They are
+the process's, as environment variables are. Up to .NET 11.0.0 only a
+variable set before the process started reached the core.
 
 Each entry is `name=key`, or `name=key:role1|role2` to give the caller
 [roles](#roles), and the name is the caller's `client_id`, as in the map
@@ -1609,7 +1658,9 @@ persistence:
 
 If the store can't be reached, or a SQL store has no DSN, the engine logs a
 warning and keeps jobs in memory. A store the host sets in code wins over the
-blueprint's. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
+blueprint's: Python's `sqlite_path=` (and `redis_url=`, `duckdb_path=`), and
+.NET's `EngineOptions.StorePath` (a SQLite file, which keeps waits too) from
+its release after 11.0.0. Up to core 0.10 (Rust 7, Python 9) a blueprint registered after
 it replaced it on the core, so jobs went to the blueprint's file; .NET was
 already right. Python's own engine also ignored `sqlite_path=` (and
 `redis_url=`, `duckdb_path=`) given without `store`, and kept jobs in memory.

@@ -98,6 +98,92 @@ another route (`- *step_price`), and so do merge keys (`<<: *defaults`).
 Mounting the routes (`MapLiveEndpoints`) throws when a route's `input_model` or
 `output_model` names a model nobody registered with `RegisterModel<T>(name)`.
 
+### Middlewares
+
+A blueprint's `middlewares` are the app's (D46): every declaration applies where its
+`includes` and `excludes` say, on any workflow's route, in the order the blueprints
+loaded. An `ApiKeyAuthMiddleware` in `shop.yaml` that includes `/api/orders*` guards
+that path even when `orders.yaml` declares the route. Two declarations set up
+differently each guard their own paths; an exact repeat runs once. When a middleware
+refuses a request, the ones listed before it still run their after-response part, so
+an audit listed first records the `401`. A post-request entry runs only on the paths
+its `includes` lists. Up to 11.0.0 a blueprint's middlewares ran only on its own
+routes, a refusal skipped the after-response part, and the audit ignored `includes`.
+
+### Answers and API docs
+
+- A declared route's body that isn't a JSON object answers `400 MalformedJsonException`
+  before any job starts, unless its `Content-Type` names something other than JSON.
+- When the global handler answers an error no `exceptions` entry matched, it sends empty
+  `details`, so what the handler hides stays hidden.
+- The timeline (`/timeline/{job_id}`) names each step's fields as Python does: `step_id`,
+  `activity`, `status`, `duration_ms`, `attempts`, `input`, `output`, `error`,
+  `started_at`, `finished_at`.
+- The records your activities return, and the models' fields in `/openapi.json`, use the
+  app's JSON options (`builder.Services.ConfigureHttpJsonOptions(...)`), or
+  `EngineOptions.JsonSerializerOptions` when you set it:
+
+```csharp
+var engine = new OctopusLiveEngine(options: new EngineOptions
+{
+    JsonSerializerOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower },
+    ApiDocs = new ApiDocsInfo { Title = "Mugs & Co. shop", Version = "2.3.0", ContactEmail = "shop@example.com" },
+});
+```
+
+- `EngineOptions.ApiDocs` is what `/openapi.json` says about your API: title, version,
+  description and contact.
+- A route with an `await_signal` or `human_step` lists `202` and the paused body in the
+  docs, and the workflow's `result`, `signal` and `webhook` routes are listed too.
+
+Up to 11.0.0 such a body ran the job with no fields, the global handler kept `details`,
+the timeline's steps were camelCase (`stepId`, `inputPayload`, ...), an activity's
+records kept their C# names while the docs used camelCase, and the docs always named
+the engine.
+
+### Models and time limits
+
+A route's `input_model` checks the body: it must read as the registered model, with its
+DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too.
+A body that doesn't fit answers `422` before any job, in Python's shape:
+
+```json
+{"detail": [{"type": "range", "loc": ["body", "items", 0, "qty"], "msg": "The field qty must be between 1 and 99.", "input": 0}]}
+```
+
+The `output_model` checks the answer. One that doesn't fit fails the job (`FAILED`,
+`OutputModelError`), and the client gets a plain `500` with the job's `X-Job-ID`, never
+the data. A step with `timeout_seconds` gives its activity a `CancellationToken` that is
+cancelled when the time is up, so pass it on (`HttpClient`, `Task.Delay`, your database
+calls) and an abandoned attempt stops. Up to 11.0.0 the models only described the routes,
+and every activity got `CancellationToken.None`.
+
+### Secrets and the job store
+
+The core reads `OCTOPUS_JWT_SECRET`, `OCTOPUS_API_KEYS` and each webhook's `secret_env`
+from its environment, which .NET's `Environment.SetEnvironmentVariable` doesn't reach on
+Linux and macOS. Give them to the engine instead, from your configuration:
+
+```csharp
+var engine = new OctopusLiveEngine(options: new EngineOptions
+{
+    JwtSecret = builder.Configuration["Auth:JwtSecret"],
+    ApiKeys = new Dictionary<string, string> { ["partner-acme"] = builder.Configuration["Partners:Acme"]! },
+    Environment = { ["PAYMENT_WEBHOOK_SECRET"] = builder.Configuration["Payments:WebhookSecret"]! },
+    StorePath = builder.Configuration["Jobs:Store"],   // a SQLite file, over the blueprints' persistence:
+});
+// A rotated webhook secret, at once (it's read on each request):
+// OctopusLiveEngine.SetCoreEnvironmentVariable("PAYMENT_WEBHOOK_SECRET", newSecret);
+```
+
+These are the process's values, as environment variables are. The auth middlewares read
+`OCTOPUS_JWT_SECRET` and `OCTOPUS_API_KEYS` when a blueprint loads, so set them before
+loading it. `StorePath` keeps the jobs
+and their waits, so a waiting job can be decided after a restart (a store set with
+`SetStateStore` keeps jobs, not waits). Don't open that file in the app's process with
+`Microsoft.Data.Sqlite`: two SQLite libraries in one process don't see each other's locks,
+which can corrupt it. Read it from another process, or through the engine.
+
 ### The visualizer
 
 Open <http://localhost:8001/visualizer?domain=hello_world>. It draws each route

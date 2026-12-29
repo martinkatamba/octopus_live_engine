@@ -57,6 +57,9 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
 
     internal CoreEngine Core { get; }
 
+    /// <summary>Changes whenever a blueprint is registered with the core, which rebuilds its middleware chain.</summary>
+    internal int ChainVersion { get; private set; }
+
     internal string? ApiKey { get; }
 
     internal CorePipelineManager(YamlBlueprintRepository blueprints, IActivityExecutor activities, string? apiKey, EngineOptions options)
@@ -76,6 +79,14 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
                 ["tooling"] = options.ToolingName,
             },
         });
+        // Secrets and settings set in code (the tutorial's D13): the core reads them as
+        // its environment variables, which .NET's own environment doesn't reach.
+        foreach (var (name, value) in options.CoreEnvironment()) CoreEngine.SetEnvironmentVariable(name, value);
+        // The job store's file set in code (the tutorial's D17), over the blueprints'.
+        if (!string.IsNullOrEmpty(options.StorePath))
+        {
+            Core.SetStateStore("sqlite", new Dictionary<string, object> { ["sqlite_path"] = options.StorePath });
+        }
     }
 
     // --- Requests (D11, D12) ---
@@ -115,6 +126,19 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             : null;
     }
 
+    /// <summary>
+    /// Whether each of a blueprint's declared routes can pause for a signal, so answer
+    /// 202 (D24), in the order of <c>bp.Api</c>; for the API docs (the tutorial's D20).
+    /// </summary>
+    internal List<bool> RoutesThatWait(WorkflowBlueprint bp)
+    {
+        SyncBlueprint(bp);
+        return Core.DeclaredRoutes()
+            .Where(r => r?["workflow_name"]?.GetValue<string>() == bp.WorkflowName)
+            .Select(r => r?["can_wait"]?.GetValue<bool>() ?? false)
+            .ToList();
+    }
+
     /// <summary>What a declared route takes as files (D45): null for a route without files,
     /// else <c>{files, body_cap, request_body}</c>.</summary>
     internal System.Text.Json.Nodes.JsonNode? RouteFiles(WorkflowBlueprint bp, string method, string route)
@@ -144,6 +168,8 @@ public sealed class CorePipelineManager : IEndpointWorkflowUseCase, IDisposable
             var text = _blueprints.GetSource(bp) ?? ToYaml(bp);
             Core.RegisterBlueprint(text);
             _registered[bp.WorkflowName] = bp;
+            // The core's middleware chain is rebuilt from the blueprints.
+            ChainVersion++;
         }
     }
 

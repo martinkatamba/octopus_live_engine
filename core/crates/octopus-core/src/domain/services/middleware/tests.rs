@@ -296,6 +296,41 @@ fn audit_runs_after_the_response() {
 }
 
 #[test]
+fn a_post_request_entry_records_only_the_paths_it_includes() {
+    // The .NET tutorial's D16: `includes` on a post-request entry was ignored.
+    let executor = CallableActivityExecutor::new();
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen2 = seen.clone();
+    executor.register_activity(
+        "Meter",
+        Arc::new(move |input: &ValueMap| {
+            let route = input.get("route").and_then(|v| v.as_str()).unwrap_or("");
+            seen2.lock().unwrap().push(route.to_string());
+            Ok(ValueMap::new())
+        }),
+    );
+    let cfg = crate::domain::models::MiddlewareConfig {
+        name: "MeterPartnerUsage".into(),
+        r#type: "post-request".into(),
+        activity: "Meter".into(),
+        includes: vec!["/api/v1/orders*".into()],
+        ..Default::default()
+    };
+    let exec: Arc<dyn IActivityExecutor> = executor;
+    let mw = build_middleware(&cfg, Some(exec), None).expect("a post-request entry");
+    let resp = ResponseMeta {
+        status: 200,
+        body: b"",
+        duration_ms: 1.0,
+    };
+    for path in ["/api/v1/orders/7", "/api/v1/catalog"] {
+        let req = Req::new("GET", path);
+        mw.after(&req.meta(), &resp);
+    }
+    assert_eq!(*seen.lock().unwrap(), vec!["/api/v1/orders/7".to_string()]);
+}
+
+#[test]
 fn the_factory_knows_the_built_in_names() {
     let cfg = |name: &str| crate::domain::models::MiddlewareConfig {
         name: name.into(),
