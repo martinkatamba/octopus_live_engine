@@ -26,14 +26,14 @@ dependencies = [
 
 [[package]]
 name = "octopus-live-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "regex",
 ]
 
 [[package]]
 name = "octopus_live_engine"
-version = "11.0.0"
+version = "12.0.0"
 dependencies = [
  "octopus-live-core",
 ]

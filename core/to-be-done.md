@@ -3288,9 +3288,41 @@ through the Python SDK.
       4. Maven (Java 11.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.12.0 origin/main && git push origin go/v1.12.0`.
+- [ ] Publish the D47 release (prepared 2026-12-30). Majors for Python,
+      Rust, .NET and Java, a minor for the core and Go: `?raw=1` on a
+      declared route answers raw only to a tooling caller (D47), a refused
+      request is a job of its own (D48), stored jobs keep an entry's
+      `headers` (the tutorial's D26), and .NET fixes the tutorial's second
+      list (the models, D21–D24; the 504 on a cancelled activity, D25).
+      - `octopus-live-core` and `octopus-live-ffi` 0.19.0, and the Python
+        binding `octopus-core` 0.19.0. The C contract stays version 1 and
+        the FFI doesn't change. The core crate adds `RecordsRefusals`,
+        `REFUSAL_STEP` and `PipelineManager::state_store`; its SQL and
+        DuckDB stores gain the `error_headers` column.
+      - Rust SDK `octopus_live_engine` 12.0.0, on core 0.19.0; its API
+        doesn't change.
+      - Python `octopus-live-wire` 16.0.0, pinning `octopus-core==0.19.0`.
+      - .NET `OctopusLiveWire` 13.0.0, carrying core 0.19.0's library.
+      - Java `octopus-live-wire` 12.0.0 (D47; pom, README, example poms,
+        root README).
+      - Go `go/v1.13.0`.
+      Each README's "Upgrading to" section says what can break and what's
+      new; the reference's "from its release after 12.0.0" now says
+      13.0.0. Lockfiles change only in their version lines;
+      `python/uv.lock` is relocked on 0.19.0 after the publish.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.19.0, then `octopus-live-wire` 16.0.0).
+      3. NuGet: run `ffi` on `main` with `publish`, approve `nuget`.
+      4. Maven (Java 12.0.0): run `java` on `main` with `publish`, approve
+         `maven`, then *Publish* at central.sonatype.com.
+      5. Go: `git tag go/v1.13.0 origin/main && git push origin go/v1.13.0`.
 - [x] The .NET tutorial's second list (its `OPEN_DOTNET_ISSUES.md` on
-      `OctopusLiveWire` 12.0.0, 2026-12-30): the models. They ship in the
-      next .NET major, each with a test in `ModelChecksTests`.
+      `OctopusLiveWire` 12.0.0, 2026-12-30): the models. They ship in .NET
+      13.0.0, each with a test in `ModelChecksTests`.
       - [x] D21: mounting the routes throws for a route's model
         System.Text.Json can't build (`CheckRouteModelsCanBeRead`), and the
         check catches every exception, so such a model never fails an
@@ -3317,8 +3349,8 @@ through the Python SDK.
       and goes on, and returns quietly for a folder that isn't there, as .NET
       did before its D8 fix.
 - [x] The .NET tutorial's second list (`OctopusLiveWire` 12.0.0,
-      2026-12-30): stored jobs and timeouts. They ship in the next core
-      minor, .NET and Python majors and Go minor.
+      2026-12-30): stored jobs and timeouts. They ship in core
+      0.19.0, .NET 13.0.0, Python 16.0.0 and `go/v1.13.0`.
       - [x] D26: an `exceptions` entry's `headers` are kept with the job
         (`error_headers`, a JSON object) in the core's SQL stores (all four
         dialects) and DuckDB, Go's SQL stores and Python's own SQL,
@@ -3332,22 +3364,22 @@ through the Python SDK.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
-- [x] A raw answer needs the tooling rule (D47, proposed 2026-12-30, from
+- [x] A raw answer needs the tooling rule (D47, decided by #224, from
       the .NET tutorial's D27 on `OctopusLiveWire` 12.0.0): a declared
       route answers `?raw=1` only for a caller the tooling rule lets in, in
       Rust, .NET, Python's two engines, Go and Java; anyone else gets the
-      normal answer. It ships in Python, Rust, .NET and Java majors and a Go
-      minor.
+      normal answer. It ships in Python 16.0.0, Rust 12.0.0, .NET 13.0.0,
+      Java 12.0.0 and `go/v1.13.0`.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
-- [x] A refusal is a job (D48, proposed 2026-12-30, from the .NET tutorial's
+- [x] A refusal is a job (D48, decided by #226, from the .NET tutorial's
       D12 on `OctopusLiveWire` 12.0.0): the core (so Rust, .NET and Python
       on the core) and Go record a request a blueprint's middleware refuses
       as a failed job `job-mw-...`, answer with its `X-Job-ID` and give it
       to the audit; Python's own engine files it under the route's
-      workflow. It ships in a core minor, Python, Rust and .NET majors and a
-      Go minor.
+      workflow. It ships in core 0.19.0, Python 16.0.0, Rust 12.0.0, .NET
+      13.0.0 and `go/v1.13.0`.
 - [ ] Java records a refusal as a job (D48): `job-mw-...`, `FAILED` at
       `ingress_guards`, listed with the route's workflow, with `X-Job-ID`
       on the answer and the job ID in the audit.

@@ -16,6 +16,34 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 16.0.0
+
+16.0.0 runs on `octopus-core` 0.19.0. It carries decisions D47 (a raw
+answer needs the tooling rule) and D48 (a refusal is a job), and keeps an
+entry's headers with stored jobs. It's a major because a request can now
+get a different answer:
+
+- **`?raw=1` is for tooling callers (D47).** On a declared route, the raw
+  answer (the job's data and traces, without the `output_model` check) now
+  goes only to a caller the tooling rule lets in: by default one on this
+  machine, or one with the engine API key. Anyone else gets the route's
+  normal answer. 15.x gave it to any caller.
+- **A refusal is a job (D48).** On the core, a request a blueprint's
+  middleware refuses is now a failed job `job-mw-...`, listed with the
+  route's workflow's jobs, with its ID in `X-Job-ID` and in the audit
+  listed first. Python's own engine always recorded refusals; it now files
+  them under the route's workflow (it went by the path's segments, so
+  `/api/orders` went to "orders") and gives each refusal a new ID, never
+  the client's `X-Job-ID`.
+- **Stored jobs keep an entry's `headers`.** The SQL, SQLite, DuckDB and
+  Redis stores (Python's own) and the core's SQL and DuckDB stores keep an
+  `exceptions` entry's `headers` (`error_headers`), so a job answered from
+  the store, or a repeated job ID replayed from it, sends them too. An
+  older database gets the column when a store opens it.
+
+See [A raw answer needs the tooling rule](../core/conformance/decisions.md#d47-a-raw-answer-needs-the-tooling-rule)
+and [A refusal is a job](../core/conformance/decisions.md#d48-a-refusal-is-a-job).
+
 ### Upgrading to 15.0.0
 
 15.0.0 runs on `octopus-core` 0.18.0, and carries 14.1.0 (below), which

@@ -48,6 +48,30 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 12.0.0
+
+12.0.0 runs on `octopus-live-core` 0.19.0. It carries decisions D47 (a raw
+answer needs the tooling rule) and D48 (a refusal is a job), and keeps an
+entry's headers with stored jobs. It's a major because a request can now
+get a different answer:
+
+- **`?raw=1` is for tooling callers (D47).** On a declared route or an
+  upload route, the raw answer (the job's data and traces) now goes only to
+  a caller the tooling rule lets in: by default one on this machine, or one
+  with the engine API key; `ToolingAccess::Open`, `Disabled` and the
+  tooling authorizer apply. Anyone else gets the route's normal answer.
+- **A refusal is a job (D48).** A request a blueprint's middleware refuses
+  is now a failed job `job-mw-...`, listed with the route's workflow's
+  jobs, with its ID in `X-Job-ID` and in the audit listed first.
+- **The core's SQL and DuckDB stores keep an entry's `headers`**
+  (`error_headers`), so a job answered from the store sends them too.
+
+What's new, for the core crate's own users: `RecordsRefusals`, which wraps
+each built-in in `middleware_chain()`, and `PipelineManager::state_store()`.
+
+See [A raw answer needs the tooling rule](../core/conformance/decisions.md#d47-a-raw-answer-needs-the-tooling-rule)
+and [A refusal is a job](../core/conformance/decisions.md#d48-a-refusal-is-a-job).
+
 ## Upgrading to 11.0.0
 
 11.0.0 runs on `octopus-live-core` 0.18.0. It carries decision D46:

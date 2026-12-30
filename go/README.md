@@ -15,6 +15,33 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.13.0
+
+v1.13.0 carries decisions D47 (a raw answer needs the tooling rule) and D48
+(a refusal is a job), and keeps an entry's headers with stored jobs. The
+module stays v1, so these behaviour changes come in a minor. What can
+break:
+
+- **`?raw=1` is for tooling callers (D47).** On a declared route, the raw
+  answer (the job's data and traces) now goes only to a caller the tooling
+  rule lets in (by default from this machine, or with the engine API key;
+  `ToolingOpen`, `ToolingDisabled` and the `ToolingAuthorizer` apply).
+  Anyone else gets the route's normal answer. `/execute?raw=1` is
+  unchanged.
+- **A refusal is a job (D48).** A request a blueprint's middleware refuses
+  is now a failed job `job-mw-...` in the engine's store, listed with the
+  route's workflow's jobs; the answer carries its `X-Job-ID`, and the audit
+  listed first gets it as `job_id`.
+- **The SQL stores keep an entry's `headers`** in an `error_headers`
+  column, added to an older database when the store opens it.
+
+What's new: `services.RefusalRecorder` and `services.MarkMounted`, which
+`MountRoutes` uses; a middleware you write that answers with
+`RespondMiddlewareError` records its refusals too.
+
+See [A raw answer needs the tooling rule](../core/conformance/decisions.md#d47-a-raw-answer-needs-the-tooling-rule)
+and [A refusal is a job](../core/conformance/decisions.md#d48-a-refusal-is-a-job).
+
 ### Upgrading to v1.12.0
 
 v1.12.0 carries decision D46: middlewares are the app's, and everything in
