@@ -1651,7 +1651,10 @@ public static class LiveEndpointRouteExtensions
                     // An answer that doesn't fit the route's output_model fails the job, and
                     // the client gets a plain 500 with its ID: never the data, nor the errors,
                     // which quote it (the tutorial's D4), as in Python.
-                    var raw = ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1";
+                    // ?raw=1 only for a caller the tooling rule lets in (D47); anyone else
+                    // gets the normal answer, checked against the output_model.
+                    var raw = (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
+                        && ToolingDenied(ctx) == null;
                     if (!raw && answerCode != StatusCodes.Status204NoContent
                         && !string.IsNullOrEmpty(ep.OutputModel) && engine.GetModel(ep.OutputModel) is { } outModel
                         && ModelValidation.Check(outModel, JsonSerializer.SerializeToElement(outData, engine.JsonOptions), engine.JsonOptions, "response").Count > 0)

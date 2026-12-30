@@ -3304,6 +3304,12 @@ through the Python SDK.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
+- [x] A raw answer needs the tooling rule (D47, proposed 2026-12-30, from
+      the .NET tutorial's D27 on `OctopusLiveWire` 12.0.0): a declared
+      route answers `?raw=1` only for a caller the tooling rule lets in, in
+      Rust, .NET, Python's two engines, Go and Java; anyone else gets the
+      normal answer. It ships in Python, Rust, .NET and Java majors and a Go
+      minor.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.

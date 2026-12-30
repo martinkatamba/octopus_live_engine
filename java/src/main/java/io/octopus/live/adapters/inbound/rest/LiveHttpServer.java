@@ -663,6 +663,32 @@ public class LiveHttpServer {
                 + "Configure an API key, a ToolingAuthorizer or EngineOptions.setTooling to allow remote access.");
         }
 
+        /**
+         * Whether the tooling rule lets the request in, without answering it: a declared
+         * route answers ?raw=1 only then (D47).
+         */
+        private boolean toolingLetsIn(HttpExchange exchange) {
+            EngineOptions options = engine.getOptions();
+            if (options.getTooling() == EngineOptions.ToolingAccess.DISABLED) {
+                return false;
+            }
+            if (options.getToolingAuthorizer() != null) {
+                return options.getToolingAuthorizer().allow(exchange);
+            }
+            if (options.getTooling() == EngineOptions.ToolingAccess.OPEN) {
+                return true;
+            }
+            if (options.getTooling() == EngineOptions.ToolingAccess.API_KEY || hasApiKey()) {
+                if (!hasApiKey()) {
+                    return false;
+                }
+                String given = exchange.getRequestHeaders().getFirst("X-API-Key");
+                return given != null && MessageDigest.isEqual(
+                    given.getBytes(StandardCharsets.UTF_8), engine.getApiKey().getBytes(StandardCharsets.UTF_8));
+            }
+            return isLoopback(clientIp(exchange));
+        }
+
         private boolean denyTooling(HttpExchange exchange, String detail) throws IOException {
             sendJson(exchange, 403, Map.of("error", "ToolingAccessDenied", "detail", detail));
             return false;
@@ -1085,7 +1111,8 @@ public class LiveHttpServer {
                     // No Content: no body, even in the raw view.
                     exchange.sendResponseHeaders(204, -1);
                     exchange.close();
-                } else if ("true".equals(qp.get("raw")) || "1".equals(qp.get("raw"))) {
+                } else if (("true".equals(qp.get("raw")) || "1".equals(qp.get("raw"))) && toolingLetsIn(exchange)) {
+                    // ?raw=1 only for a caller the tooling rule lets in (D47).
                     Map<String, Object> rawResp = new HashMap<>();
                     rawResp.put("job_id", state.getJobId());
                     rawResp.put("workflow_name", state.getWorkflowName());

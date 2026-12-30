@@ -103,6 +103,43 @@ D43 is decided (#206) and in Python, with Python tests (both engines; the core i
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
 D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and each SDK's own tests); it ships in core 0.17.0, Python 14.1.0, Rust 10.0.0, .NET 11.0.0, Java 11.0.0 and Go v1.11.0.
 D46 is decided (#216, #220) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.18.0, Python 15.0.0, Rust 11.0.0, .NET 12.0.0 and Go v1.12.0. Java still builds a pipeline per blueprint.
+D47 is proposed (2026-12-30) and in every engine that answers `?raw=1` on a declared route (Rust, .NET, Python's two engines, Go and Java), with each SDK's own tests; it would ship in Python, Rust, .NET and Java majors and a Go minor. The core's route answer is unchanged: the host decides `RouteRequest.raw`.
+
+## D47: a raw answer needs the tooling rule
+
+**Proposed** (2026-12-30), from the .NET tutorial's issue D27 (found on
+OctopusLiveWire 12.0.0). Merging its PR decides it.
+
+**Why.** On any declared route, `?raw=1` (or `?raw=true`) answered with the
+job's `data` and every step's trace instead of the route's answer, and
+skipped the `output_model` check. Any caller could add it, so a customer's
+order showed how many mugs were left, the reservations, the charge and
+shipment ids, the caller's roles and address: everything the route's
+`output_model`, or its choice of output step, keeps from the client.
+Masked fields stayed masked (D5), and what middleware set stayed out
+(D27), but the rest was the job's internals. The tutorial's app had to drop
+`raw` from the query before the engine saw it.
+
+**Rule.** A declared route answers `?raw=1` only for a caller the tooling
+rule lets in: the rule that guards the visualizer, job history and API
+docs (`tooling`, the tooling authorizer and the engine API key). By
+default that's a caller on the engine's own machine; with an engine API
+key, a caller that carries it; with `tooling: open`, anyone; with
+`tooling: disabled`, no one. Every other caller gets the route's normal
+answer, checked against its `output_model`, as if it hadn't asked: not an
+error, so a client can't probe the rule. The engine decides without
+answering for the tooling routes, so a refused raw view is never a `401`,
+`403` or `404`.
+
+**Not covered.** `/execute?raw=1` is unchanged: `/execute` answers with the
+job's data anyway, and is guarded by the engine API key. An upload route
+answers raw on the same terms where it answers raw at all (Rust; .NET's
+upload routes never did).
+
+**Versions.** A declared route that answered raw to anyone now answers raw
+only to a tooling caller: a major for Python, Rust, .NET and Java, and a
+minor for Go (which stays v1). The core's code doesn't change; its
+`RouteRequest.raw` is what the host decided.
 
 ## D46: middlewares are the app's
 

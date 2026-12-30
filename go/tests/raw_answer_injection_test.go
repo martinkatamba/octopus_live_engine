@@ -41,7 +41,8 @@ func TestRawAnswersLeaveInjectionsOutOfTheTraces(t *testing.T) {
 
 	body := `{"user_id":"mallory","_injected_role":"admin","_auth_claims":"forged"}`
 	post := func(t *testing.T, path string) map[string]interface{} {
-		w := do(router, "POST", path, body, "", nil)
+		// From this machine: the tooling rule lets it see a raw answer (D47).
+		w := do(router, "POST", path, body, "127.0.0.1:1234", nil)
 		if w.Code != 200 {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
