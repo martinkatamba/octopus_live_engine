@@ -256,6 +256,8 @@ class LiveMiddleware(BaseHTTPMiddleware):
         self.state_store = state_store
         self.durable_store = durable_store
         self.name = name or self.__class__.__name__
+        # The engine's lookup of a request's workflow, for a refusal's job (D48).
+        self.workflow_of: Optional[Callable[[str, str], Optional[str]]] = None
         self.config = config
 
     def should_skip(self, path: str, method: str = "GET") -> bool:
@@ -349,21 +351,24 @@ class LiveMiddleware(BaseHTTPMiddleware):
                 except Exception as act_err:
                     logger.warning("Handler activity '%s' execution failed: %s", exc_cfg.activity, act_err)
 
-        # Track execution failure state in state store
-        # A client's job ID comes from X-Job-ID only, never a tracing header (D32).
-        # The time alone isn't unique: two refusals in the same millisecond
-        # (Windows' clock moves in ~15 ms steps) shared a job, and the second
-        # wasn't recorded. The prefix marks a refusal for the visualizer.
-        job_id = getattr(request.state, "job_id", None) or request.headers.get("X-Job-ID") or f"job-mw-{int(time.time()*1000)}-{uuid.uuid4().hex[:12]}"
+        # The refusal is a job of its own (D48). On the core, the core kept it
+        # and answers with its ID: that's the job, and nothing more is saved.
+        # Otherwise it's a new job, never the client's job ID, so a corrected
+        # retry under that ID runs as usual (D32). The time alone isn't
+        # unique: two refusals in the same millisecond (Windows' clock moves
+        # in ~15 ms steps) shared a job, and the second wasn't recorded. The
+        # prefix marks a refusal for the visualizer.
+        recorded = (headers or {}).get("X-Job-ID")
+        job_id = recorded or f"job-mw-{int(time.time()*1000)}-{uuid.uuid4().hex[:12]}"
         if headers is None:
             headers = {}
         headers["X-Job-ID"] = job_id
 
-        if self.state_store or self.durable_store:
+        if (self.state_store or self.durable_store) and not recorded:
             try:
                 path_parts = request.url.path.strip("/").split("/")
-                wf_name = "workflow"
-                for idx, seg in enumerate(path_parts):
+                wf_name = (self.workflow_of(request.method, request.url.path) if self.workflow_of else None) or "workflow"
+                for idx, seg in enumerate(path_parts if wf_name == "workflow" else []):
                     if seg.startswith("v") and "." in seg and idx + 1 < len(path_parts):
                         wf_name = path_parts[idx + 1]
                         break

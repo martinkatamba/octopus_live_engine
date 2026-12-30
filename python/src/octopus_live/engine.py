@@ -691,6 +691,25 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
     def get_blueprint(self, workflow_name: str) -> Optional[WorkflowBlueprint]:
         return self.blueprint_repo.get(workflow_name)
 
+    def workflow_of(self, method: str, path: str) -> Optional[str]:
+        """The workflow whose route a request is for (D48): a declared route
+        that matches the path and method, else an engine route
+        (`/api/v<version>/<workflow>/...`); None when it's neither."""
+        blueprints = self.list_blueprints()
+        got = path.strip("/").split("/")
+        for bp in blueprints:
+            for ep in bp.api or []:
+                want = (ep.route or "").strip("/").split("/")
+                if (ep.method or "POST").upper() != method.upper() or len(want) != len(got):
+                    continue
+                if all((w.startswith("{") and w.endswith("}") and g) or w == g for w, g in zip(want, got)):
+                    return bp.workflow_name
+        if len(got) >= 3 and got[0] == "api" and got[1].startswith("v"):
+            for bp in blueprints:
+                if bp.workflow_name == got[2]:
+                    return bp.workflow_name
+        return None
+
     def list_blueprints(self) -> List[WorkflowBlueprint]:
         return self.blueprint_repo.list_all()
 
@@ -862,6 +881,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                 middleware_or_factory.activity_executor = self.activity_executor
             if hasattr(middleware_or_factory, "state_store") and not getattr(middleware_or_factory, "state_store", None):
                 middleware_or_factory.state_store = self.state_store
+            if hasattr(middleware_or_factory, "state_store"):
+                middleware_or_factory.workflow_of = self.workflow_of
             if hasattr(middleware_or_factory, "durable_store") and not getattr(middleware_or_factory, "durable_store", None):
                 middleware_or_factory.durable_store = self.durable_store
             self._middleware_registry[name_or_instance] = middleware_or_factory
@@ -874,6 +895,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
             middleware.activity_executor = self.activity_executor
         if hasattr(middleware, "state_store") and not getattr(middleware, "state_store", None):
             middleware.state_store = self.state_store
+        if hasattr(middleware, "state_store"):
+            middleware.workflow_of = self.workflow_of
         if hasattr(middleware, "durable_store") and not getattr(middleware, "durable_store", None):
             middleware.durable_store = self.durable_store
         if middleware not in self._middlewares:
@@ -956,6 +979,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                                 m.temporal_replicator = temporal_rep
                             if hasattr(m, "state_store") and not m.state_store:
                                 m.state_store = self.state_store
+                            if hasattr(m, "state_store"):
+                                m.workflow_of = self.workflow_of
                             if hasattr(m, "durable_store") and not m.durable_store:
                                 m.durable_store = self.durable_store
                     continue
@@ -1002,6 +1027,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                             inst = factory_or_cls(**call_kwargs)
                             if hasattr(inst, "state_store") and not inst.state_store:
                                 inst.state_store = self.state_store
+                            if hasattr(inst, "state_store"):
+                                inst.workflow_of = self.workflow_of
                             if hasattr(inst, "durable_store") and not inst.durable_store:
                                 inst.durable_store = self.durable_store
                             resolved.append(inst)
@@ -1013,6 +1040,8 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
                             )
                             if hasattr(inst, "state_store") and not inst.state_store:
                                 inst.state_store = self.state_store
+                            if hasattr(inst, "state_store"):
+                                inst.workflow_of = self.workflow_of
                             if hasattr(inst, "durable_store") and not inst.durable_store:
                                 inst.durable_store = self.durable_store
                             resolved.append(inst)
@@ -1095,6 +1124,7 @@ class OctopusLiveEngine(ILiveWorkflowUseCase, IVisualizerUseCase):
         two) are stored and listed like any middleware's (the tutorial's
         26); they had a job ID but no job."""
         check.state_store = self.state_store
+        check.workflow_of = self.workflow_of
         check.durable_store = self.durable_store
 
     def _with_python_auth_check(self, resolved: List[Any]) -> List[Any]:

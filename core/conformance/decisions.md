@@ -104,6 +104,54 @@ D44 is decided (#208) and in the core and Python, with core and Python tests (bo
 D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and each SDK's own tests); it ships in core 0.17.0, Python 14.1.0, Rust 10.0.0, .NET 11.0.0, Java 11.0.0 and Go v1.11.0.
 D46 is decided (#216, #220) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.18.0, Python 15.0.0, Rust 11.0.0, .NET 12.0.0 and Go v1.12.0. Java still builds a pipeline per blueprint.
 D47 is proposed (2026-12-30) and in every engine that answers `?raw=1` on a declared route (Rust, .NET, Python's two engines, Go and Java), with each SDK's own tests; it would ship in Python, Rust, .NET and Java majors and a Go minor. The core's route answer is unchanged: the host decides `RouteRequest.raw`.
+D48 is proposed (2026-12-30) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it would ship in a core minor, Python, Rust and .NET majors and a Go minor. Java doesn't record refusals yet.
+
+## D48: a refusal is a job
+
+**Proposed** (2026-12-30), from the .NET tutorial's issue D12 (found on
+OctopusLiveWire 10.0.0, still open on 12.0.0). Merging its PR decides it.
+
+**Why.** On Python's own engine a request a middleware refuses is recorded
+as a job of its own (`job-mw-...`), with the guard's error and status code,
+in the jobs list. On the core and Go a refused request left no job: the
+answer had no `X-Job-ID`, `/api/jobs` didn't list it, and since D46 an
+audit listed first recorded the refusal without a job ID. The reference
+promised neither, so it was a difference between the SDKs: refusals
+couldn't be found where the other jobs are, nor tied to their audit
+entries.
+
+**Rule.** A request a blueprint's middleware refuses (it answers `400` or
+above itself) is a job of its own:
+
+- its ID is `job-mw-` and a random part, new for each refusal; it never
+  takes the client's job ID, so a corrected retry under that ID runs as
+  usual (D32);
+- it's `FAILED` at the step `ingress_guards`, whose activity is the
+  middleware's name; its `error`, `error_type` and `error_code` (and
+  `status_code`) are the refusal's message, error name and code; its data
+  is the error, code, path, method and client;
+- its workflow is the one whose route the path is (a declared route, else
+  `/api/v<version>/<workflow>/...`), else the blueprint that declared the
+  middleware, and it's listed with that workflow's jobs;
+- the answer carries its ID in `X-Job-ID`, and the request's context gets
+  it as `job_id`, so an audit listed before the guard records it (D46).
+
+A store that fails to save it leaves the refusal unrecorded: the answer
+never changes because of the store. Python's own engine names the workflow
+the same way (it went by the path's segments before).
+
+**Not covered.** A host's own middleware (code registered with the SDK
+rather than declared in a blueprint) records nothing unless it raises the
+engine's middleware errors. Java still records no refusals; it follows as
+its own item. Every refused request writes a job, so a flood of refusals
+fills the store as a flood of requests does: the in-memory store's limit
+applies, and a persistent store keeps them until they're cleaned up.
+
+**Versions.** A refused request now answers with `X-Job-ID` and is listed
+with the jobs: a minor for the core, a major for Rust, .NET and Python, and
+a minor for Go (which stays v1). The core's `PipelineManager` gains
+`state_store()`, and the engine's middleware chain wraps each built-in in
+`RecordsRefusals`.
 
 ## D47: a raw answer needs the tooling rule
 

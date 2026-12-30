@@ -303,6 +303,17 @@ func (e *OctopusLiveEngine) MountRoutes(router *gin.Engine) {
 	seenMiddlewares := make(map[string]bool)
 	var mountedCfgs []models.MiddlewareConfig
 	var handlers []gin.HandlerFunc
+	var declaredBy []string
+
+	// A refusal is a job (D48): the blueprints' middlewares record the
+	// requests they refuse in the engine's store.
+	router.Use(services.RefusalRecorder(
+		func() ports.IStateStore { return e.StateStore },
+		func() []models.WorkflowBlueprint {
+			bps, _ := e.BlueprintRepo.ListBlueprints(context.Background())
+			return bps
+		},
+	))
 
 	// Middlewares are the app's (D46): they mount once for every route, in
 	// blueprint registration order then declaration order. Every declaration
@@ -325,14 +336,16 @@ func (e *OctopusLiveEngine) MountRoutes(router *gin.Engine) {
 				continue
 			}
 			mountedCfgs = append(mountedCfgs, mwCfg)
-			handlers = append(handlers, handler)
+			handlers = append(handlers, services.MarkMounted(handler, mwCfg.Name, bp.WorkflowName))
+			declaredBy = append(declaredBy, bp.WorkflowName)
 			seenMiddlewares[mwKey] = true
 		}
 	}
 	// Under `auth: any`, the engine's check that someone authenticated runs
 	// after the last auth middleware (D30).
 	if after, check, ok := services.BuildAuthCheck(mountedCfgs, e.authMiddleware, e.ActivityExecutor, e.AsyncDispatcher); ok {
-		handlers = append(handlers[:after+1], append([]gin.HandlerFunc{check.Handler()}, handlers[after+1:]...)...)
+		marked := services.MarkMounted(check.Handler(), services.AuthCheckName, declaredBy[after])
+		handlers = append(handlers[:after+1], append([]gin.HandlerFunc{marked}, handlers[after+1:]...)...)
 	}
 	for _, h := range handlers {
 		router.Use(h)

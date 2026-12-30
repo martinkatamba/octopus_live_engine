@@ -24,7 +24,8 @@ use crate::domain::ports::{
 use crate::domain::services::{
     build_auth_check, build_middleware, decide_tooling_access, declared_routes, result_answer,
     run_declared_route, run_execute, signal_answer, webhook_answer, Caller, DeclaredRoute,
-    Middleware, PipelineManager, RouteAnswer, RouteRequest, ToolingDecision, VisualizerService,
+    Middleware, PipelineManager, RecordsRefusals, RouteAnswer, RouteRequest, ToolingDecision,
+    VisualizerService,
 };
 use crate::json::{Value, ValueMap};
 
@@ -733,6 +734,23 @@ impl Engine {
                 },
             );
         }
+        // A refusal is a job (D48): each of the core's middlewares records
+        // the requests it refuses. A host's own middleware is the host's.
+        let mut declared_by = String::new();
+        for link in links.iter_mut() {
+            if let Some((workflow, _)) = &link.source {
+                declared_by = workflow.clone();
+            }
+            if let Some(mw) = link.middleware.take() {
+                link.middleware = Some(Arc::new(RecordsRefusals::new(
+                    mw,
+                    &link.config.name,
+                    &declared_by,
+                    self.blueprint_repo.clone(),
+                    self.pipeline_manager.clone(),
+                )));
+            }
+        }
         let chain = Arc::new(links);
         *guard = Some(chain.clone());
         chain
@@ -1414,6 +1432,67 @@ steps:
         };
         let decision = chain[0].middleware.as_ref().unwrap().before(&req);
         assert_eq!(decision.respond.map(|r| r.status), Some(401));
+    }
+
+    #[test]
+    fn a_refusal_is_a_job_of_its_own() {
+        // D48: the request a middleware refuses is recorded as a failed job,
+        // listed with the others; its ID is in the answer and the context.
+        let shop = "workflow_name: shop\nversion: \"1.0.0\"\nmiddlewares:\n  - name: ApiKeyAuthMiddleware\n    includes: [/api/orders*]\n    config:\n      api_keys: [k1]\napi:\n  - route: /api/orders/{id}\n    method: GET\n    steps:\n      - id: a\n        activity: A\n";
+        let reports = "workflow_name: reports\nversion: \"1.0.0\"\napi:\n  - route: /api/reports\n    method: GET\n    steps:\n      - id: a\n        activity: A\n";
+        let mut engine = Engine::new("");
+        // The reports blueprint loads first: the job is the route's workflow's.
+        engine.register_blueprint_yaml(reports).unwrap();
+        engine.register_blueprint_yaml(shop).unwrap();
+        let chain = engine.middleware_chain();
+        let guard = chain[0].middleware.as_ref().unwrap();
+        let (query, ctx) = (BTreeMap::new(), ValueMap::new());
+        let ask = |key: &str| {
+            let mut headers = BTreeMap::new();
+            headers.insert("X-API-Key".to_string(), key.to_string());
+            guard.before(&RequestMeta {
+                method: "GET",
+                path: "/api/orders/o-1",
+                headers: &headers,
+                query: &query,
+                client_ip: "203.0.113.5",
+                body: b"",
+                context: &ctx,
+            })
+        };
+
+        // Let through: no job.
+        assert!(ask("k1").is_next());
+        assert!(engine.list_execution_states("", 100).unwrap().is_empty());
+
+        let refused = ask("wrong");
+        assert_eq!(refused.respond.as_ref().map(|r| r.status), Some(401));
+        let job_id = refused.headers.get("X-Job-ID").cloned().unwrap();
+        assert!(job_id.starts_with("job-mw-"), "{job_id}");
+        assert_eq!(
+            refused.context.get("job_id").and_then(|v| v.as_str()),
+            Some(job_id.as_str())
+        );
+        let job = engine.get_execution_state(&job_id).unwrap();
+        assert_eq!(job.status, ExecutionStatus::Failed);
+        assert_eq!(job.workflow_name, "shop");
+        assert_eq!(
+            (job.route.as_str(), job.method.as_str()),
+            ("/api/orders/o-1", "GET")
+        );
+        assert_eq!(job.error_code, Some(401));
+        assert_eq!(job.status_code, Some(401));
+        assert_eq!(job.error_type.as_deref(), Some("InvalidApiKeyException"));
+        assert_eq!(job.client_host, "203.0.113.5");
+        assert_eq!(job.traces.len(), 1);
+        assert_eq!(job.traces[0].step_id, "ingress_guards");
+        assert_eq!(job.traces[0].activity_name, "ApiKeyAuthMiddleware");
+        assert_eq!(engine.list_execution_states("shop", 100).unwrap().len(), 1);
+
+        // Each refusal is a job of its own.
+        let again = ask("");
+        assert_ne!(again.headers.get("X-Job-ID"), Some(&job_id));
+        assert_eq!(engine.list_execution_states("shop", 100).unwrap().len(), 2);
     }
 
     #[test]

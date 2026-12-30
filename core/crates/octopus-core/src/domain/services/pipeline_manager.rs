@@ -381,6 +381,11 @@ impl PipelineManager {
         *self.options.write().unwrap() = opts;
     }
 
+    /// The store the jobs are kept in now.
+    pub fn state_store(&self) -> Arc<dyn IStateStore> {
+        self.state_store.read().unwrap().clone()
+    }
+
     pub fn set_state_store(&self, store: Arc<dyn IStateStore>) {
         let keeps_waits = store.waits().is_some();
         *self.state_store.write().unwrap() = store;

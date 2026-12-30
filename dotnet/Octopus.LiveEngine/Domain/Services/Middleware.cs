@@ -1610,8 +1610,12 @@ public class MiddlewarePipeline
             if (!canContinue)
             {
                 var body = context.Items.TryGetValue(Octopus.LiveEngine.Core.CoreMiddleware.RefusalBodyKey, out var b) ? b as string ?? "" : "";
+                // The refusal's own job (D48), so the audit records its ID.
+                var refusal = new ExecutionState();
+                if (context.Response.Headers.TryGetValue("X-Job-ID", out var jobId) && !string.IsNullOrEmpty(jobId))
+                    refusal.JobId = jobId.ToString();
                 await ProcessPostAsync(context, body, context.Response.StatusCode, started.Elapsed.TotalMilliseconds,
-                    new ExecutionState(), i);
+                    refusal, i);
                 return false;
             }
         }

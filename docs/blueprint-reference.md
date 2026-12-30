@@ -1224,8 +1224,14 @@ one blueprint covers that path whichever blueprint declares the route; use
 - An exact repeat (same name, settings, paths and `auth`) runs once.
 - On a refusal, the middlewares listed before the one that refused still run
   their after-response part, so an audit listed first records the `401`.
-- Only the Python SDK records a refusal as a job (`job-mw-...`); on the other
-  SDKs a refused request leaves no job.
+- A refused request is a job of its own (D48): `job-mw-...`, `FAILED` at
+  the step `ingress_guards`, with the guard's error and code, the path, the
+  method and the client. It's listed with the workflow's jobs (the workflow
+  whose route the path is), the answer carries its ID in `X-Job-ID`, and an
+  audit listed first records it as `job_id`. Each refusal is a new job; it
+  never takes the client's job ID. Python's own engine always did this. The
+  core (so Rust, .NET and Python on the core) and Go do from their D48
+  releases; before, a refused request left no job there. Java doesn't yet.
 
 Up to core 0.17.0 (so Rust 10, .NET 11's routes and Python 14 on the core)
 and Go v1.11, the core and Go kept only the first declaration of a name,
