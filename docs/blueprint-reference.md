@@ -241,7 +241,7 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). A field the model can't be built without (a constructor parameter without a default, a `required` member) is required as in pydantic, on .NET from its release after 12.0.0, so a body or an answer without it is `missing`; before, it was read as its default. The steps get the checked model, with its defaults and without the fields it doesn't declare (Python's `model_dump()`; .NET from its release after 12.0.0, before which they got the body as sent), and the API docs list the `422` and the model's rules. Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust, .NET, Go and Java from their D45 releases. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
@@ -1679,7 +1679,9 @@ job or a report that runs on its own).
 From `octopus-core` 0.13.0 Python refuses it (decision D40): with the
 core's store open, `sqlite3.connect` on that file, by any name, raises
 `octopus_core.JobStoreInUse` instead of opening it. .NET can't check: don't
-open the store with `Microsoft.Data.Sqlite` in the engine's process.
+open the store with `Microsoft.Data.Sqlite` in the engine's process. Read the
+jobs through `engine.StateStore` (`GetStateAsync`, `ListStatesAsync`), which
+asks the core, or from another process.
 
 From `octopus-core` 0.14.0 the store is let go of when the host is done with
 it (decision D41): Python's app shutdown and `engine.close()`, or

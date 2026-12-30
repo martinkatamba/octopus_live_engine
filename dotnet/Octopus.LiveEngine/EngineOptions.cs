@@ -82,7 +82,9 @@ public sealed class EngineOptions
     /// <c>persistence:</c> (the tutorial's D17), as Python's <c>sqlite_path=</c>. Null: the
     /// blueprints decide. Don't open this file in the app's process (with
     /// <c>Microsoft.Data.Sqlite</c>, say): two SQLite libraries in one process don't see
-    /// each other's locks, which can corrupt it (D18). Read it from another process.
+    /// each other's locks, which can corrupt it (D18). Read the jobs through
+    /// <see cref="OctopusLiveEngine.StateStore"/> (<c>GetStateAsync</c>,
+    /// <c>ListStatesAsync</c>), which asks the core, or open the file from another process.
     /// </summary>
     public string? StorePath { get; set; }
 

@@ -3288,6 +3288,22 @@ through the Python SDK.
       4. Maven (Java 11.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.12.0 origin/main && git push origin go/v1.12.0`.
+- [x] The .NET tutorial's second list (its `OPEN_DOTNET_ISSUES.md` on
+      `OctopusLiveWire` 12.0.0, 2026-12-30): the models. They ship in the
+      next .NET major, each with a test in `ModelChecksTests`.
+      - [x] D21: mounting the routes throws for a route's model
+        System.Text.Json can't build (`CheckRouteModelsCanBeRead`), and the
+        check catches every exception, so such a model never fails an
+        answer after the steps have run.
+      - [x] D22: the steps get the checked `input_model`, written with the
+        app's JSON options (Python's `model_dump()`).
+      - [x] D24: a field the model can't be built without (a constructor
+        parameter without a default, a `required` member, `[JsonRequired]`)
+        is `missing` when a body or an answer leaves it out.
+      - [x] D23: the docs list the `422` (`HTTPValidationError`) and the
+        models' `required` fields and DataAnnotations as JSON Schema.
+      - [x] D18: the reference, the README and `StorePath` say to read the
+        jobs through `engine.StateStore`.
 - [ ] Java takes a body that isn't JSON as no fields unless it starts with
       `{` or `[` (`readJsonBody`); the other SDKs answer `400
       MalformedJsonException` for any body that isn't a JSON object.
