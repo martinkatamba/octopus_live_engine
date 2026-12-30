@@ -3307,6 +3307,16 @@ through the Python SDK.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.
+- [x] A refusal is a job (D48, proposed 2026-12-30, from the .NET tutorial's
+      D12 on `OctopusLiveWire` 12.0.0): the core (so Rust, .NET and Python
+      on the core) and Go record a request a blueprint's middleware refuses
+      as a failed job `job-mw-...`, answer with its `X-Job-ID` and give it
+      to the audit; Python's own engine files it under the route's
+      workflow. It ships in a core minor, Python, Rust and .NET majors and a
+      Go minor.
+- [ ] Java records a refusal as a job (D48): `job-mw-...`, `FAILED` at
+      `ingress_guards`, listed with the route's workflow, with `X-Job-ID`
+      on the answer and the job ID in the audit.
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.

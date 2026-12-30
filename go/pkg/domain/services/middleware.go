@@ -385,6 +385,8 @@ func RespondMiddlewareError(
 	for k, v := range headers {
 		c.Header(k, v)
 	}
+	// The refusal is a job of its own (D48).
+	recordRefusal(c, err.Name, statusCode, message)
 
 	c.JSON(statusCode, gin.H{
 		"error":       err.Name,
