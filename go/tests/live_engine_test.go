@@ -360,6 +360,15 @@ func TestGoTemporalAsyncActivityDispatcher(t *testing.T) {
 	engine.RegisterActivity("AsyncAuditLog", func(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
 		return map[string]interface{}{"logged": true}, nil
 	})
+	// With no Temporal server the step runs in-process; hold it until the
+	// checks below are done, or it can finish first and the trace reads
+	// ASYNC_COMPLETED.
+	release := make(chan struct{})
+	defer close(release)
+	engine.RegisterActivity("HeldAuditLog", func(ctx context.Context, input map[string]interface{}) (map[string]interface{}, error) {
+		<-release
+		return map[string]interface{}{"logged": true}, nil
+	})
 
 	bp := &models.WorkflowBlueprint{
 		WorkflowName: "go_durable_async_wf",
@@ -374,7 +383,7 @@ func TestGoTemporalAsyncActivityDispatcher(t *testing.T) {
 		},
 		Steps: []models.WorkflowStep{
 			{ID: "step_sync", Activity: "AsyncAuditLog", Async: false},
-			{ID: "step_async", Activity: "AsyncAuditLog", Async: true},
+			{ID: "step_async", Activity: "HeldAuditLog", Async: true},
 		},
 	}
 	_ = engine.RegisterBlueprint(bp)
