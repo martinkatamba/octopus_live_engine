@@ -629,7 +629,7 @@ engine:
 | Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. |
+| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. Whatever the activity throws once its token has fired (`TaskCanceledException`, say), the attempt fails as `ActivityTimeout`, from its release after 12.0.0; in 12.0.0 an activity that stopped before the core did failed with its own exception, which no entry mapped (a 500 instead of the 504). |
 | Rust (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
@@ -1131,6 +1131,13 @@ entry's `headers` (or the global handler's) next to `X-Job-ID`. Up to the
 release before D33, Python answered a failed job with `{"detail": ...}`
 alone, and only .NET sent the entry's `headers` (a step's or a
 middleware's, not the global handler's).
+
+The headers are kept with the job in every store, so a job answered from the
+store, or a repeated job ID replayed from it (D32), sends them too. Up to
+core 0.18.0, `go/v1.12.0` and Python 15.0.0 the SQL and DuckDB stores
+dropped them (Python's own Redis store too), so with the jobs in SQLite, a
+file or `:memory:`, .NET's answers came without them; Java's SQL store still
+does.
 
 `error` is the entry's `exception`, except for a catch-all and the global
 handler, where it's the error's own type (a `ZeroDivisionError`, say), as

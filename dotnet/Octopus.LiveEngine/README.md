@@ -155,8 +155,11 @@ The `output_model` checks the answer. One that doesn't fit fails the job (`FAILE
 `OutputModelError`), and the client gets a plain `500` with the job's `X-Job-ID`, never
 the data. A step with `timeout_seconds` gives its activity a `CancellationToken` that is
 cancelled when the time is up, so pass it on (`HttpClient`, `Task.Delay`, your database
-calls) and an abandoned attempt stops. Up to 11.0.0 the models only described the routes,
-and every activity got `CancellationToken.None`.
+calls) and an abandoned attempt stops. Whatever it throws once the token has fired, the
+attempt fails as `ActivityTimeout`, so the step's mapping (504, say) answers it. Up to 11.0.0
+the models only described the routes, and every activity got `CancellationToken.None`; in
+12.0.0 an activity that stopped on its token before the core did failed with its own
+`TaskCanceledException`, which answered 500.
 
 ### Secrets and the job store
 
