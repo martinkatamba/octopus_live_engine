@@ -2,7 +2,8 @@
 //! writes, so either engine reads the other's file.
 //!
 //! Python's `execution_states` has no column for `client_host`,
-//! `duration_ms`, `error_code`, `error_type` or `status_code`, and Python
+//! `duration_ms`, `error_code`, `error_type`, `status_code` or
+//! `error_headers`, and Python
 //! inserts its rows positionally, so those go in a table of their own,
 //! `execution_state_details`, which Python leaves alone. Live events stay in
 //! this process, as with Python's store.
@@ -51,7 +52,8 @@ CREATE TABLE IF NOT EXISTS execution_state_details (
     duration_ms DOUBLE,
     error_code INTEGER,
     error_type VARCHAR,
-    status_code INTEGER
+    status_code INTEGER,
+    error_headers VARCHAR
 );
 CREATE TABLE IF NOT EXISTS octopus_waits (
     job_id VARCHAR PRIMARY KEY,
@@ -62,13 +64,15 @@ CREATE TABLE IF NOT EXISTS octopus_waits (
 /// Columns added to `execution_state_details` after its first schema; a
 /// file written before them gets them when a store opens it.
 const ADDED_COLUMNS: &str = "
-ALTER TABLE execution_state_details ADD COLUMN IF NOT EXISTS status_code INTEGER;";
+ALTER TABLE execution_state_details ADD COLUMN IF NOT EXISTS status_code INTEGER;
+ALTER TABLE execution_state_details ADD COLUMN IF NOT EXISTS error_headers VARCHAR;";
 
 const SELECT_STATE: &str = "
 SELECT s.job_id, s.workflow_name, s.status, s.route, s.method, s.current_step_id,
        s.current_index, s.total_steps, s.data, s.output_data, s.error,
        s.started_at, s.finished_at,
-       d.client_host, d.duration_ms, d.error_code, d.error_type, d.status_code
+       d.client_host, d.duration_ms, d.error_code, d.error_type, d.status_code,
+       d.error_headers
 FROM execution_states s LEFT JOIN execution_state_details d ON d.job_id = s.job_id";
 
 const SELECT_TRACES: &str = "
@@ -137,8 +141,8 @@ impl DuckDbStateStore {
         )?;
         tx.execute(
             "INSERT INTO execution_state_details \
-             (job_id, client_host, duration_ms, error_code, error_type, status_code) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+             (job_id, client_host, duration_ms, error_code, error_type, status_code, error_headers) \
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
             params![
                 state.job_id,
                 state.client_host,
@@ -146,6 +150,7 @@ impl DuckDbStateStore {
                 state.error_code,
                 state.error_type,
                 state.status_code,
+                headers_json(state),
             ],
         )?;
         tx.execute(
@@ -290,9 +295,30 @@ fn state_from_row(r: &[DbValue]) -> ExecutionState {
         error_type: opt_text(r, 16),
         status_code: int(r, 17).map(|c| c as i32),
         route_status_code: None,
-        error_headers: Default::default(),
+        error_headers: opt_text(r, 18)
+            .map(|s| {
+                parse_map(&s)
+                    .into_iter()
+                    .filter_map(|(k, v)| v.as_str().map(|v| (k, v.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default(),
         route_output: None,
     }
+}
+
+/// An `exceptions` entry's `headers` (the tutorial's D26), as a JSON object;
+/// null when there are none.
+fn headers_json(state: &ExecutionState) -> Option<String> {
+    if state.error_headers.is_empty() {
+        return None;
+    }
+    let obj: ValueMap = state
+        .error_headers
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    Some(json::map_to_json(&obj))
 }
 
 fn opt_text(r: &[DbValue], i: usize) -> Option<String> {
@@ -492,7 +518,7 @@ mod tests {
             error_type: Some("CardDeclined".to_string()),
             status_code: Some(402),
             route_status_code: None,
-            error_headers: Default::default(),
+            error_headers: [("Retry-After".to_string(), "30".to_string())].into(),
             route_output: None,
         }
     }

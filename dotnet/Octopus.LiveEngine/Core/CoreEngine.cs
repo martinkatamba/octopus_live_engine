@@ -834,17 +834,25 @@ internal sealed unsafe class CoreEngine : IDisposable
         private (int, string) Run(string name, string inputJson)
         {
             var input = CoreJson.ParseObject(inputJson);
+            // A step with timeout_seconds: the token is cancelled when its time is up, as
+            // the core stops waiting for the call (the tutorial's D10). Up to 11.0.0 every
+            // activity got CancellationToken.None, so an abandoned attempt ran on (a 504
+            // order whose card was charged anyway).
+            var left = NativeMethods.octopus_activity_time_left();
+            using var timeout = left >= 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(left)) : null;
             try
             {
-                // A step with timeout_seconds: the token is cancelled when its time is up,
-                // as the core stops waiting for the call (the tutorial's D10). Up to
-                // 11.0.0 every activity got CancellationToken.None, so an abandoned
-                // attempt ran on (a 504 order whose card was charged anyway).
-                var left = NativeMethods.octopus_activity_time_left();
-                using var timeout = left >= 0 ? new CancellationTokenSource(TimeSpan.FromSeconds(left)) : null;
                 // The core's threads have no synchronization context, so blocking is safe here.
                 var result = _executor.ExecuteActivityAsync(name, input, timeout?.Token ?? CancellationToken.None).GetAwaiter().GetResult();
                 return (NativeMethods.OK, CoreJson.Write(result ?? new Dictionary<string, object>(), ValueOptions?.Invoke()));
+            }
+            catch (Exception) when (timeout?.IsCancellationRequested == true)
+            {
+                // The attempt's own time ran out: whatever the activity threw on seeing its
+                // token (TaskCanceledException, say), it's the core's ActivityTimeout, 504,
+                // as when the core stops waiting first (the tutorial's D25). Which of the
+                // two came first was a race, and the activity's side answered 500.
+                return (1, TimedOut(name, left));
             }
             catch (Exception ex)
             {
@@ -855,6 +863,10 @@ internal sealed unsafe class CoreEngine : IDisposable
                 return (1, ErrorText(ex));
             }
         }
+
+        /// <summary>The core's own error for an attempt past its <c>timeout_seconds</c>.</summary>
+        internal static string TimedOut(string activity, double secondsGiven) =>
+            $"[ActivityTimeout:504] Activity '{activity}' did not finish within {Math.Max(1, Math.Round(secondsGiven))}s.";
 
         /// <summary>
         /// The core's error form, <c>[Type,Base,...:code] message</c>: it then records

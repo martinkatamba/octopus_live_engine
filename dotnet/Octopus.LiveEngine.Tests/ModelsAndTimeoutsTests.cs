@@ -69,6 +69,14 @@ public class ModelsAndTimeoutsTests
               - id: step_charge
                 activity: Charge
                 timeout_seconds: 1
+          - route: /api/gateway
+            method: POST
+            steps:
+              - id: step_gateway
+                activity: SlowGateway
+                timeout_seconds: 1
+                exceptions:
+                  - {exception: ActivityTimeout, code: 504, message: "The gateway is slow."}
           - route: /api/untimed
             method: POST
             steps:
@@ -120,6 +128,13 @@ public class ModelsAndTimeoutsTests
                 throw;
             }
             return new Dictionary<string, object> { ["charged"] = true };
+        });
+        // Throws as soon as its token fires, as HttpClient does: the race the core's own
+        // timeout used to lose (the tutorial's D25).
+        engine.RegisterActivity("SlowGateway", async (input, token) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), token);
+            return new Dictionary<string, object>();
         });
         engine.RegisterActivity("Untimed", (input, token) =>
         {
@@ -198,6 +213,21 @@ public class ModelsAndTimeoutsTests
         Assert.True((int)answer.StatusCode >= 500, $"got {(int)answer.StatusCode}");
         // The token fires when the step's time is up, so the abandoned call stops.
         Assert.True(await api.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task An_activity_that_stops_on_its_token_still_times_out_as_a_504()
+    {
+        await using var api = await Start();
+
+        // The activity's TaskCanceledException and the core's own timeout come at the same
+        // moment; whichever is first, the attempt is the core's ActivityTimeout.
+        for (var i = 0; i < 5; i++)
+        {
+            var answer = await api.Post("/api/gateway", "{}");
+            Assert.Equal(HttpStatusCode.GatewayTimeout, answer.StatusCode);
+            Assert.Contains("The gateway is slow.", await answer.Content.ReadAsStringAsync());
+        }
     }
 
     [Fact]

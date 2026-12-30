@@ -3316,6 +3316,19 @@ through the Python SDK.
 - [ ] Python's `load_blueprints_from_directory` prints a file it can't read
       and goes on, and returns quietly for a folder that isn't there, as .NET
       did before its D8 fix.
+- [x] The .NET tutorial's second list (`OctopusLiveWire` 12.0.0,
+      2026-12-30): stored jobs and timeouts. They ship in the next core
+      minor, .NET and Python majors and Go minor.
+      - [x] D26: an `exceptions` entry's `headers` are kept with the job
+        (`error_headers`, a JSON object) in the core's SQL stores (all four
+        dialects) and DuckDB, Go's SQL stores and Python's own SQL,
+        SQLite, DuckDB and Redis stores. A database from before the column
+        gets it when a store opens it.
+      - [x] D25: on .NET, an attempt whose token has fired fails as the
+        core's `ActivityTimeout` (504), whatever the activity threw.
+- [ ] Java's SQL store keeps an `exceptions` entry's `headers` with the job
+      (D26): `RelationalSqlStateStore` has no column for them, so a repeated
+      job ID replayed from the store answers without them.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
