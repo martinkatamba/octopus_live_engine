@@ -113,6 +113,24 @@ func RegisterLiveRoutesWithConfig(
 		c.Next()
 	}
 
+	// letsInTooling is whether the tooling routes would let the request in,
+	// without answering it: a declared route answers ?raw=1 only then (D47).
+	letsInTooling := func(c *gin.Context) bool {
+		switch {
+		case opts.Tooling == models.ToolingDisabled:
+			return false
+		case cfg.ToolingAuthorizer != nil:
+			return cfg.ToolingAuthorizer(c)
+		case opts.Tooling == models.ToolingOpen:
+			return true
+		case opts.Tooling == models.ToolingAPIKey || apiKey != "":
+			return apiKey != "" && keyMatches(c)
+		default: // local only
+			ip := net.ParseIP(c.ClientIP())
+			return ip != nil && ip.IsLoopback()
+		}
+	}
+
 	// callerOf is who calls a lookup or signal route (D24). The engine API
 	// key counts when the engine has one; without one, the request counts as
 	// the tooling routes would let it in (from this machine, or the
@@ -1249,7 +1267,9 @@ func RegisterLiveRoutesWithConfig(
 						return
 					}
 
-					if c.Query("raw") == "true" || c.Query("raw") == "1" {
+					// ?raw=1 only for a caller the tooling rule lets in (D47);
+					// anyone else gets the normal answer.
+					if (c.Query("raw") == "true" || c.Query("raw") == "1") && letsInTooling(c) {
 						c.JSON(code, gin.H{
 							"job_id":        state.JobID,
 							"workflow_name": state.WorkflowName,

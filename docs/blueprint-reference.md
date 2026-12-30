@@ -248,6 +248,16 @@ api:
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
 
+**`?raw=1`** (or `?raw=true`) answers with the job instead: its `data` and
+each step's trace, masked as a stored job is, without the `output_model`
+check. It's for debugging, so only a caller the tooling rule lets in gets it
+(D47): the rule that guards the visualizer and job history, so by default a
+caller on the engine's machine, or one with the engine API key when there
+is one. Anyone else gets the route's normal answer, as if they hadn't asked.
+Up to Python 15.0.0, Rust 11.0.0, .NET 12.0.0, Java 11.0.0 and `go/v1.12.0`
+any caller got the raw answer, so the job's internals (stock, reservations,
+ids) reached anyone who added `?raw=1`.
+
 **The body** of a `POST`, `PUT` or `PATCH` route is a JSON object; its fields
 join the job's data, under the query's and the path's values. An empty body
 or `null` is no fields. A body that isn't a JSON object answers `400`
