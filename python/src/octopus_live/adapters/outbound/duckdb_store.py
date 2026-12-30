@@ -4,6 +4,7 @@ import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 from ...domain.models.models import ExecutionState, ExecutionStatus, StepExecutionTrace
 from ...domain.ports.outbound import IStateStore
+from .relational_store import headers_from_json, headers_to_json
 
 logger = logging.getLogger("OctopusLive.DuckDbStore")
 
@@ -51,11 +52,14 @@ class DuckDbStateStore(IStateStore):
                 error VARCHAR,
                 started_at VARCHAR,
                 finished_at VARCHAR,
-                status_code INTEGER
+                status_code INTEGER,
+                error_headers VARCHAR
             )
         """)
-        # A file from before status_code (decision D29) gets the column.
+        # A file from before status_code (decision D29) or error_headers (the
+        # .NET tutorial's D26) gets the column.
         self._conn.execute("ALTER TABLE execution_states ADD COLUMN IF NOT EXISTS status_code INTEGER")
+        self._conn.execute("ALTER TABLE execution_states ADD COLUMN IF NOT EXISTS error_headers VARCHAR")
         self._conn.execute("""
             CREATE TABLE IF NOT EXISTS step_traces (
                 job_id VARCHAR,
@@ -87,13 +91,13 @@ class DuckDbStateStore(IStateStore):
                 INSERT INTO execution_states (
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
-                    data, output_data, error, started_at, finished_at, status_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    data, output_data, error, started_at, finished_at, status_code, error_headers
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, [
                 state.job_id, state.workflow_name, status_str, state.route, state.method,
                 state.current_step_id, state.current_index, state.total_steps,
                 data_json, output_json, state.error, state.started_at, state.finished_at,
-                state.status_code
+                state.status_code, headers_to_json(state.error_headers)
             ])
 
             self._conn.execute("DELETE FROM step_traces WHERE job_id = ?", [state.job_id])
@@ -115,7 +119,7 @@ class DuckDbStateStore(IStateStore):
             res = self._conn.execute("""
                 SELECT job_id, workflow_name, status, route, method,
                        current_step_id, current_index, total_steps,
-                       data, output_data, error, started_at, finished_at, status_code
+                       data, output_data, error, started_at, finished_at, status_code, error_headers
                 FROM execution_states WHERE job_id = ?
             """, [job_id]).fetchone()
 
@@ -163,6 +167,7 @@ class DuckDbStateStore(IStateStore):
                 started_at=res[11],
                 finished_at=res[12],
                 status_code=int(res[13]) if res[13] is not None else None,
+                error_headers=headers_from_json(res[14]),
                 traces=traces
             )
 

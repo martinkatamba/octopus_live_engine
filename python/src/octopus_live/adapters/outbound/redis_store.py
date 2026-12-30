@@ -4,6 +4,7 @@ import logging
 from typing import Any, AsyncIterator, Dict, List, Optional
 from ...domain.models.models import ExecutionState, ExecutionStatus, StepExecutionTrace
 from ...domain.ports.outbound import IStateStore
+from .relational_store import headers_from_json, headers_to_json
 
 logger = logging.getLogger("OctopusLive.RedisStore")
 
@@ -80,6 +81,8 @@ class RedisStateStore(IStateStore):
                 "started_at": state.started_at,
                 "finished_at": state.finished_at or "",
                 "status_code": state.status_code if state.status_code is not None else "",
+                # An exceptions entry's headers (the .NET tutorial's D26).
+                "error_headers": json.dumps(state.error_headers) if state.error_headers else "",
             }
             await self._client.hset(self._state_key(state.job_id), mapping=state_dict)
             await self._client.expire(self._state_key(state.job_id), effective_ttl)
@@ -152,6 +155,7 @@ class RedisStateStore(IStateStore):
                 started_at=raw.get("started_at", ""),
                 finished_at=raw.get("finished_at") or None,
                 status_code=int(raw["status_code"]) if raw.get("status_code") else None,
+                error_headers=headers_from_json(raw.get("error_headers")),
                 traces=traces
             )
         except Exception as ex:

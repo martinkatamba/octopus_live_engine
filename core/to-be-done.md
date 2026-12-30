@@ -3253,7 +3253,7 @@ through the Python SDK.
       workflow's route; two set up differently are two middlewares; an
       exact repeat runs once; a post-request entry keeps to its `includes`.
       In the core, Go and Python's own engine; it ships in the D46 release.
-- [ ] Publish the D46 release (prepared 2026-12-29). Majors for Python,
+- [x] Publish the D46 release (prepared and published 2026-12-29). Majors for Python,
       Rust and .NET, a minor for the core and Go: a request can be refused
       or recorded by a middleware another blueprint declared, or by a
       second declaration that was dropped (D46), and .NET fixes the
@@ -3273,12 +3273,11 @@ through the Python SDK.
         it carries 14.1.0, which didn't reach PyPI.
       - .NET `OctopusLiveWire` 12.0.0, carrying core 0.18.0's library.
       - Go `go/v1.12.0`, carrying `go/v1.11.0` (D45), which wasn't tagged.
-      - Java: nothing new; 11.0.0 (D36, D45) is still to publish.
+      - Java: nothing new; 11.0.0 (D36, D45) was published with it.
       Each README's "Upgrading to" section says what can break and what's
       new; the reference's "from its release after 11.0.0" now says
       12.0.0. Lockfiles change only in their version lines;
-      `python/uv.lock` is relocked on `octopus-core` 0.18.0 once it's on
-      PyPI.
+      `python/uv.lock` was relocked on 0.18.0 after the publish.
 
       By hand, on `main` after the merge:
       1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
@@ -3289,6 +3288,22 @@ through the Python SDK.
       4. Maven (Java 11.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.12.0 origin/main && git push origin go/v1.12.0`.
+- [x] The .NET tutorial's second list (its `OPEN_DOTNET_ISSUES.md` on
+      `OctopusLiveWire` 12.0.0, 2026-12-30): the models. They ship in the
+      next .NET major, each with a test in `ModelChecksTests`.
+      - [x] D21: mounting the routes throws for a route's model
+        System.Text.Json can't build (`CheckRouteModelsCanBeRead`), and the
+        check catches every exception, so such a model never fails an
+        answer after the steps have run.
+      - [x] D22: the steps get the checked `input_model`, written with the
+        app's JSON options (Python's `model_dump()`).
+      - [x] D24: a field the model can't be built without (a constructor
+        parameter without a default, a `required` member, `[JsonRequired]`)
+        is `missing` when a body or an answer leaves it out.
+      - [x] D23: the docs list the `422` (`HTTPValidationError`) and the
+        models' `required` fields and DataAnnotations as JSON Schema.
+      - [x] D18: the reference, the README and `StorePath` say to read the
+        jobs through `engine.StateStore`.
 - [ ] Java takes a body that isn't JSON as no fields unless it starts with
       `{` or `[` (`readJsonBody`); the other SDKs answer `400
       MalformedJsonException` for any body that isn't a JSON object.
@@ -3301,9 +3316,28 @@ through the Python SDK.
 - [ ] Python's `load_blueprints_from_directory` prints a file it can't read
       and goes on, and returns quietly for a folder that isn't there, as .NET
       did before its D8 fix.
+- [x] The .NET tutorial's second list (`OctopusLiveWire` 12.0.0,
+      2026-12-30): stored jobs and timeouts. They ship in the next core
+      minor, .NET and Python majors and Go minor.
+      - [x] D26: an `exceptions` entry's `headers` are kept with the job
+        (`error_headers`, a JSON object) in the core's SQL stores (all four
+        dialects) and DuckDB, Go's SQL stores and Python's own SQL,
+        SQLite, DuckDB and Redis stores. A database from before the column
+        gets it when a store opens it.
+      - [x] D25: on .NET, an attempt whose token has fired fails as the
+        core's `ActivityTimeout` (504), whatever the activity threw.
+- [ ] Java's SQL store keeps an `exceptions` entry's `headers` with the job
+      (D26): `RelationalSqlStateStore` has no column for them, so a repeated
+      job ID replayed from the store answers without them.
 - [ ] Close the core's other stores' files too (D41): DuckDB keeps its
       file open until the engine is dropped. Its connection would need to
       reopen on use, as SQLite's does.
+- [x] A raw answer needs the tooling rule (D47, proposed 2026-12-30, from
+      the .NET tutorial's D27 on `OctopusLiveWire` 12.0.0): a declared
+      route answers `?raw=1` only for a caller the tooling rule lets in, in
+      Rust, .NET, Python's two engines, Go and Java; anyone else gets the
+      normal answer. It ships in Python, Rust, .NET and Java majors and a Go
+      minor.
 - [ ] .NET's own SQLite next to the core's (D40): `Microsoft.Data.Sqlite`
       on the job store in the engine's process has the hazard Python's
       `sqlite3` had, with no hook to refuse it. The reference warns.

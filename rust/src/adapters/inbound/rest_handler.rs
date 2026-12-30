@@ -112,6 +112,32 @@ fn has_api_key(c: &HttpContext, api_key: &str, opts: &EngineOptions) -> bool {
     constant_time_eq(req_key.as_bytes(), api_key.as_bytes())
 }
 
+/// Whether the tooling routes would let the request in, without answering
+/// it: a declared route answers `?raw=1` only then (D47).
+fn lets_in_tooling(
+    c: &mut HttpContext,
+    api_key: &str,
+    opts: &EngineOptions,
+    authorizer: &Option<ToolingAuthorizer>,
+) -> bool {
+    let is_loopback = c
+        .client_ip()
+        .parse::<IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false);
+    match decide_tooling_access(
+        &opts.tooling,
+        authorizer.is_some(),
+        !api_key.is_empty(),
+        is_loopback,
+    ) {
+        ToolingDecision::Allow => true,
+        ToolingDecision::AskAuthorizer => authorizer.as_ref().is_some_and(|f| f(c)),
+        ToolingDecision::RequireApiKey => has_api_key(c, api_key, opts),
+        ToolingDecision::NotFound | ToolingDecision::Deny(_) => false,
+    }
+}
+
 /// Who calls a lookup or signal route (D24). The engine API key counts
 /// when the engine has one; without one, the request counts as the tooling
 /// routes would let it in (from this machine, or the tooling authorizer),
@@ -1046,6 +1072,7 @@ pub fn register_live_routes_with_config(
             let bp_obj = blueprint_obj.clone();
             let api_key = api_key.clone();
             let opts = opts.clone();
+            let authorizer = authorizer.clone();
 
             if !declared.endpoint.files.is_empty() {
                 // D45: the route takes multipart/form-data. The server reads
@@ -1075,12 +1102,15 @@ pub fn register_live_routes_with_config(
                         let candidates = vec![c.get_header("X-Job-ID")];
                         let content_type = c.content_type();
                         let body = std::mem::take(&mut c.body);
+                        // `?raw=1` only for a caller the tooling rule lets in (D47).
+                        let mut req = route_request(c, payload, candidates);
+                        req.raw = req.raw && lets_in_tooling(c, &api_key, &opts, &authorizer);
                         let answer = run_upload_route(
                             wf_uc.as_ref(),
                             &bp_obj,
                             &declared,
                             &opts,
-                            route_request(c, payload, candidates),
+                            req,
                             &owner,
                             &content_type,
                             &body,
@@ -1120,13 +1150,10 @@ pub fn register_live_routes_with_config(
                         payload.insert(k.clone(), Value::String(v.clone()));
                     }
 
-                    let answer = run_declared_route(
-                        wf_uc.as_ref(),
-                        &bp_obj,
-                        &declared,
-                        &opts,
-                        route_request(c, payload, candidates),
-                    );
+                    // `?raw=1` only for a caller the tooling rule lets in (D47).
+                    let mut req = route_request(c, payload, candidates);
+                    req.raw = req.raw && lets_in_tooling(c, &api_key, &opts, &authorizer);
+                    let answer = run_declared_route(wf_uc.as_ref(), &bp_obj, &declared, &opts, req);
                     write_answer(c, answer);
                 }),
             );

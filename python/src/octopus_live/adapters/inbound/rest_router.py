@@ -730,7 +730,9 @@ def create_live_router(
                         # No body, raw or not.
                         return Response(status_code=204, headers=dict(response.headers))
 
-                    if request.query_params.get("raw") in ("true", "1"):
+                    # `?raw=1` only for a caller the tooling rule lets in
+                    # (D47); anyone else gets the normal answer.
+                    if request.query_params.get("raw") in ("true", "1") and await guard.lets_in(request):
                         return {
                             "job_id": state.job_id,
                             "workflow_name": state.workflow_name,

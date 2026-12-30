@@ -305,6 +305,31 @@ public class OctopusLiveEngine : IAsyncDisposable, IDisposable
         }
     }
 
+    /// <summary>
+    /// Throws when a declared route's <c>input_model</c> or <c>output_model</c> is a type
+    /// System.Text.Json can't read with the engine's JSON options (a constructor parameter
+    /// no property matches, say), naming the blueprint, the route, the model and why. The
+    /// routes check a body and an answer by reading them as the model, so no answer could
+    /// fit; mounting the routes checks it (the tutorial's D21).
+    /// </summary>
+    public void CheckRouteModelsCanBeRead()
+    {
+        foreach (var bp in BlueprintRepo.ListBlueprintsAsync().GetAwaiter().GetResult())
+        {
+            foreach (var ep in bp.Api ?? new List<ApiEndpointConfig>())
+            {
+                foreach (var (key, name) in new[] { ("input_model", ep.InputModel), ("output_model", ep.OutputModel) })
+                {
+                    if (string.IsNullOrWhiteSpace(name) || !_models.TryGetValue(name, out var type)) continue;
+                    if (ModelValidation.CantRead(type, JsonOptions) is not { } why) continue;
+                    throw new InvalidOperationException(
+                        $"blueprint '{bp.WorkflowName}', route {ep.Method?.ToUpperInvariant()} {ep.Route}: {key} '{name}' " +
+                        $"({type.Name}) can't be read with System.Text.Json: {why}");
+                }
+            }
+        }
+    }
+
     public IReadOnlyDictionary<string, Type> GetModelRegistry() => _models;
 
     public void RegisterActivity(string name, ActivityHandlerFunc handler)

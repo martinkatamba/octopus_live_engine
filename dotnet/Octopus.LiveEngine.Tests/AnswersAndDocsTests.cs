@@ -22,6 +22,9 @@ public class AnswersAndDocsTests
 {
     public sealed record Quote(string Sku, int PriceCents);
 
+    /// <summary>The route's answer: the quote, under <c>quote</c>.</summary>
+    public sealed record QuoteAnswer(Quote Quote);
+
     private const string Shop = """
         workflow_name: shop
         error_handling:
@@ -33,7 +36,7 @@ public class AnswersAndDocsTests
         api:
           - route: /api/quote
             method: POST
-            output_model: Quote
+            output_model: QuoteAnswer
             steps:
               - id: step_quote
                 activity: PriceQuote
@@ -86,7 +89,7 @@ public class AnswersAndDocsTests
             throw new OctopusMiddlewareException("InvalidRequest", 400, "The cart is empty.",
                 new Dictionary<string, object> { ["items"] = new List<object> { "At least one item." } })));
         engine.RegisterActivity("ReportIncident", _ => new Dictionary<string, object>());
-        engine.RegisterModel<Quote>("Quote");
+        engine.RegisterModel<QuoteAnswer>("QuoteAnswer");
         var file = Path.Combine(Directory.CreateTempSubdirectory("octopus_docs_").FullName, "shop.yaml");
         File.WriteAllText(file, Shop);
         engine.LoadBlueprintFile(file);

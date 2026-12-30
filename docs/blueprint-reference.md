@@ -241,12 +241,22 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). A field the model can't be built without (a constructor parameter without a default, a `required` member) is required as in pydantic, on .NET from its release after 12.0.0, so a body or an answer without it is `missing`; before, it was read as its default. The steps get the checked model, with its defaults and without the fields it doesn't declare (Python's `model_dump()`; .NET from its release after 12.0.0, before which they got the body as sent), and the API docs list the `422` and the model's rules. Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust, .NET, Go and Java from their D45 releases. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
 The response is the output of the step marked [`is_output`](#activities-and-data).
 Every response carries the job's ID in the `X-Job-ID` header.
+
+**`?raw=1`** (or `?raw=true`) answers with the job instead: its `data` and
+each step's trace, masked as a stored job is, without the `output_model`
+check. It's for debugging, so only a caller the tooling rule lets in gets it
+(D47): the rule that guards the visualizer and job history, so by default a
+caller on the engine's machine, or one with the engine API key when there
+is one. Anyone else gets the route's normal answer, as if they hadn't asked.
+Up to Python 15.0.0, Rust 11.0.0, .NET 12.0.0, Java 11.0.0 and `go/v1.12.0`
+any caller got the raw answer, so the job's internals (stock, reservations,
+ids) reached anyone who added `?raw=1`.
 
 **The body** of a `POST`, `PUT` or `PATCH` route is a JSON object; its fields
 join the job's data, under the query's and the path's values. An empty body
@@ -629,7 +639,7 @@ engine:
 | Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. |
+| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. Whatever the activity throws once its token has fired (`TaskCanceledException`, say), the attempt fails as `ActivityTimeout`, from its release after 12.0.0; in 12.0.0 an activity that stopped before the core did failed with its own exception, which no entry mapped (a 500 instead of the 504). |
 | Rust (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
@@ -1131,6 +1141,13 @@ entry's `headers` (or the global handler's) next to `X-Job-ID`. Up to the
 release before D33, Python answered a failed job with `{"detail": ...}`
 alone, and only .NET sent the entry's `headers` (a step's or a
 middleware's, not the global handler's).
+
+The headers are kept with the job in every store, so a job answered from the
+store, or a repeated job ID replayed from it (D32), sends them too. Up to
+core 0.18.0, `go/v1.12.0` and Python 15.0.0 the SQL and DuckDB stores
+dropped them (Python's own Redis store too), so with the jobs in SQLite, a
+file or `:memory:`, .NET's answers came without them; Java's SQL store still
+does.
 
 `error` is the entry's `exception`, except for a catch-all and the global
 handler, where it's the error's own type (a `ZeroDivisionError`, say), as
@@ -1685,7 +1702,9 @@ job or a report that runs on its own).
 From `octopus-core` 0.13.0 Python refuses it (decision D40): with the
 core's store open, `sqlite3.connect` on that file, by any name, raises
 `octopus_core.JobStoreInUse` instead of opening it. .NET can't check: don't
-open the store with `Microsoft.Data.Sqlite` in the engine's process.
+open the store with `Microsoft.Data.Sqlite` in the engine's process. Read the
+jobs through `engine.StateStore` (`GetStateAsync`, `ListStatesAsync`), which
+asks the core, or from another process.
 
 From `octopus-core` 0.14.0 the store is let go of when the host is done with
 it (decision D41): Python's app shutdown and `engine.close()`, or

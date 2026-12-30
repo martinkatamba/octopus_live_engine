@@ -396,6 +396,7 @@ pub struct RouteRequest {
     pub user_id: Option<Value>,
     pub roles: Option<Value>,
     /// `?raw=true`: answer with the job's traces instead of its output.
+    /// The host sets it only for a caller its tooling rule lets in (D47).
     pub raw: bool,
     /// The descriptors of the files the request uploaded (D43, D45), each
     /// already in `payload` under its name. The job's data lists their ids

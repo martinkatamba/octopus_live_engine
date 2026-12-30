@@ -57,7 +57,8 @@ func (d *PostgresDialect) DDLExecutionStates() string {
 			duration_ms DOUBLE PRECISION,
 			error_code INT,
 			error_type VARCHAR(255),
-			status_code INT
+			status_code INT,
+			error_headers TEXT
 		);
 		CREATE INDEX IF NOT EXISTS idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
 	`
@@ -88,8 +89,8 @@ func (d *PostgresDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type, status_code
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			client_host, duration_ms, error_code, error_type, status_code, error_headers
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		ON CONFLICT (job_id) DO UPDATE SET
 			status = EXCLUDED.status,
 			route = EXCLUDED.route,
@@ -105,7 +106,8 @@ func (d *PostgresDialect) UpsertExecutionStateSQL() string {
 			duration_ms = EXCLUDED.duration_ms,
 			error_code = EXCLUDED.error_code,
 			error_type = EXCLUDED.error_type,
-			status_code = EXCLUDED.status_code
+			status_code = EXCLUDED.status_code,
+			error_headers = EXCLUDED.error_headers
 	`
 }
 
@@ -124,7 +126,7 @@ func (d *PostgresDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type, status_code
+		       client_host, duration_ms, error_code, error_type, status_code, error_headers
 		FROM execution_states WHERE job_id = $1
 	`
 }
@@ -178,6 +180,7 @@ func (d *MySqlDialect) DDLExecutionStates() string {
 			error_code INT,
 			error_type VARCHAR(255),
 			status_code INT,
+			error_headers TEXT,
 			INDEX idx_exec_states_wf_started (workflow_name, started_at DESC)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 	`
@@ -209,8 +212,8 @@ func (d *MySqlDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type, status_code
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			client_host, duration_ms, error_code, error_type, status_code, error_headers
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON DUPLICATE KEY UPDATE
 			status = VALUES(status),
 			route = VALUES(route),
@@ -226,7 +229,8 @@ func (d *MySqlDialect) UpsertExecutionStateSQL() string {
 			duration_ms = VALUES(duration_ms),
 			error_code = VALUES(error_code),
 			error_type = VALUES(error_type),
-			status_code = VALUES(status_code)
+			status_code = VALUES(status_code),
+			error_headers = VALUES(error_headers)
 	`
 }
 
@@ -245,7 +249,7 @@ func (d *MySqlDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type, status_code
+		       client_host, duration_ms, error_code, error_type, status_code, error_headers
 		FROM execution_states WHERE job_id = ?
 	`
 }
@@ -300,7 +304,8 @@ func (d *SqlServerDialect) DDLExecutionStates() string {
 				duration_ms FLOAT,
 				error_code INT,
 				error_type NVARCHAR(255),
-				status_code INT
+				status_code INT,
+				error_headers NVARCHAR(MAX)
 			);
 			CREATE INDEX idx_exec_states_wf_started ON execution_states(workflow_name, started_at DESC);
 		END
@@ -336,7 +341,7 @@ func (d *SqlServerDialect) UpsertExecutionStateSQL() string {
 			SELECT @p1 AS job_id, @p2 AS workflow_name, @p3 AS status, @p4 AS route, @p5 AS method,
 			       @p6 AS current_step_id, @p7 AS current_index, @p8 AS total_steps,
 			       @p9 AS data, @p10 AS output_data, @p11 AS error, @p12 AS started_at, @p13 AS finished_at,
-			       @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type, @p18 AS status_code
+			       @p14 AS client_host, @p15 AS duration_ms, @p16 AS error_code, @p17 AS error_type, @p18 AS status_code, @p19 AS error_headers
 		) AS source
 		ON target.job_id = source.job_id
 		WHEN MATCHED THEN
@@ -355,18 +360,19 @@ func (d *SqlServerDialect) UpsertExecutionStateSQL() string {
 				duration_ms = source.duration_ms,
 				error_code = source.error_code,
 				error_type = source.error_type,
-				status_code = source.status_code
+				status_code = source.status_code,
+				error_headers = source.error_headers
 		WHEN NOT MATCHED THEN
 			INSERT (
 				job_id, workflow_name, status, route, method,
 				current_step_id, current_index, total_steps,
 				data, output_data, error, started_at, finished_at,
-				client_host, duration_ms, error_code, error_type, status_code
+				client_host, duration_ms, error_code, error_type, status_code, error_headers
 			) VALUES (
 				source.job_id, source.workflow_name, source.status, source.route, source.method,
 				source.current_step_id, source.current_index, source.total_steps,
 				source.data, source.output_data, source.error, source.started_at, source.finished_at,
-				source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code
+				source.client_host, source.duration_ms, source.error_code, source.error_type, source.status_code, source.error_headers
 			);
 	`
 }
@@ -386,7 +392,7 @@ func (d *SqlServerDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type, status_code
+		       client_host, duration_ms, error_code, error_type, status_code, error_headers
 		FROM execution_states WHERE job_id = @p1
 	`
 }
@@ -440,7 +446,8 @@ func (d *SqliteDialect) DDLExecutionStates() string {
 			duration_ms REAL,
 			error_code INTEGER,
 			error_type TEXT,
-			status_code INTEGER
+			status_code INTEGER,
+			error_headers TEXT
 		);
 	`
 }
@@ -470,8 +477,8 @@ func (d *SqliteDialect) UpsertExecutionStateSQL() string {
 			job_id, workflow_name, status, route, method,
 			current_step_id, current_index, total_steps,
 			data, output_data, error, started_at, finished_at,
-			client_host, duration_ms, error_code, error_type, status_code
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			client_host, duration_ms, error_code, error_type, status_code, error_headers
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(job_id) DO UPDATE SET
 			status=excluded.status,
 			route=excluded.route,
@@ -487,7 +494,8 @@ func (d *SqliteDialect) UpsertExecutionStateSQL() string {
 			duration_ms=excluded.duration_ms,
 			error_code=excluded.error_code,
 			error_type=excluded.error_type,
-			status_code=excluded.status_code
+			status_code=excluded.status_code,
+			error_headers=excluded.error_headers
 	`
 }
 
@@ -506,7 +514,7 @@ func (d *SqliteDialect) SelectStateSQL() string {
 		SELECT job_id, workflow_name, status, route, method,
 		       current_step_id, current_index, total_steps,
 		       data, output_data, error, started_at, finished_at,
-		       client_host, duration_ms, error_code, error_type, status_code
+		       client_host, duration_ms, error_code, error_type, status_code, error_headers
 		FROM execution_states WHERE job_id = ?
 	`
 }
@@ -579,7 +587,7 @@ func (s *RelationalStateStore) initDB() {
 }
 
 // addedColumn is a column added after the first schema; kind is "text",
-// "real" or "int".
+// "long_text" (a JSON value of any size), "real" or "int".
 type addedColumn struct{ table, column, kind string }
 
 // addedColumns lists the columns a database created before them lacks. A
@@ -590,6 +598,7 @@ var addedColumns = []addedColumn{
 	{"execution_states", "error_code", "int"},
 	{"execution_states", "error_type", "text"},
 	{"execution_states", "status_code", "int"},
+	{"execution_states", "error_headers", "long_text"},
 	{"step_traces", "duration_ms", "real"},
 }
 
@@ -597,13 +606,13 @@ var addedColumns = []addedColumn{
 // named name.
 func addColumnSQL(name string, c addedColumn) string {
 	types := map[string]map[string]string{
-		"postgres":  {"text": "VARCHAR(255)", "real": "DOUBLE PRECISION", "int": "INT"},
-		"mysql":     {"text": "VARCHAR(255)", "real": "DOUBLE", "int": "INT"},
-		"sqlserver": {"text": "NVARCHAR(255)", "real": "FLOAT", "int": "INT"},
+		"postgres":  {"text": "VARCHAR(255)", "long_text": "TEXT", "real": "DOUBLE PRECISION", "int": "INT"},
+		"mysql":     {"text": "VARCHAR(255)", "long_text": "TEXT", "real": "DOUBLE", "int": "INT"},
+		"sqlserver": {"text": "NVARCHAR(255)", "long_text": "NVARCHAR(MAX)", "real": "FLOAT", "int": "INT"},
 	}
 	ty, ok := types[name][c.kind]
 	if !ok {
-		ty = map[string]string{"text": "TEXT", "real": "REAL", "int": "INTEGER"}[c.kind]
+		ty = map[string]string{"text": "TEXT", "long_text": "TEXT", "real": "REAL", "int": "INTEGER"}[c.kind]
 	}
 	if name == "sqlserver" {
 		return fmt.Sprintf("ALTER TABLE %s ADD %s %s", c.table, c.column, ty)
@@ -689,6 +698,7 @@ func (s *RelationalStateStore) SaveState(ctx context.Context, state *models.Exec
 		state.ErrorCode,
 		state.ErrorType,
 		state.StatusCode,
+		headersJSON(state.ErrorHeaders),
 	)
 	if err != nil {
 		fmt.Printf("⚠️ [RELATIONAL STORE ERROR] SaveState failed: %v\n", err)
@@ -730,7 +740,7 @@ func (s *RelationalStateStore) GetState(ctx context.Context, jobID string) (*mod
 
 	var st models.ExecutionState
 	var dataStr, outputStr, statusStr sql.NullString
-	var errorStr, startedStr, finishedStr, hostStr, errTypeStr sql.NullString
+	var errorStr, startedStr, finishedStr, hostStr, errTypeStr, headersStr sql.NullString
 	var routeStr, methodStr, stepIDStr sql.NullString
 	var currIdx, totalSteps, errCode, answered sql.NullInt64
 	var durationMs sql.NullFloat64
@@ -739,7 +749,7 @@ func (s *RelationalStateStore) GetState(ctx context.Context, jobID string) (*mod
 	err := row.Scan(
 		&st.JobID, &st.WorkflowName, &statusStr, &routeStr, &methodStr,
 		&stepIDStr, &currIdx, &totalSteps, &dataStr, &outputStr, &errorStr,
-		&startedStr, &finishedStr, &hostStr, &durationMs, &errCode, &errTypeStr, &answered,
+		&startedStr, &finishedStr, &hostStr, &durationMs, &errCode, &errTypeStr, &answered, &headersStr,
 	)
 	if err != nil {
 		// Fallback to in-memory lookup
@@ -771,6 +781,9 @@ func (s *RelationalStateStore) GetState(ctx context.Context, jobID string) (*mod
 	if answered.Valid && answered.Int64 > 0 {
 		code := int(answered.Int64)
 		st.StatusCode = &code
+	}
+	if headersStr.Valid && headersStr.String != "" {
+		_ = json.Unmarshal([]byte(headersStr.String), &st.ErrorHeaders)
 	}
 
 	if dataStr.Valid && dataStr.String != "" {
@@ -893,4 +906,18 @@ func (s *RelationalStateStore) SubscribeEvents(
 	}
 
 	return ch, cleanup, nil
+}
+
+// headersJSON is an exceptions entry's headers as a JSON object, or NULL when
+// there are none: the job's answer sends them, so the store keeps them (the
+// .NET tutorial's D26, where the core's store dropped them).
+func headersJSON(h map[string]string) interface{} {
+	if len(h) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return nil
+	}
+	return string(b)
 }

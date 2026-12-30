@@ -2359,6 +2359,47 @@ api:
         )
     }
 
+    #[test]
+    fn a_job_kept_in_sqlite_answers_with_its_entrys_headers() {
+        // The tutorial's D26: the answer comes from the stored job, so a SQL
+        // store that dropped the entry's headers sent the 404 without them.
+        let dir = std::env::temp_dir().join(format!("octopus-d26-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("jobs.sqlite");
+        let _ = std::fs::remove_file(&path);
+        let backend =
+            crate::adapters::outbound::sql_backend::connect("sqlite", &path.to_string_lossy(), 1)
+                .unwrap();
+        let store = crate::adapters::outbound::RelationalStateStore::with_backend(
+            Box::new(crate::adapters::outbound::SqliteDialect),
+            backend,
+        )
+        .unwrap();
+        let mut engine = d29_engine(
+            r#"
+workflow_name: shop
+api:
+  - route: /api/v1/catalog/item
+    method: GET
+    steps:
+      - id: find
+        activity: Explode
+        exceptions:
+          - {exception: "*", code: 404, headers: {X-Shop-Hint: see-the-catalog}}
+"#,
+        );
+        engine.set_state_store(store);
+        let answer = d29_call(&engine, "/api/v1/catalog/item", ValueMap::new(), false);
+        assert_eq!(answer.status, 404);
+        assert_eq!(
+            answer.headers.get("X-Shop-Hint").map(String::as_str),
+            Some("see-the-catalog"),
+            "{:?}",
+            answer.headers
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn total(t: i64) -> ValueMap {
         let mut payload = ValueMap::new();
         payload.insert("total".into(), Value::Int(t));

@@ -559,6 +559,7 @@ public static class LiveEndpointRouteExtensions
             }
 
             var anyWait = false;
+            var anyChecked = false;
             foreach (var bp in blueprints)
             {
                 if (bp.Api == null) continue;
@@ -568,6 +569,7 @@ public static class LiveEndpointRouteExtensions
                 foreach (var ep in bp.Api)
                 {
                     var canWait = epIndex < waits.Count && waits[epIndex];
+                    var checksBody = false;
                     epIndex++;
                     var r = ep.Route;
                     var m = (ep.Method ?? "POST").ToLowerInvariant();
@@ -606,6 +608,7 @@ public static class LiveEndpointRouteExtensions
                     }
                     else if ((m == "post" || m == "put" || m == "patch") && !string.IsNullOrEmpty(ep.InputModel))
                     {
+                        checksBody = true;
                         var modelName = ep.InputModel;
                         if (!schemas.ContainsKey(modelName))
                         {
@@ -675,6 +678,23 @@ public static class LiveEndpointRouteExtensions
                         };
                     }
                     responses[statusCode.ToString()] = successResp;
+                    if (checksBody)
+                    {
+                        // A body that doesn't fit the input_model (the tutorial's D23), as
+                        // FastAPI lists it.
+                        anyChecked = true;
+                        responses["422"] = new Dictionary<string, object>
+                        {
+                            ["description"] = "Validation Error",
+                            ["content"] = new Dictionary<string, object>
+                            {
+                                ["application/json"] = new Dictionary<string, object>
+                                {
+                                    ["schema"] = new Dictionary<string, object> { ["$ref"] = "#/components/schemas/HTTPValidationError" }
+                                }
+                            }
+                        };
+                    }
                     if (canWait)
                     {
                         anyWait = true;
@@ -750,6 +770,50 @@ public static class LiveEndpointRouteExtensions
                     methodsMap[m] = op;
                 }
                 if (waits.Any(w => w)) AddJobRoutes(paths, bp);
+            }
+            if (anyChecked)
+            {
+                // FastAPI's names and shapes, so a client generated from either SDK's docs
+                // reads the 422 the same way.
+                schemas["ValidationError"] = new Dictionary<string, object>
+                {
+                    ["title"] = "ValidationError",
+                    ["type"] = "object",
+                    ["required"] = new List<string> { "loc", "msg", "type" },
+                    ["properties"] = new Dictionary<string, object>
+                    {
+                        ["loc"] = new Dictionary<string, object>
+                        {
+                            ["title"] = "Location",
+                            ["type"] = "array",
+                            ["items"] = new Dictionary<string, object>
+                            {
+                                ["anyOf"] = new List<object>
+                                {
+                                    new Dictionary<string, object> { ["type"] = "string" },
+                                    new Dictionary<string, object> { ["type"] = "integer" },
+                                }
+                            }
+                        },
+                        ["msg"] = new Dictionary<string, object> { ["title"] = "Message", ["type"] = "string" },
+                        ["type"] = new Dictionary<string, object> { ["title"] = "Error Type", ["type"] = "string" },
+                        ["input"] = new Dictionary<string, object> { ["title"] = "Input" },
+                    }
+                };
+                schemas["HTTPValidationError"] = new Dictionary<string, object>
+                {
+                    ["title"] = "HTTPValidationError",
+                    ["type"] = "object",
+                    ["properties"] = new Dictionary<string, object>
+                    {
+                        ["detail"] = new Dictionary<string, object>
+                        {
+                            ["title"] = "Detail",
+                            ["type"] = "array",
+                            ["items"] = new Dictionary<string, object> { ["$ref"] = "#/components/schemas/ValidationError" }
+                        }
+                    }
+                };
             }
             if (anyWait)
             {
@@ -1320,11 +1384,22 @@ public static class LiveEndpointRouteExtensions
                         // tutorial's D4), as Python does.
                         if (!string.IsNullOrEmpty(ep.InputModel) && engine.GetModel(ep.InputModel) is { } inModel)
                         {
-                            var errors = ModelValidation.Check(inModel, JsonSerializer.SerializeToElement(parsed), engine.JsonOptions, "body");
+                            var errors = ModelValidation.Check(inModel, JsonSerializer.SerializeToElement(parsed), engine.JsonOptions, "body", out var checkedBody);
+                            if (errors.Any(e => (string?)e["type"] == ModelValidation.ModelError))
+                            {
+                                // The model can't be read at all: the app's mistake, not the body's.
+                                return Results.Json(new Dictionary<string, object> { ["detail"] = "Internal Server Error" }, statusCode: StatusCodes.Status500InternalServerError);
+                            }
                             if (errors.Count > 0)
                             {
                                 return Results.Json(new Dictionary<string, object> { ["detail"] = errors }, statusCode: StatusCodes.Status422UnprocessableEntity);
                             }
+                            // The steps get the checked model, with its defaults and whatever
+                            // its setters made of the values, written with the app's JSON
+                            // options; fields it doesn't declare are dropped. As Python's
+                            // model_dump() (the tutorial's D22).
+                            parsed = JsonSerializer.SerializeToElement(checkedBody, inModel, engine.JsonOptions)
+                                .Deserialize<Dictionary<string, object>>() ?? new Dictionary<string, object>();
                         }
                         foreach (var kvp in parsed!)
                         {
@@ -1651,7 +1726,10 @@ public static class LiveEndpointRouteExtensions
                     // An answer that doesn't fit the route's output_model fails the job, and
                     // the client gets a plain 500 with its ID: never the data, nor the errors,
                     // which quote it (the tutorial's D4), as in Python.
-                    var raw = ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1";
+                    // ?raw=1 only for a caller the tooling rule lets in (D47); anyone else
+                    // gets the normal answer, checked against the output_model.
+                    var raw = (ctx.Request.Query["raw"] == "true" || ctx.Request.Query["raw"] == "1")
+                        && ToolingDenied(ctx) == null;
                     if (!raw && answerCode != StatusCodes.Status204NoContent
                         && !string.IsNullOrEmpty(ep.OutputModel) && engine.GetModel(ep.OutputModel) is { } outModel
                         && ModelValidation.Check(outModel, JsonSerializer.SerializeToElement(outData, engine.JsonOptions), engine.JsonOptions, "response").Count > 0)
@@ -1751,6 +1829,9 @@ public static class LiveEndpointRouteExtensions
         // return and the models' names in the docs, unless the engine's options set them.
         engine.UseAppJsonOptions(endpoints.ServiceProvider
             .GetService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()?.Value.SerializerOptions);
+        // With those options: a model System.Text.Json can't build stops the app here, not
+        // an answer after its steps have run (the tutorial's D21).
+        engine.CheckRouteModelsCanBeRead();
         engine.StartEmbeddedCoreWorker();
         return MapOctopusLiveEndpoints(endpoints, engine);
     }
@@ -1860,7 +1941,7 @@ public static class LiveEndpointRouteExtensions
                 pName = naming?.ConvertName(pName) ?? pName;
             }
 
-            var pType = p.PropertyType;
+            var pType = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
             Dictionary<string, object> propSchema;
 
             if (pType == typeof(string)) propSchema = new Dictionary<string, object> { ["type"] = "string" };
@@ -1910,6 +1991,9 @@ public static class LiveEndpointRouteExtensions
                 propSchema = new Dictionary<string, object> { ["$ref"] = $"#/components/schemas/{complexTypeName}" };
             }
 
+            // The property's DataAnnotations, as JSON Schema (the tutorial's D23); a $ref
+            // can't carry them beside it.
+            if (!propSchema.ContainsKey("$ref")) AddRules(propSchema, p);
             properties[pName] = propSchema;
         }
 
@@ -1951,10 +2035,63 @@ public static class LiveEndpointRouteExtensions
             properties[fName] = fieldSchema;
         }
 
-        return new Dictionary<string, object>
+        var schema = new Dictionary<string, object>
         {
             ["type"] = "object",
             ["properties"] = properties
         };
+        // What the model can't be read without: a constructor parameter without a
+        // default, a `required` member, [JsonRequired] or [Required] (the tutorial's D23).
+        var required = ModelValidation.RequiredNames(type, naming).Where(properties.ContainsKey).ToList();
+        if (required.Count > 0) schema["required"] = required;
+        return schema;
     }
+
+    // [Range], [MinLength], [MaxLength], [StringLength], [Length], [RegularExpression] and
+    // [AllowedValues] as JSON Schema: a collection's lengths are minItems and maxItems.
+    private static void AddRules(Dictionary<string, object> schema, System.Reflection.PropertyInfo p)
+    {
+        var isArray = schema.TryGetValue("type", out var t) && (string)t == "array";
+        var (minKey, maxKey) = isArray ? ("minItems", "maxItems") : ("minLength", "maxLength");
+        foreach (var attr in p.GetCustomAttributes(typeof(System.ComponentModel.DataAnnotations.ValidationAttribute), true))
+        {
+            switch (attr)
+            {
+                case System.ComponentModel.DataAnnotations.RangeAttribute range:
+                    if (Number(range.Minimum) is { } min) schema[range.MinimumIsExclusive ? "exclusiveMinimum" : "minimum"] = min;
+                    if (Number(range.Maximum) is { } max) schema[range.MaximumIsExclusive ? "exclusiveMaximum" : "maximum"] = max;
+                    break;
+                case System.ComponentModel.DataAnnotations.MinLengthAttribute minLength:
+                    schema[minKey] = minLength.Length;
+                    break;
+                case System.ComponentModel.DataAnnotations.MaxLengthAttribute maxLength when maxLength.Length > 0:
+                    schema[maxKey] = maxLength.Length;
+                    break;
+                case System.ComponentModel.DataAnnotations.StringLengthAttribute length:
+                    if (length.MinimumLength > 0) schema["minLength"] = length.MinimumLength;
+                    schema["maxLength"] = length.MaximumLength;
+                    break;
+                case System.ComponentModel.DataAnnotations.LengthAttribute length:
+                    schema[minKey] = length.MinimumLength;
+                    schema[maxKey] = length.MaximumLength;
+                    break;
+                case System.ComponentModel.DataAnnotations.RegularExpressionAttribute regex:
+                    schema["pattern"] = regex.Pattern;
+                    break;
+                case System.ComponentModel.DataAnnotations.AllowedValuesAttribute allowed:
+                    schema["enum"] = allowed.Values.Where(v => v != null).ToList()!;
+                    break;
+            }
+        }
+    }
+
+    // A [Range] bound as a JSON number; null for one that doesn't read as a number.
+    private static object? Number(object? bound) => bound switch
+    {
+        int i => i,
+        long l => l,
+        double d when !double.IsInfinity(d) && !double.IsNaN(d) => d,
+        string text when double.TryParse(text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) => d,
+        _ => null,
+    };
 }

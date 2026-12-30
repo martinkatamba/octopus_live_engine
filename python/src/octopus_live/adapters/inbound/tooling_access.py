@@ -173,3 +173,12 @@ class ToolingGuard:
                 return
             raise HTTPException(status_code=401, detail="Unauthorized API Key")
         raise HTTPException(status_code=403, detail=detail)
+
+    async def lets_in(self, request: Request) -> bool:
+        """Whether the rule lets the request in, without refusing it: a
+        declared route answers `?raw=1` only then (D47)."""
+        try:
+            await self(request)
+        except HTTPException:
+            return False
+        return True

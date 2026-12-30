@@ -155,8 +155,27 @@ The `output_model` checks the answer. One that doesn't fit fails the job (`FAILE
 `OutputModelError`), and the client gets a plain `500` with the job's `X-Job-ID`, never
 the data. A step with `timeout_seconds` gives its activity a `CancellationToken` that is
 cancelled when the time is up, so pass it on (`HttpClient`, `Task.Delay`, your database
-calls) and an abandoned attempt stops. Up to 11.0.0 the models only described the routes,
-and every activity got `CancellationToken.None`.
+calls) and an abandoned attempt stops. Whatever it throws once the token has fired, the
+attempt fails as `ActivityTimeout`, so the step's mapping (504, say) answers it. Up to 11.0.0
+the models only described the routes, and every activity got `CancellationToken.None`; in
+12.0.0 an activity that stopped on its token before the core did failed with its own
+`TaskCanceledException`, which answered 500.
+
+A field is required when the model can't be built without it: a constructor parameter with
+no default (a positional record's), a `required` member or `[JsonRequired]`, as well as a
+`[Required]` property. A body or an answer without one is `missing`, as in Python, so an
+answer of another shape doesn't pass as the model with its fields left at their defaults.
+The steps get the checked model, not the body as it was sent: its defaults, what its setters
+made of the values, and none of the fields it doesn't declare, written with the app's JSON
+options (Python's `model_dump()`). Mounting the routes throws for a model System.Text.Json
+can't build, such as a constructor parameter no property matches, so no order is placed
+whose answer can't be checked. The API docs list the `422` (`HTTPValidationError`, as
+FastAPI names it), and each model's `required` fields and rules: `[Range]` as `minimum` and
+`maximum`, `[MinLength]`, `[MaxLength]`, `[StringLength]` and `[Length]` as lengths (a
+list's as `minItems` and `maxItems`), `[RegularExpression]` as `pattern` and
+`[AllowedValues]` as `enum`. Up to 12.0.0 the steps got the raw body, a missing field was
+read as its default, such a model failed the answer after the steps had run, and the docs
+had neither the `422` nor the rules.
 
 ### Secrets and the job store
 
@@ -182,7 +201,15 @@ loading it. `StorePath` keeps the jobs
 and their waits, so a waiting job can be decided after a restart (a store set with
 `SetStateStore` keeps jobs, not waits). Don't open that file in the app's process with
 `Microsoft.Data.Sqlite`: two SQLite libraries in one process don't see each other's locks,
-which can corrupt it. Read it from another process, or through the engine.
+which can corrupt it. Read the jobs through the engine, which asks the core:
+
+```csharp
+var job = await engine.StateStore.GetStateAsync(jobId);
+var recent = await engine.StateStore.ListStatesAsync("shop", limit: 50);
+```
+
+or open the file from another process (the `sqlite3` command line, a report that runs on
+its own).
 
 ### The visualizer
 

@@ -8,19 +8,38 @@ namespace Octopus.LiveEngine.Adapters.Inbound;
 
 /// <summary>
 /// Checks a JSON value against a model registered with <c>RegisterModel&lt;T&gt;</c> (the
-/// tutorial's D4): it must read as the model with the engine's JSON options, and fit the
-/// model's DataAnnotations (<c>[Required]</c>, <c>[Range]</c>, <c>[MinLength]</c>, ...), its
-/// nested models' too, and <see cref="IValidatableObject"/>. The errors take Python's
-/// shape, pydantic's: <c>{type, loc, msg, input}</c>, <c>loc</c> starting with
-/// <c>body</c> or <c>response</c>.
+/// tutorial's D4): it must hold the model's required fields (the tutorial's D24), read as
+/// the model with the engine's JSON options, and fit the model's DataAnnotations
+/// (<c>[Required]</c>, <c>[Range]</c>, <c>[MinLength]</c>, ...), its nested models' too,
+/// and <see cref="IValidatableObject"/>. The errors take Python's shape, pydantic's:
+/// <c>{type, loc, msg, input}</c>, <c>loc</c> starting with <c>body</c> or
+/// <c>response</c>.
 /// </summary>
+/// <remarks>
+/// A field is required, as in pydantic, when the model can't be built without it: a
+/// parameter of the constructor System.Text.Json uses that has no default value, a
+/// <c>required</c> member, or one marked <c>[JsonRequired]</c>. A <c>[Required]</c>
+/// property is required too, and must not be null.
+/// </remarks>
 internal static class ModelValidation
 {
     private const int MaxDepth = 32;
 
-    public static List<Dictionary<string, object?>> Check(Type model, JsonElement value, JsonSerializerOptions options, string where)
+    /// <summary>The error type of a model System.Text.Json can't build at all (the
+    /// tutorial's D21): the app's mistake, never the client's.</summary>
+    public const string ModelError = "model_error";
+
+    public static List<Dictionary<string, object?>> Check(Type model, JsonElement value, JsonSerializerOptions options, string where) =>
+        Check(model, value, options, where, out _);
+
+    /// <summary>As <see cref="Check(Type, JsonElement, JsonSerializerOptions, string)"/>,
+    /// giving the model read from the value when it fits (null when it doesn't).</summary>
+    public static List<Dictionary<string, object?>> Check(Type model, JsonElement value, JsonSerializerOptions options, string where, out object? checkedModel)
     {
+        checkedModel = null;
         var errors = new List<Dictionary<string, object?>>();
+        var missing = new List<List<object>>();
+        Present(model, value, new List<object> { where }, options, errors, missing, 0);
         object? instance;
         try
         {
@@ -28,12 +47,15 @@ internal static class ModelValidation
         }
         catch (JsonException ex)
         {
-            errors.Add(Error("json_invalid", Loc(where, ex.Path), Reason(ex), null));
+            // System.Text.Json refuses a missing `required` member too: already said.
+            if (missing.Count == 0) errors.Add(Error("json_invalid", Loc(where, ex.Path), Reason(ex), null));
             return errors;
         }
-        catch (NotSupportedException ex)
+        catch (Exception ex)
         {
-            errors.Add(Error("json_invalid", new List<object> { where }, ex.Message, null));
+            // A type System.Text.Json can't build ("Each parameter in the deserialization
+            // constructor ..."), or one it doesn't support: no value fits it (D21).
+            errors.Add(Error(ModelError, new List<object> { where }, $"{model.Name} can't be read: {ex.Message}", null));
             return errors;
         }
         if (instance == null)
@@ -41,9 +63,122 @@ internal static class ModelValidation
             errors.Add(Error("model_type", new List<object> { where }, $"Input should be an object ({model.Name})", null));
             return errors;
         }
-        Walk(instance, new List<object> { where }, options, errors, 0);
+        var found = new List<Dictionary<string, object?>>();
+        Walk(instance, new List<object> { where }, options, found, 0);
+        // A field that's missing is one error, not also its default's.
+        errors.AddRange(found.Where(e => !missing.Any(m => StartsWith((List<object>)e["loc"]!, m))));
+        if (errors.Count == 0) checkedModel = instance;
         return errors;
     }
+
+    /// <summary>
+    /// Why System.Text.Json can't read <paramref name="model"/> with these options, or null
+    /// when it can. Mounting the routes asks it of each route's models (the tutorial's D21),
+    /// so a model no answer can fit stops the app instead of failing after the work is done.
+    /// </summary>
+    public static string? CantRead(Type model, JsonSerializerOptions options)
+    {
+        try
+        {
+            JsonSerializer.Deserialize("{}", model, options);
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;    // {} lacks something: the model itself is readable
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>The JSON names of the fields a model can't be built without, and of its
+    /// <c>[Required]</c> properties, in declaration order (the API docs' <c>required</c>).</summary>
+    public static List<string> RequiredNames(Type model, JsonNamingPolicy? naming)
+    {
+        var names = new List<string>();
+        foreach (var p in model.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (p.GetIndexParameters().Length > 0 || p.GetCustomAttribute<JsonIgnoreAttribute>() != null) continue;
+            if (IsRequired(model, p) || p.GetCustomAttribute<RequiredAttribute>(true) != null) names.Add(JsonName(p, naming));
+        }
+        return names;
+    }
+
+    // Whether the model can't be built without the property: a constructor parameter
+    // without a default, a `required` member, or [JsonRequired].
+    private static bool IsRequired(Type model, PropertyInfo p)
+    {
+        if (p.GetCustomAttribute<JsonRequiredAttribute>(true) != null) return true;
+        if (p.GetCustomAttributes().Any(a => a.GetType().FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute")) return true;
+        var ctor = JsonConstructor(model);
+        return ctor != null && ctor.GetParameters().Any(a =>
+            !a.HasDefaultValue && !a.IsOptional && string.Equals(a.Name, p.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // The constructor System.Text.Json builds the model with: the one marked
+    // [JsonConstructor], else the public parameterless one, else the only public one.
+    private static ConstructorInfo? JsonConstructor(Type model)
+    {
+        var all = model.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        var marked = all.FirstOrDefault(c => c.GetCustomAttribute<JsonConstructorAttribute>() != null);
+        if (marked != null) return marked;
+        var open = all.Where(c => c.IsPublic).ToList();
+        if (open.Any(c => c.GetParameters().Length == 0) || model.IsValueType) return null;
+        return open.Count == 1 ? open[0] : null;
+    }
+
+    // Each required field the value lacks, as pydantic's `missing`, in the nested models
+    // and lists of models too.
+    private static void Present(Type model, JsonElement value, List<object> loc, JsonSerializerOptions options,
+        List<Dictionary<string, object?>> errors, List<List<object>> missing, int depth)
+    {
+        if (depth > MaxDepth || value.ValueKind != JsonValueKind.Object || !IsModel(model)) return;
+        var comparison = options.PropertyNameCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var p in model.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (p.GetIndexParameters().Length > 0 || p.GetCustomAttribute<JsonIgnoreAttribute>() != null) continue;
+            var name = JsonName(p, options);
+            var here = new List<object>(loc) { name };
+            JsonElement? field = null;
+            foreach (var member in value.EnumerateObject())
+            {
+                if (string.Equals(member.Name, name, comparison)) { field = member.Value; break; }
+            }
+            if (field == null)
+            {
+                if (!IsRequired(model, p)) continue;
+                errors.Add(Error("missing", here, "Field required", value.Clone()));
+                missing.Add(here);
+                continue;
+            }
+            var type = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+            if (IsModel(type))
+            {
+                Present(type, field.Value, here, options, errors, missing, depth + 1);
+            }
+            else if (field.Value.ValueKind == JsonValueKind.Array && ItemType(type) is { } item && IsModel(item))
+            {
+                var i = 0;
+                foreach (var element in field.Value.EnumerateArray())
+                {
+                    Present(item, element, new List<object>(here) { i }, options, errors, missing, depth + 1);
+                    i++;
+                }
+            }
+        }
+    }
+
+    private static Type? ItemType(Type t)
+    {
+        if (t.IsArray) return t.GetElementType();
+        if (t == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(t) || typeof(IDictionary).IsAssignableFrom(t)) return null;
+        return t.IsGenericType ? t.GetGenericArguments()[0] : null;
+    }
+
+    private static bool StartsWith(List<object> loc, List<object> prefix) =>
+        loc.Count >= prefix.Count && prefix.Select((x, i) => Equals(x, loc[i])).All(b => b);
 
     private static void Walk(object instance, List<object> loc, JsonSerializerOptions options, List<Dictionary<string, object?>> errors, int depth)
     {
@@ -104,9 +239,11 @@ internal static class ModelValidation
         t.IsClass && t != typeof(string) && !typeof(IEnumerable).IsAssignableFrom(t)
         && t.Namespace?.StartsWith("System", StringComparison.Ordinal) != true;
 
-    private static string JsonName(PropertyInfo p, JsonSerializerOptions options) =>
+    private static string JsonName(PropertyInfo p, JsonSerializerOptions options) => JsonName(p, options.PropertyNamingPolicy);
+
+    private static string JsonName(PropertyInfo p, JsonNamingPolicy? naming) =>
         p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name
-        ?? options.PropertyNamingPolicy?.ConvertName(p.Name)
+        ?? naming?.ConvertName(p.Name)
         ?? p.Name;
 
     // Pydantic's names where one fits.

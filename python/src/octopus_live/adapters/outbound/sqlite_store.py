@@ -4,6 +4,7 @@ import sqlite3
 from typing import Any, AsyncIterator, Dict, List, Optional
 from ...domain.models.models import ExecutionState, ExecutionStatus, StepExecutionTrace
 from ...domain.ports.outbound import IStateStore
+from .relational_store import headers_from_json, headers_to_json
 
 
 class SqliteStateStore(IStateStore):
@@ -37,7 +38,8 @@ class SqliteStateStore(IStateStore):
                 duration_ms REAL,
                 error_code INTEGER,
                 error_type TEXT,
-                status_code INTEGER
+                status_code INTEGER,
+                error_headers TEXT
             )
         """)
         try:
@@ -58,6 +60,10 @@ class SqliteStateStore(IStateStore):
             pass
         try:
             cur.execute("ALTER TABLE execution_states ADD COLUMN status_code INTEGER")
+        except Exception:
+            pass
+        try:
+            cur.execute("ALTER TABLE execution_states ADD COLUMN error_headers TEXT")
         except Exception:
             pass
 
@@ -87,8 +93,8 @@ class SqliteStateStore(IStateStore):
                     job_id, workflow_name, status, route, method,
                     current_step_id, current_index, total_steps,
                     data, output_data, error, started_at, finished_at,
-                    client_host, duration_ms, error_code, error_type, status_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    client_host, duration_ms, error_code, error_type, status_code, error_headers
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     status=excluded.status,
                     route=excluded.route,
@@ -104,7 +110,8 @@ class SqliteStateStore(IStateStore):
                     duration_ms=excluded.duration_ms,
                     error_code=excluded.error_code,
                     error_type=excluded.error_type,
-                    status_code=excluded.status_code
+                    status_code=excluded.status_code,
+                    error_headers=excluded.error_headers
             """, (
                 state.job_id,
                 state.workflow_name,
@@ -123,7 +130,8 @@ class SqliteStateStore(IStateStore):
                 state.duration_ms,
                 state.error_code,
                 state.error_type,
-                state.status_code
+                state.status_code,
+                headers_to_json(state.error_headers),
             ))
 
             # Replace traces for this job
@@ -189,6 +197,7 @@ class SqliteStateStore(IStateStore):
             error_code=int(row[15]) if len(row) > 15 and row[15] is not None else None,
             error_type=row[16] if len(row) > 16 else None,
             status_code=int(row[17]) if len(row) > 17 and row[17] is not None else None,
+            error_headers=headers_from_json(row[18] if len(row) > 18 else None),
             traces=traces
         )
 
@@ -198,7 +207,7 @@ class SqliteStateStore(IStateStore):
             SELECT job_id, workflow_name, status, route, method,
                    current_step_id, current_index, total_steps,
                    data, output_data, error, started_at, finished_at,
-                   client_host, duration_ms, error_code, error_type, status_code
+                   client_host, duration_ms, error_code, error_type, status_code, error_headers
             FROM execution_states WHERE job_id = ?
         """, (job_id,))
         row = cur.fetchone()
@@ -211,7 +220,7 @@ class SqliteStateStore(IStateStore):
                     SELECT job_id, workflow_name, status, route, method,
                            current_step_id, current_index, total_steps,
                            data, output_data, error, started_at, finished_at,
-                           client_host, duration_ms, error_code, error_type, status_code
+                           client_host, duration_ms, error_code, error_type, status_code, error_headers
                     FROM execution_states WHERE job_id = ?
                 """, (parts[2],))
                 row = cur.fetchone()
@@ -220,7 +229,7 @@ class SqliteStateStore(IStateStore):
                     SELECT job_id, workflow_name, status, route, method,
                            current_step_id, current_index, total_steps,
                            data, output_data, error, started_at, finished_at,
-                           client_host, duration_ms, error_code, error_type, status_code
+                           client_host, duration_ms, error_code, error_type, status_code, error_headers
                     FROM execution_states WHERE job_id = ?
                 """, (job_id[3:],))
                 row = cur.fetchone()
