@@ -3253,7 +3253,7 @@ through the Python SDK.
       workflow's route; two set up differently are two middlewares; an
       exact repeat runs once; a post-request entry keeps to its `includes`.
       In the core, Go and Python's own engine; it ships in the D46 release.
-- [ ] Publish the D46 release (prepared 2026-12-29). Majors for Python,
+- [x] Publish the D46 release (prepared and published 2026-12-29). Majors for Python,
       Rust and .NET, a minor for the core and Go: a request can be refused
       or recorded by a middleware another blueprint declared, or by a
       second declaration that was dropped (D46), and .NET fixes the
@@ -3273,12 +3273,11 @@ through the Python SDK.
         it carries 14.1.0, which didn't reach PyPI.
       - .NET `OctopusLiveWire` 12.0.0, carrying core 0.18.0's library.
       - Go `go/v1.12.0`, carrying `go/v1.11.0` (D45), which wasn't tagged.
-      - Java: nothing new; 11.0.0 (D36, D45) is still to publish.
+      - Java: nothing new; 11.0.0 (D36, D45) was published with it.
       Each README's "Upgrading to" section says what can break and what's
       new; the reference's "from its release after 11.0.0" now says
       12.0.0. Lockfiles change only in their version lines;
-      `python/uv.lock` is relocked on `octopus-core` 0.18.0 once it's on
-      PyPI.
+      `python/uv.lock` was relocked on 0.18.0 after the publish.
 
       By hand, on `main` after the merge:
       1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
