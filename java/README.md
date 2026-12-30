@@ -15,11 +15,11 @@ Java 17 or later. Add the dependency:
 <dependency>
     <groupId>io.github.martinkatamba</groupId>
     <artifactId>octopus-live-wire</artifactId>
-    <version>11.0.0</version>
+    <version>12.0.0</version>
 </dependency>
 ```
 
-Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:11.0.0")`.
+Or with Gradle: `implementation("io.github.martinkatamba:octopus-live-wire:12.0.0")`.
 
 9.0.0 and 10.0.0 were never published to Maven Central: 11.0.0 carries
 their changes. From 8.0.0, read [Upgrading to 11.0.0](#upgrading-to-1100),
@@ -34,6 +34,23 @@ Temporal needs its library as well; see [Keep jobs in a database](#keep-jobs-in-
 1.0.0 was first published as `octopus-live-engine`; that name points Maven to
 `octopus-live-wire` 1.0.0. Use `octopus-live-wire` for 2.0.0 and later. The package is
 `io.octopus.live` under either name.
+
+### Upgrading to 12.0.0
+
+12.0.0 carries decision D47: a raw answer needs the tooling rule. It's a
+major because a request can now get a different answer:
+
+- **`?raw=1` is for tooling callers (D47).** On a declared route, the raw
+  answer (the job's data and traces) now goes only to a caller the tooling
+  rule lets in: by default one on this machine, or one with the engine API
+  key; `ToolingAccess.OPEN`, `DISABLED` and the `ToolingAuthorizer` apply.
+  Anyone else gets the route's normal answer. `/execute?raw=1` is
+  unchanged.
+
+Not yet in Java: D48 (a refusal is a job) and keeping an entry's `headers`
+in the SQL store; both are on the to-be-done list.
+
+See [A raw answer needs the tooling rule](../core/conformance/decisions.md#d47-a-raw-answer-needs-the-tooling-rule).
 
 ### Upgrading to 11.0.0
 

@@ -241,7 +241,7 @@ api:
 | `method` | string | — | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. |
 | `status_code` | number | 200 | The status of a successful answer, such as 201 or 204. Errors use their own codes; see [Error mapping](#error-mapping-exceptions). |
 | `summary`, `description`, `tags` | text, text, list | — | What the API docs at `/docs` (and `/openapi.json`) show for the route. |
-| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). A field the model can't be built without (a constructor parameter without a default, a `required` member) is required as in pydantic, on .NET from its release after 12.0.0, so a body or an answer without it is `missing`; before, it was read as its default. The steps get the checked model, with its defaults and without the fields it doesn't declare (Python's `model_dump()`; .NET from its release after 12.0.0, before which they got the body as sent), and the API docs list the `422` and the model's rules. Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
+| `input_model`, `output_model` | string | — | The name of a model you register in code (`register_model` and its equivalents). The SDKs use them to check the request body and to describe the route in the API docs. Python refuses a route naming a model nobody registered when it builds the app (from 10.0.0; before, the route took any body), and so does .NET when it mounts the routes (from 12.0.0). A body that doesn't fit the `input_model` answers `422` before any job, `{"detail": [{type, loc, msg, input}]}` with a `loc` such as `["body", "items", 0, "qty"]` for each problem; .NET checks the model's DataAnnotations (`[Required]`, `[Range]`, `[MinLength]`, ...) and its nested models' too, from 12.0.0 (before, its routes took any body). A field the model can't be built without (a constructor parameter without a default, a `required` member) is required as in pydantic, on .NET from 13.0.0, so a body or an answer without it is `missing`; before, it was read as its default. The steps get the checked model, with its defaults and without the fields it doesn't declare (Python's `model_dump()`; .NET from 13.0.0, before which they got the body as sent), and the API docs list the `422` and the model's rules. Python and .NET also check the answer against `output_model`. An answer that doesn't fit fails the job (it's recorded `FAILED`, 500, `OutputModelError`), and the client gets a plain 500 with the job's `X-Job-ID`, never the data or the validation errors. |
 | `files` | list | — | The files the route takes, as `multipart/form-data`. Python from `octopus-live-wire` 13.0.0 (D43); the core, Rust, .NET, Go and Java from their D45 releases. See [Files](#files). |
 | `steps` | list | — | The steps the route runs. See [Steps](#steps). |
 
@@ -639,7 +639,7 @@ engine:
 | Python (on the core, or its own engine) | An `async def` activity is cancelled (decision D39; on the core, half a second after the step fails); a plain function runs on in its worker thread. |
 | Go | Its `ctx` is cancelled: it stops when it checks the context. |
 | Java | Its thread is interrupted: it stops when it reacts to the interrupt. |
-| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. Whatever the activity throws once its token has fired (`TaskCanceledException`, say), the attempt fails as `ActivityTimeout`, from its release after 12.0.0; in 12.0.0 an activity that stopped before the core did failed with its own exception, which no entry mapped (a 500 instead of the 504). |
+| .NET (on the core) | The activity's `CancellationToken` is cancelled when the step's time is up: it stops when it checks the token or passes it on (`HttpClient`, `Task.Delay`, a database call). A step without `timeout_seconds` gets a token that never fires. From 12.0.0; up to 11.0.0 every activity got `CancellationToken.None`. Whatever the activity throws once its token has fired (`TaskCanceledException`, say), the attempt fails as `ActivityTimeout`, from 13.0.0; in 12.0.0 an activity that stopped before the core did failed with its own exception, which no entry mapped (a 500 instead of the 504). |
 | Rust (on the core) | Abandoned: it runs to its end in the background, and its result is dropped. |
 
 A call that runs on keeps its side effects, and with a `retry_policy` the
@@ -1229,9 +1229,11 @@ one blueprint covers that path whichever blueprint declares the route; use
   method and the client. It's listed with the workflow's jobs (the workflow
   whose route the path is), the answer carries its ID in `X-Job-ID`, and an
   audit listed first records it as `job_id`. Each refusal is a new job; it
-  never takes the client's job ID. Python's own engine always did this. The
-  core (so Rust, .NET and Python on the core) and Go do from their D48
-  releases; before, a refused request left no job there. Java doesn't yet.
+  never takes the client's job ID. Python's own engine always did this (up
+  to 15.0.0 it took the client's `X-Job-ID` and named the workflow from the
+  path's segments). The core 0.19.0 (so Rust 12.0.0, .NET 13.0.0 and Python
+  16.0.0 on the core) and `go/v1.13.0` do too; before, a refused request left
+  no job there. Java doesn't yet.
 
 Up to core 0.17.0 (so Rust 10, .NET 11's routes and Python 14 on the core)
 and Go v1.11, the core and Go kept only the first declaration of a name,

@@ -103,13 +103,14 @@ D43 is decided (#206) and in Python, with Python tests (both engines; the core i
 D44 is decided (#208) and in the core and Python, with core and Python tests (both engines); it ships in core 0.16.0, Python 14.0.0 and Rust 9.4.0.
 D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and each SDK's own tests); it ships in core 0.17.0, Python 14.1.0, Rust 10.0.0, .NET 11.0.0, Java 11.0.0 and Go v1.11.0.
 D46 is decided (#216, #220) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.18.0, Python 15.0.0, Rust 11.0.0, .NET 12.0.0 and Go v1.12.0. Java still builds a pipeline per blueprint.
-D47 is proposed (2026-12-30) and in every engine that answers `?raw=1` on a declared route (Rust, .NET, Python's two engines, Go and Java), with each SDK's own tests; it would ship in Python, Rust, .NET and Java majors and a Go minor. The core's route answer is unchanged: the host decides `RouteRequest.raw`.
-D48 is proposed (2026-12-30) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it would ship in a core minor, Python, Rust and .NET majors and a Go minor. Java doesn't record refusals yet.
+D47 is decided (#224) and in every engine that answers `?raw=1` on a declared route (Rust, .NET, Python's two engines, Go and Java), with each SDK's own tests; it ships in Python 16.0.0, Rust 12.0.0, .NET 13.0.0, Java 12.0.0 and Go v1.13.0. The core's route answer is unchanged: the host decides `RouteRequest.raw`.
+D48 is decided (#226) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.19.0, Python 16.0.0, Rust 12.0.0, .NET 13.0.0 and Go v1.13.0. Java doesn't record refusals yet.
 
 ## D48: a refusal is a job
 
-**Proposed** (2026-12-30), from the .NET tutorial's issue D12 (found on
-OctopusLiveWire 10.0.0, still open on 12.0.0). Merging its PR decides it.
+**Decided** (#226 merged; proposed 2026-12-30), from the .NET tutorial's
+issue D12 (found on OctopusLiveWire 10.0.0, still open on 12.0.0). Merging
+that PR decided it.
 
 **Why.** On Python's own engine a request a middleware refuses is recorded
 as a job of its own (`job-mw-...`), with the guard's error and status code,
@@ -155,8 +156,8 @@ a minor for Go (which stays v1). The core's `PipelineManager` gains
 
 ## D47: a raw answer needs the tooling rule
 
-**Proposed** (2026-12-30), from the .NET tutorial's issue D27 (found on
-OctopusLiveWire 12.0.0). Merging its PR decides it.
+**Decided** (#224 merged; proposed 2026-12-30), from the .NET tutorial's
+issue D27 (found on OctopusLiveWire 12.0.0). Merging that PR decided it.
 
 **Why.** On any declared route, `?raw=1` (or `?raw=true`) answered with the
 job's `data` and every step's trace instead of the route's answer, and

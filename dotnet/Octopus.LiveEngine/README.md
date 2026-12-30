@@ -282,6 +282,40 @@ than loaded from YAML carries no `files`. The
 [blueprint reference](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#files)
 lists every key.
 
+## Upgrading to 13.0.0
+
+13.0.0 carries core 0.19.0's library, with decisions D47 (a raw answer needs the tooling rule)
+and D48 (a refusal is a job), and the fixes for the .NET tutorial's second list (found on
+12.0.0). It's a major because a model or a request that worked before can now fail, or get a
+different answer:
+
+- **A field the model can't be built without is required (D21, D24).** A constructor parameter
+  without a default, a `required` member or `[JsonRequired]` makes a body without it `422`
+  (`missing`, "Field required"), and an answer without it fails the job with a plain `500`.
+  12.0.0 read it as its default, so an answer of another shape passed the `output_model`.
+- **Mounting throws on a model System.Text.Json can't build (D21).** `MapLiveEndpoints` names the
+  route and the model, where 12.0.0 failed the answer after the steps had run.
+- **The steps get the checked model (D22)**, with its defaults and without the fields it doesn't
+  declare, as Python's `model_dump()`. 12.0.0 handed them the body as sent.
+- **The API docs list the `422` and the models' rules (D23):** `HTTPValidationError`, the
+  `required` fields, and `[Range]`, `[MinLength]`, `[RegularExpression]`, ... as JSON Schema.
+- **`?raw=1` is for tooling callers (D47, the tutorial's D27).** On a declared route, the raw
+  answer (the job's data and traces, without the `output_model` check) now goes only to a caller
+  the tooling rule lets in: by default one on this machine, or one with the engine API key.
+  Anyone else gets the route's normal answer.
+- **A refusal is a job (D48, the tutorial's D12).** A request a blueprint's middleware refuses
+  is now a failed job `job-mw-...`, listed with the route's workflow's jobs, with its ID in
+  `X-Job-ID` and in the audit listed first.
+- **Stored jobs keep an entry's `headers` (D26).** With the jobs in SQLite (or any of the core's
+  SQL stores), an `exceptions` entry's `headers` are sent again by a job answered from the store.
+- **A timed-out activity answers the step's `504` (D25)**, whatever it throws once its token has
+  fired; in 12.0.0 one that stopped on its token first failed with `TaskCanceledException` (500).
+- **Read the jobs through `engine.StateStore` (D18)**, never with your own SQLite connection to
+  the store's file. See [Secrets and the job store](#secrets-and-the-job-store).
+
+See [A raw answer needs the tooling rule](../../core/conformance/decisions.md#d47-a-raw-answer-needs-the-tooling-rule)
+and [A refusal is a job](../../core/conformance/decisions.md#d48-a-refusal-is-a-job).
+
 ## Upgrading to 12.0.0
 
 12.0.0 carries core 0.18.0's library, with decision D46 (middlewares are the app's) and the
