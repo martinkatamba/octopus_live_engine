@@ -3288,7 +3288,8 @@ through the Python SDK.
       4. Maven (Java 11.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.12.0 origin/main && git push origin go/v1.12.0`.
-- [ ] Publish the D47 release (prepared 2026-12-30). Majors for Python,
+- [x] Publish the D47 release (prepared and published 2026-12-30; Java
+      12.0.0 is its own item, below). Majors for Python,
       Rust, .NET and Java, a minor for the core and Go: `?raw=1` on a
       declared route answers raw only to a tooling caller (D47), a refused
       request is a job of its own (D48), stored jobs keep an entry's
@@ -3309,7 +3310,7 @@ through the Python SDK.
       Each README's "Upgrading to" section says what can break and what's
       new; the reference's "from its release after 12.0.0" now says
       13.0.0. Lockfiles change only in their version lines;
-      `python/uv.lock` is relocked on 0.19.0 after the publish.
+      `python/uv.lock` was relocked on 0.19.0 after the publish.
 
       By hand, on `main` after the merge:
       1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
@@ -3320,6 +3321,9 @@ through the Python SDK.
       4. Maven (Java 12.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.13.0 origin/main && git push origin go/v1.13.0`.
+- [ ] Java 12.0.0 on Maven Central (D47). Its `java` publish run started
+      2026-12-31; it's out once *Publish* is clicked at central.sonatype.com
+      and Central lists 12.0.0 (it listed 11.0.0 when the rest went out).
 - [x] The .NET tutorial's second list (its `OPEN_DOTNET_ISSUES.md` on
       `OctopusLiveWire` 12.0.0, 2026-12-30): the models. They ship in .NET
       13.0.0, each with a test in `ModelChecksTests`.
