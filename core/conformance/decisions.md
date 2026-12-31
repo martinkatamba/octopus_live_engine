@@ -105,12 +105,12 @@ D45 is decided (#211, #212, #213) and in every engine (cases 067 and 068, and ea
 D46 is decided (#216, #220) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.18.0, Python 15.0.0, Rust 11.0.0, .NET 12.0.0 and Go v1.12.0. Java still builds a pipeline per blueprint.
 D47 is decided (#224) and in every engine that answers `?raw=1` on a declared route (Rust, .NET, Python's two engines, Go and Java), with each SDK's own tests; it ships in Python 16.0.0, Rust 12.0.0, .NET 13.0.0, Java 12.0.0 and Go v1.13.0. The core's route answer is unchanged: the host decides `RouteRequest.raw`.
 D48 is decided (#226) and in the core (so Rust, .NET and Python on the core), Go and Python's own engine, with each SDK's own tests; it ships in core 0.19.0, Python 16.0.0, Rust 12.0.0, .NET 13.0.0 and Go v1.13.0. Java doesn't record refusals yet.
-D49 is proposed (2026-12-31) and in .NET, with .NET tests; merging its PR decides it. Python, Rust, Go and Java still give the payload check a files route's body.
+D49 is decided (#230) and in .NET, with .NET tests; it ships in .NET 14.0.0. Python, Rust, Go and Java still give the payload check a files route's body.
 
 ## D49: a route with files reads its own body
 
-**Proposed** (2026-12-31), from the .NET tutorial's issue D29 (found on
-OctopusLiveWire 13.0.0). Merging its PR decides it.
+**Decided** (#230 merged; proposed 2026-12-31), from the .NET tutorial's
+issue D29 (found on OctopusLiveWire 13.0.0). Merging that PR decided it.
 
 **Why.** On .NET every `POST`, `PUT` and `PATCH` body was read whole, as
 text, before any middleware decided, to hand it to each of them. A photo

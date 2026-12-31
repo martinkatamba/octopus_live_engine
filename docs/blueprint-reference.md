@@ -279,7 +279,7 @@ JSON body's fields would, and an `input_model` checks them (422 when they
 don't fit, before any job, and the files it took go); the steps get the
 checked model. A form sends only text, so a field the model reads as a
 number or a bool is taken from its text: `"3"` is 3, `"true"`, `"on"` or
-`"1"` is true. .NET did this from its release after 13.0.0; up to 13.0.0
+`"1"` is true. .NET did this from 14.0.0; up to 13.0.0
 the fields went into the data unchecked. Each file is kept aside, and the
 data gets a descriptor for it, never its bytes:
 
@@ -348,7 +348,7 @@ A request the route can't take is answered before a job starts, with no
 | 400 | `BadRequestException` | A file the route doesn't name, text in a file's field, more files than allowed, or a body that doesn't parse. |
 
 The blueprint's middlewares decide before the route reads the body. On
-.NET, from its release after 13.0.0, none of them is given a files route's
+.NET, from 14.0.0, none of them is given a files route's
 body (D49): a caller they refuse is answered without the body being read,
 and the route reads it no further than its cap, set before anything can
 read. So there the payload check checks only its `required_headers`; what
@@ -362,7 +362,7 @@ multipart body, so its `max_body_size_bytes` applies too, and its
 The API docs at `/docs` show the route's form: the `input_model`'s fields,
 then a file picker for each file that says what it takes ("Takes image/png
 or image/jpeg, up to 5 MB."), and its types in the body's `encoding`. On
-.NET, from its release after 13.0.0, the route also lists its `400`, `413`
+.NET, from 14.0.0, the route also lists its `400`, `413`
 and `415` (`UploadRefused`: `error`, `detail` and `status_code`) and, with
 an `input_model`, the `422`; up to 13.0.0 its form had only the files.
 
@@ -1326,7 +1326,7 @@ blueprints name differently once.
 | `RoleAuthorizationMiddleware` (`RoleAuthorization`, `RbacMiddleware`, `Rbac`) | `required_roles`: the caller needs one of them. Roles come from the auth middleware that accepted the caller: a token's `roles` or `role` claim, or an API key's roles. `roles_header`: a header (comma-separated) that gives the roles of a request nobody authenticated, for a gateway that sets it; without it, no header counts. See [Roles](#roles). |
 | `RateLimitMiddleware` (`RateLimit`, `RateLimiter`) | `limit` or `default_limit` (60) requests per `window_seconds` or `window` (60). `key_by` (`client_ip`): `client_ip`; `user`, `user_id`, `sub` or `jwt_user` (the token's user); `api_key`; `tenant_id`; or `path`. `tier_limits`: a limit per tier, with the tier read from the `tier_claim` claim (`customer_tier`) or the `tier_header` header (`X-User-Tier`). `include_headers` (true): send the rate-limit headers. |
 | `IpWhitelistMiddleware` (`IpWhitelist`, `IpFilter`, `IpFilterMiddleware`) | `allowed_ips` or `whitelist`; `blocked_ips` or `blacklist`. The client IP honours `X-Forwarded-For` only from proxies the host trusts. |
-| `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). The only built-in that reads the request's body; on .NET not a route with `files`'s (D49, see [Files](#files)). |
+| `PayloadValidationMiddleware` (`PayloadValidation`, `ValidationMiddleware`, `Validation`, `InputValidationMiddleware`, `InputValidation`, `BadRequestMiddleware`, `BadRequest`) | `max_body_size_bytes` or `max_size` (10 MB). `required_headers`. `required_fields`. `require_json_body` (false). The only built-in that reads the request's body; on .NET from 14.0.0 not a route with `files`'s (D49, see [Files](#files)). |
 | `CorrelationIdMiddleware` (`CorrelationId`, `RequestIdMiddleware`, `RequestId`) | `header_name` (`X-Correlation-ID`): read from the request, or generated, and echoed in the response. It is never the job's ID; see [Job IDs and repeats](#job-ids-and-repeats). |
 | `RedisCacheMiddleware` (`RedisCache`, `CacheMiddleware`, `Cache`) | Caches responses in Redis. `ttl_seconds` or `ttl` (300). `methods`: which HTTP methods to cache. `key_strategy`: what goes into the cache key besides the method and path; a list of `claim:<name>`, `query` (every query parameter), `query:<name>` or `header:<name>`. `redis_url` or `dsn` (`127.0.0.1:6379`). `prefix` (`octopus:cache`). `header_name` (`X-Cache`): the hit/miss header. `cache_control_headers` (true). `?no_cache` or `?force_refresh` skips the cache. |
 | `ResponseAuditMiddleware` (`ResponseAudit`, `AuditLogMiddleware`, `AuditMiddleware`) | Runs `activity` after each response; `async` runs it in the background. It gets the fields `fields` lists (which may add `client_ip` and `roles`), or by default `job_id`, `route`, `method`, `status_code`, `duration_ms`, `auth`, `client_id` and `user_id`; see [Who called, and how](#who-called-and-how). In the Python SDK `activity` defaults to `RecordResponseAuditLog` and `async` to true. |

@@ -287,6 +287,29 @@ carries no `files`. The
 [blueprint reference](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#files)
 lists every key.
 
+## Upgrading to 14.0.0
+
+14.0.0 carries the same core library as 13.0.0 (0.19.0), with decision D49 (a route with files
+reads its own body) and the fixes for the .NET tutorial's third list, on file uploads (found on
+13.0.0). It's a major because an upload that worked before can now be refused, or be taken
+where it was refused:
+
+- **A route with files reads its own body (D49, the tutorial's D29).** No middleware is given a
+  files route's body: the route sets its cap before the middlewares run and reads the body
+  after them, so a caller they refuse is answered without the body being read, and a body over
+  the cap isn't read. On a files route `PayloadValidationMiddleware` now checks only its
+  `required_headers`: its `max_body_size_bytes` no longer refuses an upload the route's `files`
+  allow, and its `require_json_body` no longer refuses the upload. On other routes only the
+  payload check is given the body; the other built-ins never read it.
+- **A files route's `input_model` checks the form (D28).** A text field that doesn't fit the
+  model is a `422` before any job, and the files the request sent are let go. A field the model
+  reads as a number or a bool is taken from its text (`"3"`, `"on"`). The steps get the checked
+  model, with its defaults and without the fields it doesn't declare; 13.0.0 put the fields in
+  the data as sent.
+- **The API docs show a files route's form and refusals (D28, D30):** the `input_model`'s fields
+  before the files, and the route's `400`, `413` and `415` (`UploadRefused`: `error`, `detail`,
+  `status_code`) and `422`.
+
 ## Upgrading to 13.0.0
 
 13.0.0 carries core 0.19.0's library, with decisions D47 (a raw answer needs the tooling rule)
