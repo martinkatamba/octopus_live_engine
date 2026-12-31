@@ -3387,6 +3387,26 @@ through the Python SDK.
 - [ ] Java records a refusal as a job (D48): `job-mw-...`, `FAILED` at
       `ingress_guards`, listed with the route's workflow, with `X-Job-ID`
       on the answer and the job ID in the audit.
+- [x] The .NET tutorial's third list (its `OPEN_DOTNET_ISSUES.md` on
+      `OctopusLiveWire` 13.0.0, 2026-12-31): file uploads. They ship in the
+      next .NET major, each with a test in `UploadChecksTests`.
+      - [x] D29: a route with files reads its own body (D49, proposed). Of
+        the core's built-ins only the payload check is given a body, and on
+        a route with `files` none is; the route sets its cap before the
+        middlewares run. A caller they refuse is answered without the body
+        being read, and a body over the cap isn't read.
+      - [x] D28: a files route's `input_model` checks the form's text
+        fields (422 before any job, the files let go), taking a number or a
+        bool from its text as pydantic does, and the steps get the checked
+        model. The docs' form lists the model's fields before the files.
+      - [x] D30: the docs list a files route's `400`, `413` and `415`
+        (`UploadRefused`, the shape they're answered with), and its `422`
+        with an `input_model`.
+- [ ] A files route's body isn't the payload check's (D49) in Python's two
+      engines, Rust, Go and Java: they still give it the multipart body, so
+      its size limit and `require_json_body` apply to an upload.
+- [ ] Python's docs list a files route's `400`, `413` and `415`, as .NET's
+      do (the tutorial's D30).
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.

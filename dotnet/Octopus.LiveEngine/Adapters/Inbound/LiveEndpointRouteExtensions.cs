@@ -560,6 +560,7 @@ public static class LiveEndpointRouteExtensions
 
             var anyWait = false;
             var anyChecked = false;
+            var anyUpload = false;
             foreach (var bp in blueprints)
             {
                 if (bp.Api == null) continue;
@@ -602,9 +603,32 @@ public static class LiveEndpointRouteExtensions
 
                     // Request Body: a route with files takes multipart/form-data, as the
                     // core describes it (D45).
+                    var takesFiles = false;
                     if (corePipeline.RouteFiles(bp, m.ToUpperInvariant(), r)?["request_body"] is { } formBody)
                     {
-                        op["requestBody"] = formBody.DeepClone();
+                        takesFiles = true;
+                        var form = formBody.DeepClone();
+                        // The input_model's fields are the form's text fields, which it checks
+                        // (the tutorial's D28), listed before the files.
+                        if (!string.IsNullOrEmpty(ep.InputModel) && engine.GetModel(ep.InputModel) is { } formModel
+                            && form["content"]?["multipart/form-data"]?["schema"] is JsonObject formSchema)
+                        {
+                            checksBody = true;
+                            var modelSchema = JsonSerializer.SerializeToNode(
+                                GenerateOpenApiSchemaFromType(formModel, schemas, modelRegistry, engine.JsonOptions.PropertyNamingPolicy));
+                            var merged = new JsonObject();
+                            foreach (var (k, v) in modelSchema?["properties"]?.AsObject() ?? new JsonObject()) merged[k] = v?.DeepClone();
+                            foreach (var (k, v) in formSchema["properties"]?.AsObject() ?? new JsonObject()) merged[k] = v?.DeepClone();
+                            formSchema["properties"] = merged;
+                            var required = new JsonArray();
+                            foreach (var n in (modelSchema?["required"]?.AsArray() ?? new JsonArray())
+                                .Concat(formSchema["required"]?.AsArray() ?? new JsonArray()))
+                            {
+                                if (n != null && !required.Any(x => (string?)x == (string?)n)) required.Add(n.DeepClone());
+                            }
+                            if (required.Count > 0) formSchema["required"] = required;
+                        }
+                        op["requestBody"] = form;
                     }
                     else if ((m == "post" || m == "put" || m == "patch") && !string.IsNullOrEmpty(ep.InputModel))
                     {
@@ -695,6 +719,26 @@ public static class LiveEndpointRouteExtensions
                             }
                         };
                     }
+                    if (takesFiles)
+                    {
+                        // What the route refuses before any job, with no X-Job-ID, its files
+                        // not kept (the tutorial's D30).
+                        anyUpload = true;
+                        static Dictionary<string, object> Refusal(string description) => new()
+                        {
+                            ["description"] = description,
+                            ["content"] = new Dictionary<string, object>
+                            {
+                                ["application/json"] = new Dictionary<string, object>
+                                {
+                                    ["schema"] = new Dictionary<string, object> { ["$ref"] = "#/components/schemas/UploadRefused" }
+                                }
+                            }
+                        };
+                        responses["400"] = Refusal("A required file is missing (`MissingFileException`), or the form is wrong: a file the route doesn't name, text in a file's field, too many files, or a body that doesn't parse (`BadRequestException`)");
+                        responses["413"] = Refusal("A file is over its `max_size`, or the body is over what the route's files allow together (`PayloadTooLargeException`)");
+                        responses["415"] = Refusal("The body isn't `multipart/form-data`, or a file's type isn't one the route takes (`UnsupportedMediaTypeException`)");
+                    }
                     if (canWait)
                     {
                         anyWait = true;
@@ -770,6 +814,21 @@ public static class LiveEndpointRouteExtensions
                     methodsMap[m] = op;
                 }
                 if (waits.Any(w => w)) AddJobRoutes(paths, bp);
+            }
+            if (anyUpload)
+            {
+                // What a route with files answers when it can't take the upload (D45).
+                schemas["UploadRefused"] = new Dictionary<string, object>
+                {
+                    ["type"] = "object",
+                    ["required"] = new List<string> { "error", "detail", "status_code" },
+                    ["properties"] = new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["type"] = "string", ["example"] = "PayloadTooLargeException" },
+                        ["detail"] = new Dictionary<string, object> { ["type"] = "string", ["example"] = "File 'photo' is larger than 2 MB." },
+                        ["status_code"] = new Dictionary<string, object> { ["type"] = "integer", ["example"] = 413 },
+                    }
+                };
             }
             if (anyChecked)
             {
@@ -1344,6 +1403,18 @@ public static class LiveEndpointRouteExtensions
                         ctx.Items["octopus_state_store"] = engine.StateStore;
                     }
 
+                    if (fileRoute != null)
+                    {
+                        // A route with files reads its body itself, after the middlewares
+                        // have decided, and no further than its cap: the cap is set before
+                        // anything can read (the tutorial's D29).
+                        ctx.Items[CoreMiddleware.FilesRouteKey] = true;
+                        if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                        {
+                            limit.MaxRequestBodySize = bodyCap + 1;
+                        }
+                    }
+
                     if (pipeline != null)
                     {
                         var canContinue = await pipeline.ExecutePipelineAsync(ctx);
@@ -1361,9 +1432,29 @@ public static class LiveEndpointRouteExtensions
                     {
                         var (form, refused) = await TakeUpload(ctx, wfName, epMethod, ep.Route, bodyCap);
                         if (refused != null) return refused;
-                        foreach (var (k, v) in form!["fields"]!.AsObject())
+                        var fields = form!["fields"]!.AsObject();
+                        // The form's text fields fit the route's input_model, or the route
+                        // answers 422 naming them before any job, as a JSON body's do, and the
+                        // files it took go (the tutorial's D28). The steps get the checked
+                        // model's fields, as Python's model_dump().
+                        if (!string.IsNullOrEmpty(ep.InputModel) && engine.GetModel(ep.InputModel) is { } formModel)
                         {
-                            payload[k] = UnwrapJsonElement(JsonSerializer.Deserialize<JsonElement>(v!.ToJsonString()))!;
+                            var errors = ModelValidation.Check(formModel, ModelValidation.FormFields(formModel, fields, engine.JsonOptions), engine.JsonOptions, "body", out var checkedForm);
+                            if (errors.Count > 0)
+                            {
+                                foreach (var d in form["descriptors"]!.AsArray())
+                                {
+                                    if (d != null) UploadedFiles.Discard(d);
+                                }
+                                return errors.Any(e => (string?)e["type"] == ModelValidation.ModelError)
+                                    ? Results.Json(new Dictionary<string, object> { ["detail"] = "Internal Server Error" }, statusCode: StatusCodes.Status500InternalServerError)
+                                    : Results.Json(new Dictionary<string, object> { ["detail"] = errors }, statusCode: StatusCodes.Status422UnprocessableEntity);
+                            }
+                            fields = JsonSerializer.SerializeToNode(checkedForm, formModel, engine.JsonOptions)!.AsObject();
+                        }
+                        foreach (var (k, v) in fields)
+                        {
+                            payload[k] = v == null ? null! : UnwrapJsonElement(JsonSerializer.Deserialize<JsonElement>(v.ToJsonString()))!;
                         }
                         uploadedFiles = new Dictionary<string, object>();
                         foreach (var (k, v) in form["files"]!.AsObject())
