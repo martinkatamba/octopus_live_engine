@@ -1674,6 +1674,18 @@ internal sealed class EngineMiddlewareRunner
 
 public static class MiddlewareFactory
 {
+    // The payload check's names, as the core's factory takes them.
+    private static readonly HashSet<string> PayloadCheckNames = new()
+    {
+        "payloadvalidationmiddleware", "payloadvalidation", "badrequestmiddleware", "badrequest",
+        "validationmiddleware", "validation", "inputvalidationmiddleware", "inputvalidation",
+    };
+
+    /// <summary>Whether <paramref name="name"/> names the payload check, the one built-in
+    /// that reads a request's body.</summary>
+    internal static bool IsPayloadCheck(string? name) =>
+        PayloadCheckNames.Contains((name ?? "").Trim().Replace("_", "").Replace("-", "").ToLowerInvariant());
+
     public static IOctopusMiddleware? BuildMiddlewareFromConfig(
         MiddlewareConfig cfg,
         IActivityExecutor? executor,
@@ -1809,6 +1821,7 @@ public static class MiddlewareFactory
             case "validationmiddleware":
             case "validation":
             case "inputvalidationmiddleware":
+            case "inputvalidation":
                 var maxSize = cfg.MaxBodySizeBytes ?? (long)GetInt(cfg.Config, "max_body_size_bytes", GetInt(cfg.Config, "max_size", 0));
                 var reqHdrs = cfg.RequiredHeaders ?? GetStringList(cfg.Config, "required_headers", null);
                 var rawReqFields = cfg.RequiredFields ?? (cfg.Config.TryGetValue("required_fields", out var rf) ? rf : null);

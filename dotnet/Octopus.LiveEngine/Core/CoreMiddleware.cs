@@ -34,6 +34,20 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
     /// <summary>What a middleware that refused a request answered, for the ones before it (D15).</summary>
     internal const string RefusalBodyKey = "octopus_refusal_body";
 
+    /// <summary>
+    /// Set on a request to a route with <c>files</c>: no middleware is given its body, which
+    /// the route reads itself, up to its cap (the tutorial's D29).
+    /// </summary>
+    internal const string FilesRouteKey = "octopus_files_route";
+
+    // The body as text, once a middleware has read it, for the ones after it.
+    private const string BodyKey = "octopus_core_middleware_body";
+
+    // Whether this built-in checks the body: the payload check, under any of the names the
+    // core gives it. The others decide on the headers, the path and the caller, so a
+    // request they refuse is answered without reading its body (the tutorial's D29).
+    private readonly bool _readsBody;
+
     public string Name { get; }
 
     internal CoreMiddleware(string name, CoreMiddlewareHandle handle, CorePipelineManager pipeline)
@@ -41,6 +55,7 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
         Name = name;
         _handle = handle;
         _pipeline = pipeline;
+        _readsBody = Domain.Services.MiddlewareFactory.IsPayloadCheck(name);
     }
 
     /// <summary>The <paramref name="link"/>-th middleware of the engine's chain (every blueprint's).</summary>
@@ -49,6 +64,7 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
         Name = name;
         _link = link;
         _pipeline = pipeline;
+        _readsBody = Domain.Services.MiddlewareFactory.IsPayloadCheck(name);
     }
 
     private string Before(string requestJson)
@@ -144,13 +160,22 @@ internal sealed class CoreMiddleware : IOctopusMiddleware, IPostResponseMiddlewa
         foreach (var (k, v) in req.Query) query[k] = v.Select(x => (object)(x ?? "")).ToList();
 
         var body = "";
-        if (HttpMethods.IsPost(req.Method) || HttpMethods.IsPut(req.Method) || HttpMethods.IsPatch(req.Method))
+        if (_readsBody && !context.Items.ContainsKey(FilesRouteKey)
+            && (HttpMethods.IsPost(req.Method) || HttpMethods.IsPut(req.Method) || HttpMethods.IsPatch(req.Method)))
         {
-            // The handler reads the body again after the chain.
-            req.EnableBuffering();
-            using var reader = new StreamReader(req.Body, Encoding.UTF8, leaveOpen: true);
-            body = await reader.ReadToEndAsync(context.RequestAborted);
-            req.Body.Position = 0;
+            if (context.Items[BodyKey] is string read)
+            {
+                body = read;
+            }
+            else
+            {
+                // The handler reads the body again after the chain.
+                req.EnableBuffering();
+                using var reader = new StreamReader(req.Body, Encoding.UTF8, leaveOpen: true);
+                body = await reader.ReadToEndAsync(context.RequestAborted);
+                req.Body.Position = 0;
+                context.Items[BodyKey] = body;
+            }
         }
 
         return new Dictionary<string, object>

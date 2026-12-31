@@ -72,6 +72,52 @@ internal static class ModelValidation
     }
 
     /// <summary>
+    /// A form's text fields as JSON for <see cref="Check(Type, JsonElement, JsonSerializerOptions, string, out object?)"/>
+    /// (the tutorial's D28). A form sends only text, so a field the model reads as a number
+    /// or a bool is taken from text as pydantic does: <c>"3"</c> is 3, <c>"true"</c>,
+    /// <c>"on"</c> or <c>"1"</c> is true. Anything else stays text, and the check says why
+    /// it doesn't fit.
+    /// </summary>
+    public static JsonElement FormFields(Type model, System.Text.Json.Nodes.JsonObject fields, JsonSerializerOptions options)
+    {
+        var comparison = options.PropertyNameCaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var props = model.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.GetIndexParameters().Length == 0 && p.GetCustomAttribute<JsonIgnoreAttribute>() == null)
+            .ToList();
+        var form = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (name, node) in fields)
+        {
+            var text = node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            var prop = props.FirstOrDefault(p => string.Equals(JsonName(p, options), name, comparison));
+            var type = prop == null ? null : Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+            form[name] = text != null && type != null ? FromText(text, type) ?? node?.DeepClone() : node?.DeepClone();
+        }
+        return JsonSerializer.SerializeToElement(form);
+    }
+
+    // A form field's text as the number or bool the model reads it as, or null to keep it text.
+    private static System.Text.Json.Nodes.JsonNode? FromText(string text, Type type)
+    {
+        var t = text.Trim();
+        if (type == typeof(bool))
+        {
+            return t.ToLowerInvariant() switch
+            {
+                "true" or "1" or "on" or "yes" or "y" or "t" => System.Text.Json.Nodes.JsonValue.Create(true),
+                "false" or "0" or "off" or "no" or "n" or "f" => System.Text.Json.Nodes.JsonValue.Create(false),
+                _ => null,
+            };
+        }
+        var integral = type == typeof(int) || type == typeof(long) || type == typeof(short) || type == typeof(byte)
+            || type == typeof(uint) || type == typeof(ulong) || type == typeof(ushort) || type == typeof(sbyte);
+        var real = type == typeof(double) || type == typeof(float) || type == typeof(decimal);
+        if (!integral && !real) return null;
+        if (!decimal.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n)) return null;
+        if (integral && n != decimal.Truncate(n)) return null;
+        return System.Text.Json.Nodes.JsonNode.Parse(n.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
     /// Why System.Text.Json can't read <paramref name="model"/> with these options, or null
     /// when it can. Mounting the routes asks it of each route's models (the tutorial's D21),
     /// so a model no answer can fit stops the app instead of failing after the work is done.

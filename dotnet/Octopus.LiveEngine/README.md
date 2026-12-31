@@ -276,9 +276,14 @@ engine.RegisterActivity("SaveAvatar", input =>
 `UploadedFiles.GetPath` gives the file's path instead. The bytes are kept in
 a private temporary directory in the process, for the file's `keep` (an
 hour by default), until `Discard`, or until the engine closes. An upload the
-route can't take is answered before a job starts (415, 413 or 400), and
-`/openapi.json` shows the route's form. A blueprint built in code rather
-than loaded from YAML carries no `files`. The
+route can't take is answered before a job starts (415, 413 or 400). The
+route's `input_model` checks the form's text fields (422), and the steps get
+the checked model. The middlewares decide first, and none of them is given
+the body (D49): the route reads it after them, no further than what its
+files allow, so `PayloadValidationMiddleware` checks only its required
+headers there. `/openapi.json` shows the route's form, the model's fields
+and its refusals. A blueprint built in code rather than loaded from YAML
+carries no `files`. The
 [blueprint reference](https://github.com/martinkatamba/octopus_live_engine/blob/main/docs/blueprint-reference.md#files)
 lists every key.
 
