@@ -693,7 +693,13 @@ pub fn compile_diagram(
 
         let mut is_ingress_failed = false;
         if let Some(st) = state {
-            if st.status == ExecutionStatus::Failed {
+            // A refusal is a job whose one step, the guards, failed (D48):
+            // its trace says so, whatever the guard's exceptions name.
+            is_ingress_failed = st
+                .traces
+                .iter()
+                .any(|t| t.step_id == super::refusals::REFUSAL_STEP && t.status == "FAILED");
+            if !is_ingress_failed && st.status == ExecutionStatus::Failed {
                 let state_err = st.error.as_deref().unwrap_or("").to_lowercase();
                 for me in &mw_exc_names {
                     if state_err.contains(me) {
@@ -2961,5 +2967,76 @@ mod tests {
             label(&failed(Some(202))),
             "↩️ ROLLED BACK · The card was declined"
         );
+    }
+
+    #[test]
+    fn a_refused_request_draws_the_guards_failed() {
+        use crate::domain::models::{MiddlewareConfig, StepExecutionTrace};
+        // A guard with no `exceptions` entry, refused with a message that
+        // doesn't name its exception: the job is as `refusals.rs` saves it.
+        let mut bp = blueprint();
+        bp.middlewares = vec![MiddlewareConfig {
+            name: "RateLimitMiddleware".to_string(),
+            ..Default::default()
+        }];
+        let message = "Rate limit exceeded. Quota: 5 req/60s. Retry in 60s.";
+        let st = ExecutionState {
+            job_id: "job-mw-1".to_string(),
+            workflow_name: "pure".to_string(),
+            status: ExecutionStatus::Failed,
+            current_step_id: super::super::refusals::REFUSAL_STEP.to_string(),
+            traces: vec![StepExecutionTrace {
+                step_id: super::super::refusals::REFUSAL_STEP.to_string(),
+                activity_name: "RateLimitMiddleware".to_string(),
+                status: "FAILED".to_string(),
+                error_message: message.to_string(),
+                attempts: 1,
+                ..Default::default()
+            }],
+            error: Some(message.to_string()),
+            error_code: Some(429),
+            error_type: Some("RateLimitExceeded".to_string()),
+            status_code: Some(429),
+            ..Default::default()
+        };
+        let graph = compile_diagram(&bp, Some("job-mw-1"), Some(&st), None, None).unwrap();
+        let nodes = graph.get("nodes").and_then(|v| v.as_array()).unwrap();
+        let status = |id: &str| {
+            nodes
+                .iter()
+                .find(|n| n.get("id").and_then(|v| v.as_str()) == Some(id))
+                .and_then(|n| n.get("data")?.get("status")?.as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(status("node__ingress_guards").as_deref(), Some("FAILED"));
+        assert_ne!(status("node__a").as_deref(), Some("COMPLETED"));
+        assert_ne!(status("node__b").as_deref(), Some("COMPLETED"));
+
+        // The job's failed end hangs off the guards.
+        let edges = graph.get("edges").and_then(|v| v.as_array()).unwrap();
+        assert!(
+            edges.iter().any(|e| {
+                e.get("source").and_then(|v| v.as_str()) == Some("node__ingress_guards")
+                    && e.get("target").and_then(|v| v.as_str()) == Some("node__end_job_failed")
+            }),
+            "edges: {:?}",
+            edges
+        );
+
+        // A job that got past the guards still draws them passed.
+        let mut passed = st.clone();
+        passed.traces[0].step_id = "a".to_string();
+        passed.current_step_id = "a".to_string();
+        passed.error = Some("The card was declined".to_string());
+        let graph = compile_diagram(&bp, Some("job-1"), Some(&passed), None, None).unwrap();
+        let ingress = graph
+            .get("nodes")
+            .and_then(|v| v.as_array())
+            .unwrap()
+            .iter()
+            .find(|n| n.get("id").and_then(|v| v.as_str()) == Some("node__ingress_guards"))
+            .and_then(|n| n.get("data")?.get("status")?.as_str())
+            .map(str::to_string);
+        assert_eq!(ingress.as_deref(), Some("COMPLETED"));
     }
 }

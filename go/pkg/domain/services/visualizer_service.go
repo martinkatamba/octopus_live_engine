@@ -290,7 +290,17 @@ func (v *VisualizerService) CompileX6Diagram(
 			}
 		}
 
-		if state != nil && state.Status == models.StatusFailed {
+		if state != nil {
+			// A refusal is a job whose one step, the guards, failed (D48):
+			// its trace says so, whatever the guard's exceptions name.
+			for _, t := range state.Traces {
+				if t.StepID == RefusalStep && t.Status == "FAILED" {
+					isIngressFailed = true
+					break
+				}
+			}
+		}
+		if !isIngressFailed && state != nil && state.Status == models.StatusFailed {
 			stateErr := ""
 			if state.Error != nil {
 				stateErr = strings.ToLower(*state.Error)

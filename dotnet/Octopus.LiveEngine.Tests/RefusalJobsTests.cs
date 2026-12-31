@@ -105,7 +105,21 @@ api:
         Assert.NotEqual(jobId, again.Headers.GetValues("X-Job-ID").Single());
         using var ok = await Order("k1");
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-        Assert.DoesNotContain("job-mw-", ok.Headers.GetValues("X-Job-ID").Single());
+        var okId = ok.Headers.GetValues("X-Job-ID").Single();
+        Assert.DoesNotContain("job-mw-", okId);
+
+        // The tutorial's D31: the refusal's diagram draws the guards failed, though the
+        // guard has no exceptions entry; the request let through draws them passed.
+        async Task<string?> GuardsDrawn(string id)
+        {
+            var graph = await client.GetStringAsync($"/api/v1.0.0/shop/diagram/x6?job_id={id}&route=/api/orders&method=POST");
+            using var doc = JsonDocument.Parse(graph);
+            return doc.RootElement.GetProperty("nodes").EnumerateArray()
+                .Single(n => n.GetProperty("id").GetString() == "node__ingress_guards")
+                .GetProperty("data").GetProperty("status").GetString();
+        }
+        Assert.Equal("FAILED", await GuardsDrawn(jobId));
+        Assert.Equal("COMPLETED", await GuardsDrawn(okId));
 
         await app.StopAsync();
         octopus.Dispose();
