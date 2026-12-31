@@ -125,7 +125,8 @@ fn upload(router: &Router, job_id: &str, parts: &[Part]) -> HttpResponse {
     router.serve_http(req)
 }
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0123";
+// The bytes end in a marker no job ID, hash or timestamp can hold.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmug-pixels";
 
 #[test]
 fn a_route_with_files_takes_the_form_and_its_activity_reads_the_file() {
@@ -161,7 +162,7 @@ fn a_route_with_files_takes_the_form_and_its_activity_reads_the_file() {
     let photo = data.get("photo").unwrap();
     assert_eq!(photo.get("size"), Some(&Value::Int(PNG.len() as i64)));
     assert!(photo.get("sha256").and_then(Value::as_str).is_some());
-    assert!(!raw.body_string().contains("0123"));
+    assert!(!raw.body_string().contains("mug-pixels"));
 }
 
 #[test]
