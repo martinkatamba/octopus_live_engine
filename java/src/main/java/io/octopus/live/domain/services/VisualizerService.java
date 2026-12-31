@@ -304,7 +304,17 @@ public class VisualizerService implements IVisualizerUseCase {
 
             String ingressLabel = "🛡️ Ingress Middleware Guards";
 
-            if (state != null && state.getStatus() == ExecutionStatus.FAILED) {
+            // A refusal is a job whose one step, the guards, failed (D48):
+            // its trace says so, whatever the guard's exceptions name.
+            if (state != null && state.getTraces() != null) {
+                for (StepExecutionTrace t : state.getTraces()) {
+                    if ("ingress_guards".equals(t.getStepId()) && "FAILED".equals(t.getStatus())) {
+                        isIngressFailed = true;
+                        break;
+                    }
+                }
+            }
+            if (!isIngressFailed && state != null && state.getStatus() == ExecutionStatus.FAILED) {
                 String stateErr = state.getError() != null ? state.getError().toLowerCase() : "";
                 for (String me : mwExcNames) {
                     if (stateErr.contains(me)) {

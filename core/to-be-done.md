@@ -3321,7 +3321,7 @@ through the Python SDK.
       4. Maven (Java 12.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.13.0 origin/main && git push origin go/v1.13.0`.
-- [ ] Publish the D49 release (prepared 2026-12-31). A major for .NET
+- [x] Publish the D49 release (prepared and published 2026-12-31). A major for .NET
       only: on a route with `files` no middleware is given the body and the
       payload check's size limit no longer refuses an upload the route
       allows (D49), and a files route's `input_model` checks the form's
@@ -3420,6 +3420,18 @@ through the Python SDK.
       its size limit and `require_json_body` apply to an upload.
 - [ ] Python's docs list a files route's `400`, `413` and `415`, as .NET's
       do (the tutorial's D30).
+- [x] The visualizer draws a refused request with the guards failed (the
+      .NET tutorial's D31, the Python tutorial's #40, both on core 0.19.0).
+      A refusal's job has one step, `ingress_guards`, failed (D48), but
+      the diagram drew the guards passed: it marked them failed only when
+      an `exceptions` entry's name was in the job's error message, and a
+      rate limit's "Rate limit exceeded. Quota: ..." names none. The core
+      now marks them failed when the trace has `ingress_guards` failed,
+      and Go and Java do the same (Java once it records refusals);
+      Python's own engine already did (a `job-mw-` job). Pinned by
+      `a_refused_request_draws_the_guards_failed` (core),
+      `TestARefusedRequestDrawsTheGuardsFailed` (Go) and
+      `A_refusal_is_a_job_of_its_own` (.NET).
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.
