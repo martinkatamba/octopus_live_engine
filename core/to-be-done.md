@@ -3321,6 +3321,19 @@ through the Python SDK.
       4. Maven (Java 12.0.0): run `java` on `main` with `publish`, approve
          `maven`, then *Publish* at central.sonatype.com.
       5. Go: `git tag go/v1.13.0 origin/main && git push origin go/v1.13.0`.
+- [ ] Publish the D49 release (prepared 2026-12-31). A major for .NET
+      only: on a route with `files` no middleware is given the body and the
+      payload check's size limit no longer refuses an upload the route
+      allows (D49), and a files route's `input_model` checks the form's
+      fields (the tutorial's D28); the docs list the form's fields and the
+      route's refusals (D30).
+      - .NET `OctopusLiveWire` 14.0.0, carrying core 0.19.0's library,
+        which doesn't change. No other SDK changes.
+      The .NET README's "Upgrading to 14.0.0" says what can break; the
+      reference's "from its release after 13.0.0" now says 14.0.0.
+
+      By hand, on `main` after the merge: run `ffi` on `main` with
+      `publish`, approve `nuget`.
 - [ ] Java 12.0.0 on Maven Central (D47). Its `java` publish run started
       2026-12-31; it's out once *Publish* is clicked at central.sonatype.com
       and Central lists 12.0.0 (it listed 11.0.0 when the rest went out).
@@ -3388,9 +3401,9 @@ through the Python SDK.
       `ingress_guards`, listed with the route's workflow, with `X-Job-ID`
       on the answer and the job ID in the audit.
 - [x] The .NET tutorial's third list (its `OPEN_DOTNET_ISSUES.md` on
-      `OctopusLiveWire` 13.0.0, 2026-12-31): file uploads. They ship in the
-      next .NET major, each with a test in `UploadChecksTests`.
-      - [x] D29: a route with files reads its own body (D49, proposed). Of
+      `OctopusLiveWire` 13.0.0, 2026-12-31): file uploads. They ship in .NET
+      14.0.0, each with a test in `UploadChecksTests`.
+      - [x] D29: a route with files reads its own body (D49, decided by #230). Of
         the core's built-ins only the payload check is given a body, and on
         a route with `files` none is; the route sets its cap before the
         middlewares run. A caller they refuse is answered without the body
