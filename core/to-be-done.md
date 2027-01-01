@@ -3334,7 +3334,7 @@ through the Python SDK.
 
       By hand, on `main` after the merge: run `ffi` on `main` with
       `publish`, approve `nuget`.
-- [ ] Publish the visualizer fix (prepared 2027-01-01). Patches: the
+- [x] Publish the visualizer fix (prepared and published 2027-01-01). Patches: the
       diagram draws a refused request with the guards failed (the .NET
       tutorial's D31, the Python tutorial's #40; #232). No answer changes.
       - `octopus-live-core` and `octopus-live-ffi` 0.19.1, and the Python
@@ -3347,7 +3347,7 @@ through the Python SDK.
       - No Java release: its check has no effect until Java records
         refusals, and it goes out with Java's next release.
       Each README's "Upgrading to" section says what's fixed. Lockfiles
-      change only in their version lines; `python/uv.lock` is relocked
+      change only in their version lines; `python/uv.lock` was relocked
       on 0.19.1 after the publish.
 
       By hand, on `main` after the merge:
