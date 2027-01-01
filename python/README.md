@@ -16,6 +16,16 @@ pip install octopus-live-wire
 The package was called `octopus-live-engine` up to 1.2.0; that name now
 installs this one. The import is `octopus_live` under either name.
 
+### Upgrading to 16.0.1
+
+16.0.1 runs on `octopus-core` 0.19.1, which fixes the visualizer's picture
+of a refused request on the core engine. A refusal is a job whose one step,
+`ingress_guards`, failed (D48), but 16.0.0's diagram drew the guards as
+passed unless a middleware's `exceptions` entry named something in the
+job's error. The guards are now drawn failed when the job's trace has
+`ingress_guards` failed. Python's own engine already drew them so. No
+answer changes.
+
 ### Upgrading to 16.0.0
 
 16.0.0 runs on `octopus-core` 0.19.0. It carries decisions D47 (a raw
