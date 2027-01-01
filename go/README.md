@@ -15,6 +15,14 @@ go get github.com/martinkatamba/octopus_live_engine/go@latest
 
 Go 1.26 or later. Import `github.com/martinkatamba/octopus_live_engine/go/pkg/octopus_live`.
 
+### Upgrading to v1.13.1
+
+v1.13.1 fixes the visualizer's picture of a refused request. A refusal is a
+job whose one step, `ingress_guards`, failed (D48), but v1.13.0's diagram
+drew the guards as passed unless a middleware's `exceptions` entry named
+something in the job's error. The guards are now drawn failed when the
+job's trace has `ingress_guards` failed. No answer changes.
+
 ### Upgrading to v1.13.0
 
 v1.13.0 carries decisions D47 (a raw answer needs the tooling rule) and D48

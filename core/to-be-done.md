@@ -3334,6 +3334,29 @@ through the Python SDK.
 
       By hand, on `main` after the merge: run `ffi` on `main` with
       `publish`, approve `nuget`.
+- [ ] Publish the visualizer fix (prepared 2027-01-01). Patches: the
+      diagram draws a refused request with the guards failed (the .NET
+      tutorial's D31, the Python tutorial's #40; #232). No answer changes.
+      - `octopus-live-core` and `octopus-live-ffi` 0.19.1, and the Python
+        binding `octopus-core` 0.19.1. The C contract stays version 1 and
+        the FFI doesn't change.
+      - Rust SDK `octopus_live_engine` 12.0.1, requiring core 0.19.1.
+      - Python `octopus-live-wire` 16.0.1, pinning `octopus-core==0.19.1`.
+      - .NET `OctopusLiveWire` 14.0.1, carrying core 0.19.1's library.
+      - Go `go/v1.13.1`.
+      - No Java release: its check has no effect until Java records
+        refusals, and it goes out with Java's next release.
+      Each README's "Upgrading to" section says what's fixed. Lockfiles
+      change only in their version lines; `python/uv.lock` is relocked
+      on 0.19.1 after the publish.
+
+      By hand, on `main` after the merge:
+      1. crates.io: `cd core && cargo publish -p octopus-live-core && cargo
+         publish -p octopus-live-ffi`, then `cd ../rust && cargo publish`.
+      2. PyPI: run `python-wheels` on `main` with `publish` (`octopus-core`
+         0.19.1, then `octopus-live-wire` 16.0.1).
+      3. NuGet: run `ffi` on `main` with `publish`, approve `nuget`.
+      4. Go: `git tag go/v1.13.1 origin/main && git push origin go/v1.13.1`.
 - [ ] Java 12.0.0 on Maven Central (D47). Its `java` publish run started
       2026-12-31; it's out once *Publish* is clicked at central.sonatype.com
       and Central lists 12.0.0 (it listed 11.0.0 when the rest went out).
@@ -3431,7 +3454,8 @@ through the Python SDK.
       Python's own engine already did (a `job-mw-` job). Pinned by
       `a_refused_request_draws_the_guards_failed` (core),
       `TestARefusedRequestDrawsTheGuardsFailed` (Go) and
-      `A_refusal_is_a_job_of_its_own` (.NET).
+      `A_refusal_is_a_job_of_its_own` (.NET). Ships in core 0.19.1, Rust
+      12.0.1, Python 16.0.1, .NET 14.0.1 and Go v1.13.1.
 - [ ] Waits in a host's own store (D38): Python's store objects and
       .NET's `IStateStore` keep jobs but not waits. They would need wait
       callbacks across the binding and the C ABI.

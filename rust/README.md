@@ -48,6 +48,15 @@ the print dialog (pick *Save as PDF*) and, for a job, lists each step's timing
 under the picture, then the compensations that ran. No inputs, outputs or
 claims go into any of them.
 
+## Upgrading to 12.0.1
+
+12.0.1 runs on `octopus-live-core` 0.19.1, which fixes the visualizer's
+picture of a refused request. A refusal is a job whose one step,
+`ingress_guards`, failed (D48), but 12.0.0's diagram drew the guards as
+passed unless a middleware's `exceptions` entry named something in the
+job's error. The guards are now drawn failed when the job's trace has
+`ingress_guards` failed. No answer changes.
+
 ## Upgrading to 12.0.0
 
 12.0.0 runs on `octopus-live-core` 0.19.0. It carries decisions D47 (a raw
